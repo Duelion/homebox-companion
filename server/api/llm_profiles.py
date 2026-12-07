@@ -195,7 +195,10 @@ async def update_profile(name: str, request: ProfileUpdateRequest) -> ProfileRes
             profile.model = request.model
 
         if request.api_base is not None:
-            profile.api_base = request.api_base if request.api_base else None
+            new_base = request.api_base if request.api_base else None
+            if new_base != profile.api_base and profile.api_key is not None and not request.api_key:
+                raise HTTPException(status_code=400, detail="Re-enter the API key when changing api_base")
+            profile.api_base = new_base
 
         # Handle api_key specially
         if request.api_key is not None:
@@ -286,6 +289,8 @@ async def test_profile_connection(name: str, request: TestConnectionRequest | No
         else (profile.api_key.get_secret_value() if profile.api_key else None)
     )
     api_base = request.api_base if request and request.api_base else profile.api_base
+    if api_base != profile.api_base and not (request and request.api_key):
+        raise HTTPException(status_code=400, detail="Provide an API key when testing a different api_base")
 
     try:
         # Simple completion test
