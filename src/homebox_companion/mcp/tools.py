@@ -614,6 +614,91 @@ class GetStatisticsByTagTool:
 
 @register_tool
 @dataclass(frozen=True)
+class GetPurchasePriceStatisticsTool:
+    """Count items with and without purchase prices for a tag."""
+
+    name: str = "get_purchase_price_statistics"
+    description: str = (
+        "Count all items in a named tag with and without a purchase price, and list the unpriced items. "
+        "Use for questions such as 'how many records have no price?'. "
+        "Reads all pages and authoritative item prices automatically."
+    )
+    permission: ToolPermission = ToolPermission.READ
+
+    class Params(ToolParams):
+        tag_name: str = Field(description="Exact inventory tag name (case-insensitive)")
+
+    async def execute(
+        self,
+        client: HomeboxClient,
+        token: str,
+        params: Params,
+    ) -> ToolResult:
+        from ..core.config import settings
+
+        tags = await client.list_tags(token)
+        matches = [tag for tag in tags if (tag.get("name") or "").casefold() == params.tag_name.casefold()]
+        if len(matches) != 1:
+            return ToolResult(success=False, error=f"Expected one tag named '{params.tag_name}', found {len(matches)}")
+
+        tag = matches[0]
+        page = 1
+        seen: set[str] = set()
+        unpriced: list[dict[str, Any]] = []
+        priced = 0
+        expected_total: int | None = None
+        while True:
+            response = await client.list_items(token, tag_ids=[tag["id"]], page=page, page_size=50)
+            items = response["items"]
+            total = response["total"]
+            if expected_total is not None and total != expected_total:
+                return ToolResult(success=False, error="Item count changed during the scan")
+            expected_total = total
+            ids = [item["id"] for item in items]
+            if len(set(ids)) != len(ids) or seen.intersection(ids) or (not items and len(seen) < total):
+                return ToolResult(success=False, error="Item pagination was incomplete or changed during the scan")
+            seen.update(ids)
+
+            # List responses may omit purchasePrice. Read full details in bounded batches.
+            for start in range(0, len(items), 10):
+                details = await asyncio.gather(
+                    *(client.get_item(token, item["id"]) for item in items[start : start + 10])
+                )
+                for item in details:
+                    if "purchasePrice" not in item:
+                        return ToolResult(success=False, error="Item detail response did not include purchasePrice")
+                    price = item["purchasePrice"]
+                    if price is None or price == 0:
+                        unpriced.append(
+                            {
+                                "id": item["id"],
+                                "name": item["name"],
+                                "url": f"{settings.effective_link_base_url}/item/{item['id']}",
+                            }
+                        )
+                    else:
+                        priced += 1
+
+            if len(seen) >= total:
+                break
+            page += 1
+
+        if len(seen) != total:
+            return ToolResult(success=False, error="Item count changed during the scan")
+        return ToolResult(
+            success=True,
+            data={
+                "tag": tag["name"],
+                "total": total,
+                "with_purchase_price": priced,
+                "without_purchase_price": len(unpriced),
+                "unpriced_items": sorted(unpriced, key=lambda item: item["name"].casefold()),
+            },
+        )
+
+
+@register_tool
+@dataclass(frozen=True)
 class GetItemPathTool:
     """Get the full hierarchical path of an item."""
 

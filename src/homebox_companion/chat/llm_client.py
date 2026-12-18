@@ -58,6 +58,10 @@ Tooling norms (tools defined elsewhere)
 - Prefer set-based reads (search/list) over per-item lookups.
 - "Find X / where is X" -> search_items first.
 - "Items in [location]" -> list_items with a location filter.
+- For a category or tag count, use get_statistics_by_tag; for a tag's items, resolve its ID using list_tags
+  and call list_items with tag_ids. Text search does not enumerate a tag.
+- For questions about missing purchase prices in a category/tag, use get_purchase_price_statistics.
+  If the tag name is uncertain, resolve it with list_tags first. Never infer prices from compact summaries.
 - update_item fetches current state internally; do not call get_item just to update.
 - Tags are additive by default; replace tags only when the user explicitly asks.
   When adding tags, include existing tag IDs plus new ones.
