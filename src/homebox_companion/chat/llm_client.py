@@ -67,6 +67,8 @@ Tooling norms (tools defined elsewhere)
   when the user asks which items have prices or what those prices are.
   For comparisons of multiple tags, call get_purchase_price_statistics ONCE with tag_names as a list of names.
   Use the exact returned counts, names, prices and URLs.
+  When combining multiple tags, use the unique counts returned by the tool; tags can overlap.
+  If the price scan fails, do not report exact totals from a partial result or infer them from earlier searches.
   Never infer prices from compact summaries.
 - update_item fetches current state internally; do not call get_item just to update.
 - Tags are additive by default; replace tags only when the user explicitly asks.

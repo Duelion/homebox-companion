@@ -661,18 +661,35 @@ class GetPurchasePriceStatisticsTool:
                 return ToolResult(success=False, error=f"Expected one tag named '{name}', found {len(matches)}")
             selected.append(matches[0])
 
+        # Cache only the fields needed for price statistics, within this tool call.
+        # An item belonging to multiple tags is fetched once but counted in each tag.
+        item_details: dict[str, dict[str, Any]] = {}
         results = []
         for tag in selected:
-            result = await self._read_tag_statistics(client, token, params, tag)
+            result = await self._read_tag_statistics(client, token, params, tag, item_details)
             if not result.success:
                 return result
             results.append(result.data)
         if params.tag_names is None:
             return ToolResult(success=True, data=results[0])
-        return ToolResult(success=True, data={"tags": results})
+        unique_unpriced = sum(item["purchasePrice"] in (None, 0) for item in item_details.values())
+        return ToolResult(
+            success=True,
+            data={
+                "tags": results,
+                "unique_total": len(item_details),
+                "unique_with_purchase_price": len(item_details) - unique_unpriced,
+                "unique_without_purchase_price": unique_unpriced,
+            },
+        )
 
     async def _read_tag_statistics(
-        self, client: HomeboxClient, token: str, params: Params, tag: dict[str, Any]
+        self,
+        client: HomeboxClient,
+        token: str,
+        params: Params,
+        tag: dict[str, Any],
+        item_details: dict[str, dict[str, Any]],
     ) -> ToolResult:
         from ..core.config import settings
 
@@ -694,27 +711,31 @@ class GetPurchasePriceStatisticsTool:
                 return ToolResult(success=False, error="Item pagination was incomplete or changed during the scan")
             seen.update(ids)
 
-            # List responses may omit purchasePrice. Read full details in bounded batches.
-            for start in range(0, len(items), 10):
-                details = await asyncio.gather(
-                    *(client.get_item(token, item["id"]) for item in items[start : start + 10])
-                )
-                for item in details:
+            # List responses may omit purchasePrice. Read uncached details in bounded batches.
+            missing_ids = [item_id for item_id in ids if item_id not in item_details]
+            for start in range(0, len(missing_ids), 10):
+                batch_ids = missing_ids[start : start + 10]
+                details = await asyncio.gather(*(client.get_item(token, item_id) for item_id in batch_ids))
+                for item_id, item in zip(batch_ids, details, strict=True):
+                    if item.get("id") != item_id:
+                        return ToolResult(success=False, error="Item detail response did not match the requested ID")
                     if "purchasePrice" not in item:
                         return ToolResult(success=False, error="Item detail response did not include purchasePrice")
-                    price = item["purchasePrice"]
-                    entry = {
-                        "id": item["id"],
+                    item_details[item_id] = {
+                        "id": item_id,
                         "name": item["name"],
-                        "url": f"{settings.effective_link_base_url}/item/{item['id']}",
-                        "purchasePrice": price,
+                        "url": f"{settings.effective_link_base_url}/item/{item_id}",
+                        "purchasePrice": item["purchasePrice"],
                     }
-                    if price is None or price == 0:
-                        unpriced.append(entry)
-                    else:
-                        priced += 1
-                        if params.include_priced_items:
-                            priced_items.append(entry)
+
+            for item_id in ids:
+                entry = item_details[item_id]
+                if entry["purchasePrice"] in (None, 0):
+                    unpriced.append(entry)
+                else:
+                    priced += 1
+                    if params.include_priced_items:
+                        priced_items.append(entry)
 
             if len(seen) >= total:
                 break

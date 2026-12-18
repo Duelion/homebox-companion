@@ -327,3 +327,84 @@ async def test_long_purchase_price_scan_has_own_deadline(monkeypatch: pytest.Mon
     assert results[1]["data"]["with_purchase_price"] == 600
     assert client.get_item.await_count == 1000
     assert [message.tool_call_id for message in session.messages] == ["regular", "scan"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [None, "pagination", "timeout"])
+async def test_chat_price_scan_of_overlapping_tags(monkeypatch: pytest.MonkeyPatch, failure: str | None) -> None:
+    from homebox_companion.chat import orchestrator as orchestration
+    from homebox_companion.chat.llm_client import LLMClient
+
+    monkeypatch.setattr(orchestration, "TOOL_EXECUTION_TIMEOUT", 0.05)
+    monkeypatch.setattr(
+        orchestration, "TOOL_EXECUTION_TIMEOUT_OVERRIDES", {"get_purchase_price_statistics": 1.0 if failure else 4.0}
+    )
+    client = MagicMock()
+    client.list_tags = AsyncMock(return_value=[{"id": "a", "name": "Records"}, {"id": "b", "name": "Collection"}])
+    rows = [{"id": str(i), "name": f"Record {i}"} for i in range(1000)]
+    tag_rows = {"a": rows[:700], "b": rows[300:]}
+
+    async def list_items(_token, *, tag_ids, page, page_size):
+        items = tag_rows[tag_ids[0]]
+        if failure == "pagination" and tag_ids == ["b"] and page == 2:
+            return {"items": [], "total": len(items)}
+        return {"items": items[(page - 1) * page_size : page * page_size], "total": len(items)}
+
+    async def get_item(_token, item_id):
+        if failure == "timeout" and item_id == "700":
+            await asyncio.Event().wait()
+        await asyncio.sleep(0.002)
+        return {**rows[int(item_id)], "purchasePrice": 0 if int(item_id) < 400 else 100}
+
+    client.list_items = AsyncMock(side_effect=list_items)
+    client.get_item = AsyncMock(side_effect=get_item)
+    session = ChatSession()
+    llm = LLMClient()
+    continuation_results = []
+
+    async def complete_stream(messages, _tools):
+        if not any(message["role"] == "tool" for message in messages):
+            tool_call = SimpleNamespace(
+                index=0,
+                id="price-scan",
+                function=SimpleNamespace(
+                    name="get_purchase_price_statistics",
+                    arguments=json.dumps({"tag_names": ["Records", "Collection"], "unpriced_limit": 0}),
+                ),
+            )
+            delta = SimpleNamespace(content=None, tool_calls=[tool_call])
+        else:
+            tool_result = json.loads(next(message["content"] for message in messages if message["role"] == "tool"))
+            continuation_results.append(tool_result)
+            if tool_result["success"]:
+                content = f"Unique items: {tool_result['data']['unique_total']}"
+            else:
+                content = "The scan did not complete; exact totals are unavailable."
+            delta = SimpleNamespace(content=content, tool_calls=None)
+        yield SimpleNamespace(choices=[SimpleNamespace(delta=delta, message=None)], usage=None)
+
+    monkeypatch.setattr(llm, "complete_stream", complete_stream)
+    orchestrator = ChatOrchestrator(session=session, executor=ToolExecutor(client), llm=llm)
+    events = [
+        event async for event in orchestrator.process_message("Compare prices in Records and Collection", "token")
+    ]
+    results = [event.data["result"] for event in events if event.type == ChatEventType.TOOL_RESULT]
+    assert len(results) == 1 and results == continuation_results
+    assert events[-1].type == ChatEventType.DONE
+    fetched_ids = [call.args[1] for call in client.get_item.await_args_list]
+    assert len(fetched_ids) == len(set(fetched_ids))
+    if failure:
+        assert not results[0]["success"]
+        assert "data" not in results[0]
+        expected_error = "incomplete" if failure == "pagination" else "timed out"
+        assert expected_error in results[0]["error"]
+        assert session.messages[-1].content == "The scan did not complete; exact totals are unavailable."
+    else:
+        data = results[0]["data"]
+        assert len(fetched_ids) == 1000
+        assert [tag["total"] for tag in data["tags"]] == [700, 700]
+        assert [tag["without_purchase_price"] for tag in data["tags"]] == [400, 100]
+        assert data["unique_total"] == 1000
+        assert data["unique_without_purchase_price"] == 400
+        assert data["unique_with_purchase_price"] == 600
+        assert session.messages[-1].content == "Unique items: 1000"
