@@ -35,8 +35,10 @@ from .types import ChatMessage, ToolCall
 # Prevents infinite loops if LLM keeps making tool calls
 MAX_TOOL_RECURSION_DEPTH = 25
 
-# Timeout for parallel tool execution (seconds)
+# Per-call deadlines (seconds). Purchase-price statistics reads every item
+# in the selected tags; larger inventories need more time than ordinary reads.
 TOOL_EXECUTION_TIMEOUT = 60.0
+TOOL_EXECUTION_TIMEOUT_OVERRIDES = {"get_purchase_price_statistics": 300.0}
 
 
 # =============================================================================
@@ -725,38 +727,25 @@ class ChatOrchestrator:
 
         async def run_tool(tc: ToolCall) -> ToolExecution:
             """Execute a single tool and capture result."""
+            from ..mcp.types import ToolResult
+
             start_time = time.perf_counter()
+            deadline = TOOL_EXECUTION_TIMEOUT_OVERRIDES.get(tc.name, TOOL_EXECUTION_TIMEOUT)
             try:
-                result = await self._executor.execute(tc.name, tc.arguments, token)
+                async with asyncio.timeout(deadline):
+                    result = await self._executor.execute(tc.name, tc.arguments, token)
+            except TimeoutError:
+                logger.warning(f"[CHAT] Tool '{tc.name}' timed out after {deadline}s")
+                result = ToolResult(success=False, error=f"Tool execution timed out after {deadline:g} seconds")
             except Exception as e:
                 logger.exception(f"[CHAT] Tool '{tc.name}' raised unexpected exception")
-                from ..mcp.tools import ToolResult
-
                 result = ToolResult(success=False, error=f"Tool execution failed: {e}")
             elapsed_ms = (time.perf_counter() - start_time) * 1000
             return ToolExecution(tc=tc, result=result, elapsed_ms=elapsed_ms)
 
-        # Execute all tools in parallel with timeout protection
-        try:
-            executions = await asyncio.wait_for(
-                asyncio.gather(*(run_tool(tc) for tc in tool_calls)),
-                timeout=TOOL_EXECUTION_TIMEOUT,
-            )
-        except TimeoutError:
-            logger.error(
-                f"[CHAT] Tool execution timed out after {TOOL_EXECUTION_TIMEOUT}s for {len(tool_calls)} tool(s)"
-            )
-            # Add timeout error responses for all pending tools
-            for tc in tool_calls:
-                error_dict = {
-                    "success": False,
-                    "error": f"Tool execution timed out after {TOOL_EXECUTION_TIMEOUT}s",
-                }
-                self._record_tool_result(tc.id, json.dumps(error_dict))
-                # Emit tool_result for timeout case so frontend can show error state
-                yield self._emitter.tool_result(tc.name, error_dict, tc.id)
-            yield self._emitter.error(f"Tool execution timed out after {TOOL_EXECUTION_TIMEOUT:.0f} seconds")
-            return
+        # Each read has its own deadline so a timed-out sibling cannot discard
+        # results from successful calls, including a longer inventory scan.
+        executions = await asyncio.gather(*(run_tool(tc) for tc in tool_calls))
 
         # Process results in original order, adding to history sequentially
         for execution in executions:

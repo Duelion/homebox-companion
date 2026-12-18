@@ -6,6 +6,7 @@ import asyncio
 import json
 from types import SimpleNamespace
 from typing import Any, cast
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import FastAPI, HTTPException, Request
@@ -280,3 +281,49 @@ async def test_unexpected_approval_error_hides_its_details(monkeypatch: pytest.M
     assert response.status_code == 500
     assert b"secret-token" not in response.body
     assert "interrupted" in json.loads(session.get_history()[0]["content"])["error"]
+
+
+@pytest.mark.asyncio
+async def test_long_purchase_price_scan_has_own_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Scale the timings down while reproducing 1,000 detail reads in batches
+    # that exceed the ordinary read deadline.
+    from homebox_companion.chat import orchestrator as orchestration
+
+    monkeypatch.setattr(orchestration, "TOOL_EXECUTION_TIMEOUT", 0.05)
+    monkeypatch.setattr(orchestration, "TOOL_EXECUTION_TIMEOUT_OVERRIDES", {"get_purchase_price_statistics": 4.0})
+    client = MagicMock()
+    client.list_tags = AsyncMock(return_value=[{"id": "records", "name": "Records"}])
+    entries = [{"id": str(i), "name": f"Record {i}"} for i in range(1000)]
+
+    async def list_items(_token, *, tag_ids, page, page_size):
+        assert tag_ids == ["records"]
+        return {"items": entries[(page - 1) * page_size : page * page_size], "total": len(entries)}
+
+    async def get_item(_token, item_id):
+        await asyncio.sleep(0.002)
+        return {**entries[int(item_id)], "purchasePrice": 0 if int(item_id) < 400 else 100}
+
+    async def stuck(_token):
+        await asyncio.Event().wait()
+
+    client.list_items = AsyncMock(side_effect=list_items)
+    client.get_item = AsyncMock(side_effect=get_item)
+    client.get_statistics = AsyncMock(side_effect=stuck)
+    session = ChatSession()
+    orchestrator = ChatOrchestrator(session=session, executor=ToolExecutor(client))
+    calls = [
+        ToolCall(id="regular", name="get_statistics", arguments={}),
+        ToolCall(
+            id="scan", name="get_purchase_price_statistics", arguments={"tag_name": "Records", "unpriced_limit": 0}
+        ),
+    ]
+    events = [event async for event in orchestrator._execute_tools_parallel(calls, "token")]
+    results = [event.data["result"] for event in events if event.type == ChatEventType.TOOL_RESULT]
+    assert len(results) == 2
+    assert not results[0]["success"] and "timed out" in results[0]["error"]
+    assert results[1]["success"]
+    assert results[1]["data"]["total"] == 1000
+    assert results[1]["data"]["without_purchase_price"] == 400
+    assert results[1]["data"]["with_purchase_price"] == 600
+    assert client.get_item.await_count == 1000
+    assert [message.tool_call_id for message in session.messages] == ["regular", "scan"]
