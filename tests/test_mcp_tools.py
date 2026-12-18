@@ -598,3 +598,48 @@ class TestGetPurchasePriceStatistics:
         )
         assert not result.success
         assert mock_client.list_items.await_count == 2
+
+    @pytest.mark.asyncio
+    async def test_limits_displayed_items_without_limiting_count_and_can_include_priced_items(self, mock_client):
+        mock_client.list_tags.return_value = [{"id": "tag-1", "name": "Records"}]
+        entries = [
+            {"id": "1", "name": "A priced item", "purchasePrice": 8700},
+            {"id": "2", "name": "C unpriced item", "purchasePrice": 0},
+            {"id": "3", "name": "B unpriced item", "purchasePrice": None},
+        ]
+        mock_client.list_items.return_value = {"items": entries, "total": 3}
+        mock_client.get_item.side_effect = lambda token, item_id: next(i for i in entries if i["id"] == item_id)
+        result = await GetPurchasePriceStatisticsTool().execute(
+            mock_client,
+            "token",
+            GetPurchasePriceStatisticsTool.Params(tag_name="Records", unpriced_limit=1, include_priced_items=True),
+        )
+        assert result.success
+        assert result.data["total"] == 3
+        assert result.data["without_purchase_price"] == 2
+        assert result.data["unpriced_items_returned"] == 1
+        assert [item["id"] for item in result.data["unpriced_items"]] == ["3"]
+        assert result.data["priced_items"][0]["purchasePrice"] == 8700
+        assert result.data["tag_url"].endswith("/items?tags=tag-1")
+
+    @pytest.mark.asyncio
+    async def test_compares_multiple_tags_in_one_tool_call(self, mock_client):
+        mock_client.list_tags.return_value = [{"id": "one", "name": "Records"}, {"id": "two", "name": "Games"}]
+        mock_client.list_items.side_effect = [
+            {"items": [{"id": "1"}], "total": 1},
+            {"items": [{"id": "2"}], "total": 1},
+        ]
+        mock_client.get_item.side_effect = [
+            {"id": "1", "name": "Record", "purchasePrice": 0},
+            {"id": "2", "name": "Game", "purchasePrice": 99},
+        ]
+        result = await GetPurchasePriceStatisticsTool().execute(
+            mock_client,
+            "token",
+            GetPurchasePriceStatisticsTool.Params(tag_names=["Records", "games"], unpriced_limit=0),
+        )
+        assert result.success
+        assert [tag["without_purchase_price"] for tag in result.data["tags"]] == [1, 0]
+        assert [tag["with_purchase_price"] for tag in result.data["tags"]] == [0, 1]
+        assert result.data["tags"][0]["unpriced_items"] == []
+        assert mock_client.list_tags.await_count == 1

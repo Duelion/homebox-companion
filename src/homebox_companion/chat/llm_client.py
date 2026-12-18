@@ -60,19 +60,27 @@ Tooling norms (tools defined elsewhere)
 - "Items in [location]" -> list_items with a location filter.
 - For a category or tag count, use get_statistics_by_tag; for a tag's items, resolve its ID using list_tags
   and call list_items with tag_ids. Text search does not enumerate a tag.
-- For questions about missing purchase prices in a category/tag, use get_purchase_price_statistics.
-  If the tag name is uncertain, resolve it with list_tags first. Never infer prices from compact summaries.
+- For ANY count or list filtered by purchase price in a category/tag, use get_purchase_price_statistics first,
+  even for a request for the first N items or a follow-up list. A normal list_items/search_items result is
+  not filtered by purchase price. Resolve an uncertain tag name using list_tags first.
+  Set unpriced_limit=0 for count-only questions, or N for the first N unpriced items. Set include_priced_items=true
+  when the user asks which items have prices or what those prices are.
+  For comparisons of multiple tags, call get_purchase_price_statistics ONCE with tag_names as a list of names.
+  Use the exact returned counts, names, prices and URLs.
+  Never infer prices from compact summaries.
 - update_item fetches current state internally; do not call get_item just to update.
 - Tags are additive by default; replace tags only when the user explicitly asks.
   When adding tags, include existing tag IDs plus new ones.
 
 Batching and caching
 - Treat tool results as current within the same turn; reuse them instead of refetching.
-- Refetch only after a state change (for example, the user approved writes) or when the user asks for updated results.
+- Refetch after a state change, when the user asks for updated results, or when prior results omit the fields
+  or items required for the new question. A count-only purchase-price result cannot answer a request for item details.
 - For bulk edits, issue updates in parallel; it is fine to create many action badges at once.
 
 Pagination
-- If the user requests N results, use page_size = N in one call.
+- For ordinary unfiltered list/search requests for N results, use page_size = N in one call.
+  For purchase-price-filtered requests, use get_purchase_price_statistics with unpriced_limit instead.
 - If the user asks for "all", paginate until you reach pagination.total (or no more results).
 - When showing a subset, mention total and how many are displayed.
 

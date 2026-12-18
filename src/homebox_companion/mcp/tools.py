@@ -619,14 +619,32 @@ class GetPurchasePriceStatisticsTool:
 
     name: str = "get_purchase_price_statistics"
     description: str = (
-        "Count all items in a named tag with and without a purchase price, and list the unpriced items. "
-        "Use for questions such as 'how many records have no price?'. "
+        "Count all items in one or several named tags with and without a purchase price, and list the unpriced items. "
+        "Use whenever filtering a tag by purchase price, including counting, listing the first N unpriced items, "
+        "or identifying priced items. Use tag_names for a comparison of multiple tags in a single call. "
         "Reads all pages and authoritative item prices automatically."
     )
     permission: ToolPermission = ToolPermission.READ
 
     class Params(ToolParams):
-        tag_name: str = Field(description="Exact inventory tag name (case-insensitive)")
+        tag_name: str | None = Field(default=None, description="One exact inventory tag name (case-insensitive)")
+        tag_names: list[str] | None = Field(
+            default=None, min_length=1, description="Exact inventory tag names to compare in a single call"
+        )
+        unpriced_limit: int | None = Field(
+            default=None,
+            ge=0,
+            description="Maximum unpriced items to list alphabetically; counts always cover all items",
+        )
+        include_priced_items: bool = Field(
+            default=False, description="Include names, links and purchase prices of priced items when requested"
+        )
+
+        @model_validator(mode="after")
+        def validate_tag_scope(self):
+            if (self.tag_name is None) == (self.tag_names is None):
+                raise ValueError("Provide either tag_name or tag_names")
+            return self
 
     async def execute(
         self,
@@ -634,17 +652,34 @@ class GetPurchasePriceStatisticsTool:
         token: str,
         params: Params,
     ) -> ToolResult:
+        tags = await client.list_tags(token)
+        names = params.tag_names if params.tag_names is not None else [params.tag_name or ""]
+        selected = []
+        for name in dict.fromkeys(name.casefold() for name in names):
+            matches = [tag for tag in tags if (tag.get("name") or "").casefold() == name]
+            if len(matches) != 1:
+                return ToolResult(success=False, error=f"Expected one tag named '{name}', found {len(matches)}")
+            selected.append(matches[0])
+
+        results = []
+        for tag in selected:
+            result = await self._read_tag_statistics(client, token, params, tag)
+            if not result.success:
+                return result
+            results.append(result.data)
+        if params.tag_names is None:
+            return ToolResult(success=True, data=results[0])
+        return ToolResult(success=True, data={"tags": results})
+
+    async def _read_tag_statistics(
+        self, client: HomeboxClient, token: str, params: Params, tag: dict[str, Any]
+    ) -> ToolResult:
         from ..core.config import settings
 
-        tags = await client.list_tags(token)
-        matches = [tag for tag in tags if (tag.get("name") or "").casefold() == params.tag_name.casefold()]
-        if len(matches) != 1:
-            return ToolResult(success=False, error=f"Expected one tag named '{params.tag_name}', found {len(matches)}")
-
-        tag = matches[0]
         page = 1
         seen: set[str] = set()
         unpriced: list[dict[str, Any]] = []
+        priced_items: list[dict[str, Any]] = []
         priced = 0
         expected_total: int | None = None
         while True:
@@ -668,16 +703,18 @@ class GetPurchasePriceStatisticsTool:
                     if "purchasePrice" not in item:
                         return ToolResult(success=False, error="Item detail response did not include purchasePrice")
                     price = item["purchasePrice"]
+                    entry = {
+                        "id": item["id"],
+                        "name": item["name"],
+                        "url": f"{settings.effective_link_base_url}/item/{item['id']}",
+                        "purchasePrice": price,
+                    }
                     if price is None or price == 0:
-                        unpriced.append(
-                            {
-                                "id": item["id"],
-                                "name": item["name"],
-                                "url": f"{settings.effective_link_base_url}/item/{item['id']}",
-                            }
-                        )
+                        unpriced.append(entry)
                     else:
                         priced += 1
+                        if params.include_priced_items:
+                            priced_items.append(entry)
 
             if len(seen) >= total:
                 break
@@ -685,16 +722,19 @@ class GetPurchasePriceStatisticsTool:
 
         if len(seen) != total:
             return ToolResult(success=False, error="Item count changed during the scan")
-        return ToolResult(
-            success=True,
-            data={
-                "tag": tag["name"],
-                "total": total,
-                "with_purchase_price": priced,
-                "without_purchase_price": len(unpriced),
-                "unpriced_items": sorted(unpriced, key=lambda item: item["name"].casefold()),
-            },
-        )
+        unpriced_items = sorted(unpriced, key=lambda item: item["name"].casefold())[: params.unpriced_limit]
+        data = {
+            "tag": tag["name"],
+            "tag_url": f"{settings.effective_link_base_url}/items?tags={tag['id']}",
+            "total": total,
+            "with_purchase_price": priced,
+            "without_purchase_price": len(unpriced),
+            "unpriced_items_returned": len(unpriced_items),
+            "unpriced_items": unpriced_items,
+        }
+        if params.include_priced_items:
+            data["priced_items"] = sorted(priced_items, key=lambda item: item["name"].casefold())
+        return ToolResult(success=True, data=data)
 
 
 @register_tool
