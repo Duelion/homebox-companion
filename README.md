@@ -38,7 +38,7 @@ flowchart LR
 
 1. **Connect** – Enter directly with a configured Homebox API key, or use your existing Homebox credentials when no key is configured
 2. **Select Location** – Browse the location tree, search, or scan a Homebox QR code
-3. **Capture Photos** – Take or upload photos of items (supports multiple photos per item)
+3. **Capture Photos** – Use **Camera** to take photos, **One item** to group several views into one item, or **Separate items** to create one item per photo. Each selection starts a new batch.
 4. **AI Detection** – AI vision (via LiteLLM*) identifies items, quantities, and metadata
 5. **Review & Edit** – Adjust AI suggestions or ask AI to correct mistakes
 6. **Submit** – Items are created in your Homebox inventory with photos attached
