@@ -1,0 +1,80 @@
+import { readFile } from 'node:fs/promises';
+import { test, expect } from './fixtures/test';
+import type { Page } from '@playwright/test';
+import { json } from './fixtures/api';
+import { createdItem, detectedItems } from './fixtures/data';
+import { selectLocation, analyzePhotos, confirmItems, submitItems } from './helpers/scan';
+import { fileURLToPath } from 'node:url';
+
+const photos = [1, 2].map((n) =>
+	fileURLToPath(
+		new URL('../../../tests/assets/single_item_multi_image_' + n + '.jpg', import.meta.url)
+	)
+);
+
+async function choose(page: Page, name: string) {
+	const pending = page.waitForEvent('filechooser');
+	await page.getByRole('button', { name, exact: true }).click();
+	await (await pending).setFiles(photos);
+	await expect(page.getByRole('button', { name: 'Analyze with AI' })).toBeEnabled();
+}
+
+test('two angles go to one detection and one item with two attachments', async ({ page, api }) => {
+	const bodies: string[] = [];
+	let items = 0;
+	let attachments = 0;
+	api.on('POST', '/api/tools/vision/detect', (req) => {
+		bodies.push(req.postDataBuffer()!.toString('latin1'));
+		return json(detectedItems(['Lamp']));
+	});
+	api.on('POST', '/api/items', () => {
+		items++;
+		return json(createdItem('lamp-1', 'Lamp'));
+	});
+	api.on('POST', '/api/items/lamp-1/attachments', () => {
+		attachments++;
+		return json({});
+	});
+	await selectLocation(page);
+	await choose(page, 'One item');
+	await expect(page.getByText('Image Count: 2')).toBeVisible();
+	await analyzePhotos(page);
+	expect(bodies).toHaveLength(1);
+	expect(bodies[0]).toContain('name="single_item"\r\n\r\ntrue');
+	expect(bodies[0]).toContain('name="image"; filename="single_item_multi_image_1.jpg"');
+	expect(bodies[0]).toContain('name="additional_images"; filename="single_item_multi_image_2.jpg"');
+	await confirmItems(page, 1);
+	await submitItems(page);
+	await expect(page).toHaveURL(/\/success$/);
+	expect([items, attachments]).toEqual([1, 2]);
+});
+
+test('each selection is independent on narrow screens', async ({ page }) => {
+	await page.setViewportSize({ width: 360, height: 800 });
+	await selectLocation(page);
+	await choose(page, 'Separate items');
+	await expect(page.getByText('Image Count: 1')).toHaveCount(2);
+	await choose(page, 'One item');
+	await choose(page, 'One item');
+	await expect(page.getByText('Image Count: 2')).toHaveCount(2);
+	await expect(page.getByText('Image Count: 1')).toHaveCount(2);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+});
+
+test('One item skips a bad first file and groups the remaining photos', async ({ page }) => {
+	await selectLocation(page);
+	const pending = page.waitForEvent('filechooser');
+	await page.getByRole('button', { name: 'One item', exact: true }).click();
+	const valid = await Promise.all(
+		photos.map(async (path, i) => ({
+			name: i + '.jpg',
+			mimeType: 'image/jpeg',
+			buffer: await readFile(path),
+		}))
+	);
+	await (
+		await pending
+	).setFiles([{ name: 'bad.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('bad') }, ...valid]);
+	await expect(page.getByText('Image Count: 2', { exact: true })).toBeVisible();
+	await expect(page.getByAltText('Captured 2', { exact: true })).toHaveCount(0);
+});

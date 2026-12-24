@@ -33,6 +33,7 @@
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import X from '@lucide/svelte/icons/x';
 	import Camera from '@lucide/svelte/icons/camera';
+	import Images from '@lucide/svelte/icons/images';
 	import Upload from '@lucide/svelte/icons/upload';
 	import Image from '@lucide/svelte/icons/image';
 	import MapPin from '@lucide/svelte/icons/map-pin';
@@ -44,6 +45,8 @@
 	let maxImages = $state(30);
 	let maxFileSizeMb = $state(10);
 
+	let groupedInput = $state<HTMLInputElement>();
+	let pendingBatches = $state(0);
 	let fileInput = $state<HTMLInputElement>();
 	let cameraInput = $state<HTMLInputElement>();
 
@@ -209,14 +212,28 @@
 	// FILE HANDLING
 	// ==========================================================================
 
+	type FileOptions = {
+		targetFile?: File;
+		cameraSignal?: AbortSignal;
+		grouped?: boolean;
+	};
+
+	async function acceptFiles(files: File[], options: FileOptions = {}) {
+		pendingBatches++;
+		try {
+			return await processFiles(files, options);
+		} finally {
+			pendingBatches--;
+		}
+	}
+
 	/**
 	 * Validate before mutating workflow state; recheck scope, identity and limits after every await.
-	 * Resolves to why the last file turned down was, if any.
+	 * Return the last rejection reason, if any.
 	 */
-	async function acceptFiles(
+	async function processFiles(
 		files: File[],
-		targetFile?: File,
-		cameraSignal?: AbortSignal
+		{ targetFile, cameraSignal, grouped }: FileOptions
 	): Promise<string | undefined> {
 		let rejection: string | undefined;
 		const scope = JSON.stringify(captureSessionScope());
@@ -263,6 +280,8 @@
 					separateItems: false,
 					extraInstructions: '',
 				});
+				// Follow the first valid file even if another batch prepends a card.
+				if (grouped) targetFile = validated;
 				expandedImages.clear();
 			}
 		}
@@ -273,7 +292,7 @@
 		const input = e.target as HTMLInputElement;
 		const files = Array.from(input.files ?? []);
 		input.value = '';
-		void acceptFiles(files);
+		void acceptFiles(files, { grouped: input === groupedInput });
 	}
 
 	function handleAdditionalImageSelect(imageIndex: number, e: Event) {
@@ -281,7 +300,7 @@
 		const files = Array.from(input.files ?? []);
 		input.value = '';
 		const targetFile = images[imageIndex]?.file;
-		if (targetFile) void acceptFiles(files, targetFile);
+		if (targetFile) void acceptFiles(files, { targetFile });
 	}
 
 	/** Keep ordinary text paste intact; validate clipboard photos through the same path. */
@@ -293,7 +312,7 @@
 		if (!files.length) return;
 		e.preventDefault();
 		const targetFile = images[imageIndex]?.file;
-		if (targetFile) void acceptFiles(files, targetFile);
+		if (targetFile) void acceptFiles(files, { targetFile });
 	}
 
 	// ==========================================================================
@@ -479,7 +498,28 @@
 		// Reset the starting flag in case cancel happened during startup
 		isStartingAnalysis = false;
 	}
+
+	const captureActions = [
+		{ label: 'Camera', icon: Camera, open: () => openCamera() },
+		{ label: 'One item', icon: Images, open: () => groupedInput?.click() },
+		{ label: 'Separate items', icon: Upload, open: () => fileInput?.click() },
+	];
 </script>
+
+{#snippet captureButtons()}
+	<div class="mx-auto grid w-full max-w-md grid-cols-3 gap-2">
+		{#each captureActions as action (action.label)}
+			<button
+				type="button"
+				class="flex flex-col items-center gap-2 rounded-2xl bg-primary-500/10 px-1 py-5 text-caption font-medium text-primary-400 transition-all hover:bg-primary-500/20"
+				onclick={action.open}
+			>
+				<action.icon size={32} strokeWidth={1.5} />
+				<span>{action.label}</span>
+			</button>
+		{/each}
+	</div>
+{/snippet}
 
 <svelte:head>
 	<title>Capture Items - Homebox Companion</title>
@@ -654,42 +694,7 @@
 			<div class="mb-4 space-y-3">
 				<!-- Add more images buttons (above image cards) -->
 				{#if totalImageCount < maxImages && !showAnalyzingUI}
-					<div class="flex gap-3">
-						<button
-							type="button"
-							class="group flex flex-1 items-center justify-center rounded-2xl bg-primary-500/10 py-6 transition-all hover:bg-primary-500/20"
-							onclick={() => openCamera()}
-						>
-							<div class="flex flex-col items-center gap-2">
-								<Camera
-									class="text-primary-400 transition-colors group-hover:text-primary-300"
-									size={40}
-									strokeWidth={1.5}
-								/>
-								<span
-									class="text-caption font-medium text-primary-400 transition-colors group-hover:text-primary-300"
-									>Camera</span
-								>
-							</div>
-						</button>
-						<button
-							type="button"
-							class="group flex flex-1 items-center justify-center rounded-2xl bg-primary-500/10 py-6 transition-all hover:bg-primary-500/20"
-							onclick={() => fileInput?.click()}
-						>
-							<div class="flex flex-col items-center gap-2">
-								<Upload
-									class="text-primary-400 transition-colors group-hover:text-primary-300"
-									size={40}
-									strokeWidth={1.5}
-								/>
-								<span
-									class="text-caption font-medium text-primary-400 transition-colors group-hover:text-primary-300"
-									>Upload</span
-								>
-							</div>
-						</button>
-					</div>
+					{@render captureButtons()}
 				{/if}
 
 				{#each images as image, index (image.dataUrl)}
@@ -936,46 +941,11 @@
 			<!-- Enhanced empty state -->
 			<div class="mb-6 flex flex-col items-center px-4 py-12">
 				<!-- Capture buttons -->
-				<div class="mb-6 flex gap-4">
-					<button
-						type="button"
-						class="group flex aspect-square w-28 items-center justify-center rounded-2xl bg-primary-500/10 transition-all hover:bg-primary-500/20"
-						onclick={() => openCamera()}
-					>
-						<div class="flex flex-col items-center gap-2">
-							<Camera
-								class="text-primary-400 transition-colors group-hover:text-primary-300"
-								size={40}
-								strokeWidth={1.5}
-							/>
-							<span
-								class="text-caption font-medium text-primary-400 transition-colors group-hover:text-primary-300"
-								>Camera</span
-							>
-						</div>
-					</button>
-					<button
-						type="button"
-						class="group flex aspect-square w-28 items-center justify-center rounded-2xl bg-primary-500/10 transition-all hover:bg-primary-500/20"
-						onclick={() => fileInput?.click()}
-					>
-						<div class="flex flex-col items-center gap-2">
-							<Upload
-								class="text-primary-400 transition-colors group-hover:text-primary-300"
-								size={40}
-								strokeWidth={1.5}
-							/>
-							<span
-								class="text-caption font-medium text-primary-400 transition-colors group-hover:text-primary-300"
-								>Upload</span
-							>
-						</div>
-					</button>
-				</div>
-
+				<div class="mb-6 w-full">{@render captureButtons()}</div>
 				<h3 class="mb-2 text-center text-h3 text-neutral-100">Capture your items</h3>
 				<p class="mb-4 max-w-xs text-center text-body-sm text-neutral-400">
-					Take photos or upload images of items you want to add to your inventory
+					Choose One item for different angles of the same item, or Separate items for one item per
+					photo.
 				</p>
 
 				<p class="text-caption text-neutral-500">
@@ -990,6 +960,14 @@
 			accept="image/jpeg,image/png,image/jpg,image/webp,image/gif,image/heic,image/heif"
 			multiple
 			bind:this={fileInput}
+			onchange={handleFileSelect}
+			class="hidden"
+		/>
+		<input
+			type="file"
+			accept="image/jpeg,image/png,image/jpg,image/webp,image/gif,image/heic,image/heif"
+			multiple
+			bind:this={groupedInput}
 			onchange={handleFileSelect}
 			class="hidden"
 		/>
@@ -1023,11 +1001,13 @@
 			<Button
 				variant="primary"
 				full
-				disabled={images.length === 0 || isStartingAnalysis}
+				disabled={images.length === 0 || isStartingAnalysis || pendingBatches > 0}
 				onclick={startAnalysis}
 			>
 				{#if isStartingAnalysis}
 					<span>Starting...</span>
+				{:else if pendingBatches > 0}
+					<span>Reading photos…</span>
 				{:else}
 					<span>Analyze with AI</span>
 				{/if}
@@ -1043,7 +1023,8 @@
 {#if cameraTarget}
 	<CameraCapture
 		remaining={maxImages - totalImageCount}
-		onCapture={(file, signal) => acceptFiles([file], cameraTarget?.file, signal)}
+		onCapture={(file, signal) =>
+			acceptFiles([file], { targetFile: cameraTarget?.file, cameraSignal: signal })}
 		onRemove={removeCameraPhoto}
 		onClose={() => (cameraTarget = null)}
 		onUseFilePicker={chooseFileInsteadOfCamera}
