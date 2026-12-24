@@ -299,7 +299,9 @@ export interface LLMProfile {
 	key_cleared?: boolean;
 	destination?: string;
 	api_base: string | null;
-	disable_workers_ai_gemma_thinking?: boolean;
+	reasoning_effort?: string | null;
+	advanced_json?: string;
+	advanced?: Record<string, unknown>;
 	status: ProfileStatus;
 }
 
@@ -308,7 +310,9 @@ export interface LLMProfileCreate {
 	model: string;
 	api_key?: string | null;
 	api_base?: string | null;
-	disable_workers_ai_gemma_thinking?: boolean;
+	reasoning_effort?: string | null;
+	advanced_json?: string;
+	advanced?: Record<string, unknown>;
 	status?: ProfileStatus;
 }
 
@@ -318,7 +322,9 @@ export interface LLMProfileUpdate {
 	model?: string | null;
 	api_key?: string | null;
 	api_base?: string | null;
-	disable_workers_ai_gemma_thinking?: boolean;
+	reasoning_effort?: string | null;
+	advanced_json?: string;
+	advanced?: Record<string, unknown>;
 	status?: ProfileStatus | null;
 }
 
@@ -331,7 +337,26 @@ export interface TestConnectionResponse {
 	} | null;
 }
 
+export interface ProfileCapabilities {
+	levels: string[];
+	parameters: string[];
+	known: boolean;
+	override?: boolean;
+	error?: string;
+	preview: Record<string, unknown>;
+}
 export const llmProfiles = {
+	capabilities: (data: LLMProfileUpdate, signal: AbortSignal) =>
+		request<ProfileCapabilities>('/llm/capabilities', {
+			method: 'POST',
+			body: JSON.stringify(data),
+			signal,
+		}),
+	testDraft: (data: LLMProfileUpdate) =>
+		request<TestConnectionResponse>('/llm/test-draft', {
+			method: 'POST',
+			body: JSON.stringify(data),
+		}),
 	/** List all LLM profiles (API keys masked) */
 	list: () => request<{ profiles: LLMProfile[] }>('/llm/profiles'),
 

@@ -142,13 +142,14 @@ View and download server and LLM debug logs from Settings. Logs can contain
 inventory details, so share exports carefully. See the
 [deployment guide](docs/deployment.md#logs) for log handling details.
 
-When editing an AI profile, leave the API key blank to keep its saved key, including when changing the model or API base URL. A primary profile without a key uses the configured environment default; a fallback without a key inherits the primary key. Set a profile's own key when it needs different credentials.
+When editing a profile, a blank key keeps the existing credential. Review [shared credential settings](#shared-llm-profile-credentials) before changing endpoints.
+
+**Reasoning effort** defaults to the provider setting. The picker uses the installed LiteLLM model metadata. **Unavailable** means no known levels. Use **Advanced parameters** to add validated JSON overrides to this profile. Advanced reasoning takes precedence. Model-specific parameters may still be rejected or ignored by the provider. Use **Test** to send a short connection check without saving your draft. Companion keeps control of authentication, URLs, prompts, schemas, tools, streaming, timeouts and token limits.
 
 For a direct Cloudflare Workers AI profile using
 `openai/@cf/google/gemma-4-26b-a4b-it` and
-`https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1`, enable
-**Disable Gemma thinking** to send `chat_template_kwargs.enable_thinking=false`.
-The option is off by default and does not affect other models or gateways.
+`https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1`, enter
+`{"chat_template_kwargs":{"enable_thinking":false}}` in Advanced parameters. Existing profiles using the original Gemma toggle retain this option on the matching endpoint.
 
 ## ✨ Features
 
@@ -203,6 +204,7 @@ The chat assistant has access to 24 tools for interacting with your Homebox inve
 | `get_location_tree` | Get hierarchical location tree |
 | `get_statistics` | Get inventory statistics |
 | `get_statistics_by_location` | Item counts by location |
+| `get_inventory_statistics` | Exact filtered record counts, field completeness and numeric summaries |
 | `get_statistics_by_tag` | Item counts by tag |
 | `get_attachment` | Get attachment content |
 
@@ -379,6 +381,7 @@ HBC_IMAGE_QUALITY=high
 
 | Variable | Default | Description |
 |----------|---------|-------------|
+| `HBC_LLM_TRUSTED_ENDPOINTS` | Empty | Additional approved API roots for credential reuse with the same provider |
 | `HBC_CAPTURE_MAX_IMAGES` | `30` | Maximum photos per capture session |
 | `HBC_CAPTURE_MAX_FILE_SIZE_MB` | `10` | Maximum file size per image in MB |
 
@@ -580,3 +583,7 @@ Ask for counts, missing prices or serial numbers, or sums and averages of prices
 On two isolated local inventories of 100 records the serial completeness scan took 155 ms on 0.26.2 and 145 ms on 0.27.0. Summary prices took 9 ms and 8 ms respectively. A statistics call has a 120-second deadline. Detail reads are shared across overlapping tags within that call.
 
 With **Separate into multiple items** off, Companion analyzes all views of the card together. With it on, each photo is analyzed separately for distinct objects. Multiple angles can produce duplicates. Use Description for quantity hints and edit the result in Review. AI correction uses the photos currently attached to the reviewed item.
+
+### Contributor credits for the next release
+
+Thanks to Oleg Kostin (@kostinos) for the location, inventory statistics, grouped capture and Workers AI contributions in #203, #207, #208 and #202, and to Peter Wilfahrt (@p-w) for the credential protection fix in #205.

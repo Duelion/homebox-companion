@@ -14,6 +14,7 @@
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import { llmProfiles, type LLMProfile, type ProfileStatus } from '$lib/api/settings';
 	import Button from '$lib/components/Button.svelte';
+	import InferenceOptions from './InferenceOptions.svelte';
 	import Modal from '$lib/components/Modal.svelte';
 
 	// State
@@ -32,12 +33,16 @@
 	let formModel = $state('');
 	let formApiKey = $state('');
 	let formApiBase = $state('');
-	let formDisableGemmaThinking = $state(false);
+	let effort = $state('');
+	let advanced = $state('');
+	let valid = $state(false);
+	let draftVersion = 0;
 	let formStatus = $state<ProfileStatus>('off');
 
 	let clearKey = $state(false);
 	let confirmation = $state<{ test: boolean; to: string; model: string } | null>(null);
 	let draftResult = $state('');
+	let testingDraft = $state(false);
 	let saving = $state(false);
 	let disposed = false;
 	let editorGeneration = 0;
@@ -85,7 +90,9 @@
 		formModel = '';
 		formApiKey = '';
 		formApiBase = '';
-		formDisableGemmaThinking = false;
+		effort = '';
+		advanced = '';
+		valid = false;
 		formStatus = 'off';
 		clearKey = false;
 		confirmation = null;
@@ -102,7 +109,12 @@
 		formModel = profile.model;
 		formApiKey = ''; // Don't pre-fill - user must re-enter
 		formApiBase = profile.api_base || '';
-		formDisableGemmaThinking = profile.disable_workers_ai_gemma_thinking ?? false;
+		effort = profile.reasoning_effort ?? '';
+		advanced =
+			profile.advanced && Object.keys(profile.advanced).length
+				? JSON.stringify(profile.advanced, null, 2)
+				: '';
+		valid = false;
 		formStatus = profile.status;
 		clearKey = false;
 		confirmation = null;
@@ -118,8 +130,15 @@
 		editingProfile = null;
 	}
 
+	function resetResult() {
+		draftVersion++;
+		confirmation = null;
+		draftResult = '';
+	}
 	async function handleSave(test = false, confirmed = false) {
-		if (saving || !showModal) return;
+		if (saving || !showModal || !valid) return;
+		testingDraft = test;
+		const version = draftVersion;
 		const operation = editorGeneration;
 		const isCurrent = () => !disposed && showModal && operation === editorGeneration;
 		saving = true;
@@ -129,13 +148,18 @@
 				model: formModel,
 				api_key: formApiKey || (clearKey ? '' : undefined),
 				api_base: formApiBase.trim(),
+				status: formStatus,
+				reasoning_effort: effort,
+				advanced_json: advanced.trim() || '{}',
 				reuse_from: confirmed ? editingProfile?.destination : undefined,
 			};
 			confirmation = null;
 			draftResult = '';
-			if (test && editingProfile) {
-				const response = await llmProfiles.test(editingProfile.name, draft);
-				if (isCurrent()) draftResult = response.message;
+			if (test) {
+				const response = editingProfile
+					? await llmProfiles.test(editingProfile.name, draft)
+					: await llmProfiles.testDraft(draft);
+				if (isCurrent() && version === draftVersion) draftResult = response.message;
 				return;
 			}
 			if (editingProfile) {
@@ -143,18 +167,12 @@
 				await llmProfiles.update(editingProfile.name, {
 					new_name: formName !== editingProfile.name ? formName : undefined,
 					...draft,
-					disable_workers_ai_gemma_thinking: formDisableGemmaThinking,
-					status: formStatus,
 				});
 			} else {
 				// Create new
 				await llmProfiles.create({
 					name: formName,
-					model: formModel,
-					api_key: formApiKey || (clearKey ? '' : undefined),
-					api_base: formApiBase || undefined,
-					disable_workers_ai_gemma_thinking: formDisableGemmaThinking,
-					status: formStatus,
+					...draft,
 				});
 			}
 			if (!isCurrent()) return;
@@ -163,7 +181,7 @@
 			closeModal();
 			await loadProfiles('Profile saved, but the list could not be refreshed: ');
 		} catch (e) {
-			if (isCurrent()) {
+			if (isCurrent() && version === draftVersion) {
 				if (e instanceof ApiError && e.status === 409 && e.message.includes('Confirm reuse')) {
 					confirmation = { test, to: formApiBase, model: formModel };
 					return;
@@ -359,6 +377,7 @@
 	<form
 		class="space-y-4"
 		oninput={() => {
+			draftVersion++;
 			confirmation = null;
 			draftResult = '';
 		}}
@@ -449,19 +468,14 @@
 			/>
 		</div>
 
-		{#if formModel === 'openai/@cf/google/gemma-4-26b-a4b-it'}
-			<label class="flex items-start gap-3">
-				<input type="checkbox" bind:checked={formDisableGemmaThinking} />
-				<span>
-					<span class="block text-body-sm font-medium text-neutral-300">Disable Gemma thinking</span
-					>
-					<span class="block text-caption text-neutral-500">
-						Applies to requests sent directly to Cloudflare Workers AI.
-					</span>
-				</span>
-			</label>
-		{/if}
-
+		<InferenceOptions
+			model={formModel}
+			base={formApiBase}
+			bind:effort
+			bind:raw={advanced}
+			bind:valid
+			onedit={resetResult}
+		/>
 		<div>
 			<label for="profile-status" class="mb-1 block text-body-sm font-medium text-neutral-300">
 				Status
@@ -513,16 +527,16 @@
 				</div>
 			</div>
 		{:else}
-			<div class="flex gap-3 pt-2">
-				{#if editingProfile}<Button
-						variant="secondary"
-						type="button"
-						disabled={saving}
-						onclick={() => handleSave(true)}>Test</Button
-					>{/if}
+			<div class="flex gap-2 pt-2">
+				<Button
+					variant="secondary"
+					type="button"
+					disabled={saving || !valid || !formModel.trim()}
+					onclick={() => handleSave(true)}>{saving && testingDraft ? 'Testing…' : 'Test'}</Button
+				>
 				<Button variant="ghost" full onclick={closeModal} type="button">Cancel</Button>
-				<Button variant="primary" full type="submit" disabled={saving}>
-					{saving ? 'Saving...' : 'Save'}
+				<Button variant="primary" full type="submit" disabled={saving || !valid}>
+					{saving && !testingDraft ? 'Saving...' : 'Save'}
 				</Button>
 			</div>
 		{/if}

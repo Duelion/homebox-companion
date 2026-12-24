@@ -138,6 +138,22 @@ export class MockApi {
 			})
 		);
 		this.on('GET', '/api/settings/custom-fields', () => json([]));
+		this.on('POST', '/api/llm/capabilities', (r) => {
+			const { model, advanced_json } = r.postDataJSON();
+			const levels = model.startsWith('gpt-') ? ['low', 'medium', 'high'] : [];
+			try {
+				const preview = JSON.parse(advanced_json);
+				return json({
+					levels,
+					preview,
+					known: !!levels.length,
+					parameters: ['seed', 'chat_template_kwargs'],
+					override: 'reasoning_effort' in preview,
+				});
+			} catch {
+				return json({ levels, parameters: [], error: 'Enter a valid JSON object' });
+			}
+		});
 		this.on('GET', '/api/llm/profiles', () => json({ profiles: [] }));
 		this.on('GET', '/api/chat/health', () =>
 			json({ status: 'ok', chat_enabled: true, max_history: 20, approval_timeout_seconds: 300 })

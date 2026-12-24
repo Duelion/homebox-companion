@@ -39,26 +39,53 @@ test('the Workers AI Gemma option is saved and restored with the profile', async
 			'https://api.cloudflare.com/client/v4/accounts/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/ai/v1',
 		has_api_key: true,
 		status: 'primary',
-		disable_workers_ai_gemma_thinking: false,
+		advanced: {},
 	};
 	api.on('GET', '/api/llm/profiles', () => json({ profiles: [profile] }));
 	api.on('PUT', '/api/llm/profiles/Workers%20AI', (request) => {
 		const changes = request.postDataJSON();
-		expect(changes.disable_workers_ai_gemma_thinking).toBe(true);
+		expect(JSON.parse(changes.advanced_json)).toEqual({
+			chat_template_kwargs: { enable_thinking: false },
+		});
 		expect(changes.api_key).toBeUndefined();
-		profile = { ...profile, disable_workers_ai_gemma_thinking: true };
+		profile = { ...profile, advanced: JSON.parse(changes.advanced_json) };
 		return json(profile);
 	});
 
 	await page.goto('/settings');
 	const edit = page.getByRole('button', { name: 'Edit profile', exact: true });
 	await edit.click();
-	const option = page.getByRole('checkbox', { name: /Disable Gemma thinking/ });
-	await expect(option).not.toBeChecked();
-	await option.check();
+	await expect(page.getByLabel('Reasoning effort', { exact: true })).toBeDisabled();
+	await page.getByText('Advanced parameters', { exact: true }).click();
+	await page.getByLabel('Add parameter').selectOption('chat_template_kwargs');
 	await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
 	await expect(page.getByRole('dialog')).toBeHidden();
 	await page.reload();
 	await edit.click();
-	await expect(option).toBeChecked();
+	await page.getByText(/Advanced parameters/).click();
+	await expect(page.getByLabel('Advanced JSON')).toHaveValue(/enable_thinking/);
+});
+
+test('invalid JSON blocks saving and testing a draft and an advanced effort overrides the picker', async ({
+	page,
+	api,
+}) => {
+	api.on('GET', '/api/llm/profiles', () =>
+		json({ profiles: [{ name: 'Primary', model: 'gpt-5-nano', status: 'primary' }] })
+	);
+	await page.goto('/settings');
+	await page.getByRole('button', { name: 'Edit profile' }).click();
+	const dialog = page.getByRole('dialog');
+	await dialog.getByLabel('Reasoning effort', { exact: true }).selectOption('low');
+	await dialog.getByText('Advanced parameters', { exact: true }).click();
+	const editor = dialog.getByLabel('Advanced JSON');
+	await editor.fill('{');
+	await expect(dialog.getByText('Enter a valid JSON object')).toBeVisible();
+	for (const name of ['Save', 'Test'])
+		await expect(dialog.getByRole('button', { name, exact: true })).toBeDisabled();
+	await editor.fill('{"reasoning_effort":"high"}');
+	await expect(dialog.getByLabel('Reasoning effort', { exact: true })).toBeDisabled();
+	await expect(dialog.getByText(/Valid settings/)).toBeVisible();
+	await dialog.getByRole('button', { name: 'Clear', exact: true }).click();
+	await expect(dialog.getByLabel('Reasoning effort', { exact: true })).toBeEnabled();
 });
