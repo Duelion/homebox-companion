@@ -28,8 +28,17 @@ import type {
 // STORED TYPES (Serializable - no File objects or Object URLs)
 // =============================================================================
 
+const photoIds = new WeakMap<File, string>();
+export function photoId(file: File, stored?: string): string {
+	const id = stored ?? photoIds.get(file) ?? createUuidV4();
+	photoIds.set(file, id);
+	return id;
+}
+
 /** Serializable version of CapturedImage */
 export interface StoredImage {
+	cardId?: string;
+	additionalIds?: string[];
 	id: string;
 	filename: string;
 	mimeType: string;
@@ -47,6 +56,7 @@ export interface StoredImage {
 
 /** Serializable version of ReviewItem */
 export interface StoredReviewItem extends ItemCore, ItemExtended {
+	sourceCardId?: string;
 	reviewId?: string;
 	/** Ordered selected photos; absent on older sessions. Empty means explicitly removed. */
 	photos?: StoredPhoto[];
@@ -65,6 +75,7 @@ export interface StoredReviewItem extends ItemCore, ItemExtended {
 }
 
 export interface StoredPhoto {
+	id?: string;
 	dataUrl: string;
 	filename: string;
 	mimeType: string;
@@ -148,6 +159,7 @@ export async function serializeReviewPhotos(item: ReviewItem): Promise<StoredPho
 	];
 	return Promise.all(
 		files.map(async (file) => ({
+			id: photoId(file),
 			dataUrl: await fileToDataUrl(file),
 			filename: file.name,
 			mimeType: file.type,
@@ -237,7 +249,9 @@ export async function serializeImage(img: CapturedImage): Promise<StoredImage> {
 	}
 
 	return {
-		id: createUuidV4(),
+		id: photoId(img.file),
+		cardId: img.cardId,
+		additionalIds: img.additionalFiles?.map((f) => photoId(f)),
 		filename: img.file.name,
 		mimeType: img.file.type || 'image/jpeg',
 		dataUrl,
@@ -272,6 +286,7 @@ export function serializeReviewItem(item: ReviewItem): StoredReviewItem {
 		asset_id: item.asset_id,
 		custom_fields: item.custom_fields,
 		// ReviewItem-specific fields
+		sourceCardId: item.sourceCardId,
 		sourceImageIndex: item.sourceImageIndex,
 		originalFilename: item.originalFile?.name,
 		originalMimeType: item.originalFile?.type,
@@ -321,7 +336,10 @@ export async function deserializeImage(stored: StoredImage): Promise<CapturedIma
 		additionalDataUrls = additionalFiles.map((f) => URL.createObjectURL(f));
 	}
 
+	photoId(file, stored.id);
+	additionalFiles?.forEach((f, i) => photoId(f, stored.additionalIds?.[i]));
 	return {
+		cardId: stored.cardId ?? stored.id,
 		file,
 		// Create fresh Object URL for display (NOT the base64 - Object URLs are more memory efficient for display)
 		dataUrl: URL.createObjectURL(file),
@@ -367,6 +385,7 @@ export async function deserializeReviewItem(stored: StoredReviewItem): Promise<R
 		const files = await Promise.all(
 			stored.photos.map((photo) => dataUrlToFile(photo.dataUrl, photo.filename, photo.mimeType))
 		);
+		files.forEach((f, i) => photoId(f, stored.photos?.[i].id));
 		originalFile = files[0];
 		additionalImages = files.slice(1);
 	}
@@ -388,6 +407,7 @@ export async function deserializeReviewItem(stored: StoredReviewItem): Promise<R
 		asset_id: stored.asset_id,
 		custom_fields: stored.custom_fields,
 		// ReviewItem-specific fields
+		sourceCardId: stored.sourceCardId,
 		sourceImageIndex: stored.sourceImageIndex,
 		originalFile,
 		additionalImages,

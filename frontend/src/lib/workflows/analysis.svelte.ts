@@ -283,6 +283,7 @@ export class AnalysisService {
 					allDetectedItems.push({
 						...item,
 						tag_ids: tagIds,
+						sourceCardId: result.image.cardId,
 						sourceImageIndex: result.imageIndex,
 						originalFile: result.image.file,
 						additionalImages: result.image.additionalFiles || [],

@@ -8,7 +8,7 @@
  */
 
 import { workflowLogger as log } from '$lib/utils/logger';
-import { revokeImageObjectUrls } from '$lib/services/serialize';
+import { revokeImageObjectUrls, photoId } from '$lib/services/serialize';
 import type { CapturedImage } from '$lib/types';
 
 // =============================================================================
@@ -26,7 +26,7 @@ export class CaptureService {
 	/** Add a captured image */
 	addImage(image: CapturedImage): void {
 		log.debug(`Adding image: file="${image.file.name}", size=${image.file.size} bytes`);
-		this.images = [image, ...this.images];
+		this.images = [{ ...image, cardId: image.cardId ?? photoId(image.file) }, ...this.images];
 		log.info(`Image added. Total images: ${this.images.length}`);
 	}
 
@@ -53,6 +53,7 @@ export class CaptureService {
 
 	/** Add additional images to a captured image (multi-angle shots) */
 	addAdditionalImages(imageIndex: number, files: File[], dataUrls: string[]): void {
+		files.forEach((f) => photoId(f));
 		log.debug(`Adding ${files.length} additional image(s) to image ${imageIndex}`);
 		this.images = this.images.map((img, i) => {
 			if (i !== imageIndex) return img;
