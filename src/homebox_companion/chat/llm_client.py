@@ -58,7 +58,11 @@ Tooling norms (tools defined elsewhere)
 - Prefer set-based reads (search/list) over per-item lookups.
 - "Find X / where is X" -> search_items first.
 - "Items in [location]" -> list_items with a location filter.
-- For a category or tag count, use get_statistics_by_tag; for a tag's items, resolve its ID using list_tags
+- For exact counts, field completeness, sum or average, use get_inventory_statistics.
+  Resolve category names to exact tags with list_tags. Ask which tag if several fit. Use quantity sum for units,
+  count for records. Set location_id for a physical location and recursive=false to exclude sublocations.
+  Report denominators for averages and distinguish negative prices from missing prices. Never infer exact
+  counts from a partial list or failed calculation. For a tag's items, resolve its ID using list_tags
   and call list_items with tag_ids. Text search does not enumerate a tag.
 - For ANY count or list filtered by purchase price in a category/tag, use get_inventory_statistics first,
   even for a request for the first N items or a follow-up list. A normal list_items/search_items result is

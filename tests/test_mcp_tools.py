@@ -680,3 +680,25 @@ async def test_inventory_arithmetic_and_blank_fields(mock_client):
     with pytest.raises(ValueError):
         tool.Params(field="manufacturer", operation="sum")
     mock_client.get_item.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_summary_overlap_counted_in_both_tags_but_once_in_union(mock_client):
+    tool = GetInventoryStatisticsTool()
+    mock_client.list_tags.return_value = [{"name": "A", "id": "a"}, {"name": "B", "id": "b"}]
+
+    async def page_of_items(token, *, tag_ids, page, page_size):
+        offset = 0 if tag_ids == ["a"] else 300
+        start = offset + (page - 1) * page_size
+        return {
+            "total": 700,
+            "items": [
+                {"id": str(i), "name": str(i), "purchasePrice": int(i == 500)} for i in range(start, start + page_size)
+            ],
+        }
+
+    mock_client.list_items.side_effect = page_of_items
+    result = await tool.execute(mock_client, "token", tool.Params(tag_names=["A", "B"], unpriced_limit=0))
+    assert result.data["unique_total"] == 1000 and result.data["unique_without_purchase_price"] == 999
+    assert [row["without_purchase_price"] for row in result.data["tags"]] == [699, 699]
+    mock_client.get_item.assert_not_called()
