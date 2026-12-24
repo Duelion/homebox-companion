@@ -572,3 +572,5 @@ Active profiles apply to all connected users. A saved or inherited key stays wit
 Ask for counts, missing prices or serial numbers, or sums and averages of prices or quantities. The read-only `get_inventory_statistics` tool supports exact tags, physical locations and archive filters. Counts refer to records. Sum quantity for units. Price sums are unweighted, and Homebox can return zero for a missing price. Comparisons count each tag independently and deduplicate the combined result. Limits affect displayed links only.
 
 On two isolated local inventories of 100 records the serial completeness scan took 155 ms on 0.26.2 and 145 ms on 0.27.0. Summary prices took 9 ms and 8 ms respectively. A statistics call has a 120-second deadline. Detail reads are shared across overlapping tags within that call.
+
+With **Separate into multiple items** off, Companion analyzes all views of the card together. With it on, each photo is analyzed separately for distinct objects. Multiple angles can produce duplicates. Use Description for quantity hints and edit the result in Review. AI correction uses the photos currently attached to the reviewed item.

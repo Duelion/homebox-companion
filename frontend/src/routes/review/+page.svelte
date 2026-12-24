@@ -62,7 +62,6 @@
 	const detectedItems = $derived(workflow.state.detectedItems);
 	const currentIndex = $derived(workflow.state.currentReviewIndex);
 	const currentItem = $derived(workflow.currentItem);
-	const images = $derived(workflow.state.images);
 
 	// Local UI state
 	const editedItem = $derived(workflow.activeReviewDraft);
@@ -268,11 +267,11 @@
 		const reviewedItemId = currentItem?.reviewId;
 		const corrected = await editor.correct(
 			editedItem,
-			images[editedItem.sourceImageIndex]?.file,
+			editedItem.originalFile,
 			correctionPrompt,
 			() => workflow.currentItem?.reviewId === reviewedItemId,
-			(updates) => {
-				workflow.updateReviewDraft(updates, reviewedItemId);
+			(updates, siblings) => {
+				workflow.applyCorrection(updates, siblings, reviewedItemId);
 			},
 			() => editedItem?.tag_ids
 		);

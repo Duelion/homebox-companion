@@ -111,3 +111,25 @@ test('separate mode retries just the failed view and keeps the description', asy
 		expect(body).toContain('name="single_item"\r\n\r\nfalse');
 	}
 });
+
+test('correcting a grouped result sends its retained views and preserves a split', async ({
+	page,
+	api,
+}) => {
+	api.on('POST', '/api/tools/vision/detect', () => json(detectedItems(['Set'])));
+	let body = '';
+	api.on('POST', '/api/tools/vision/correct', (r) => {
+		body = r.postDataBuffer()!.toString('latin1');
+		return json(detectedItems(['Brush', 'Stand']));
+	});
+	await selectLocation(page);
+	await choose(page, 'Upload');
+	await analyzePhotos(page);
+	await page.getByRole('button', { name: 'AI Correction', exact: true }).click();
+	await page.getByPlaceholder(/The brand is Sony/).fill('Split the set');
+	await page.getByRole('button', { name: 'Correct with AI', exact: true }).click();
+	await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Brush');
+	expect(body).toContain('name="additional_images"; filename="single_item_multi_image_2.jpg"');
+	await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+	await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Stand');
+});

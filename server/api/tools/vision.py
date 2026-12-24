@@ -270,6 +270,7 @@ async def correct_item(
     correction_instructions: Annotated[str, Form(description="User's correction feedback")],
     ctx: Annotated[VisionContext, Depends(get_vision_context)],
     api_key: Annotated[str, Depends(require_llm_configured)],
+    additional_images: Annotated[list[UploadFile] | None, File(description="Other views of this item")] = None,
 ) -> CorrectionResponse:
     """Correct an item based on user feedback.
 
@@ -310,9 +311,16 @@ async def correct_item(
 
     logger.debug(f"Loaded {len(ctx.tags)} tags for context")
 
+    if 1 + len(additional_images or []) > request.app.state.settings.capture_max_images:
+        raise HTTPException(400, "Too many photos")
+    views = []
+    for photo in additional_images or []:
+        content, mime = await _validated_image(photo, request)
+        views.append(encode_image_bytes_to_data_uri(content, mime))
     # Call the correction function
     logger.info("Starting LLM item correction...")
     corrected_items = await llm_correct_item(
+        additional_image_uris=views,
         image_data_uri=image_data_uri,
         current_item=current_item_dict,
         correction_instructions=correction_instructions,

@@ -40,7 +40,7 @@ export class ReviewEditor {
 		image: File | undefined,
 		prompt: string,
 		isCurrent: () => boolean,
-		apply: (updates: Partial<ReviewItem>) => void,
+		apply: (updates: Partial<ReviewItem>, siblings: Partial<ReviewItem>[]) => void,
 		currentTagIds: () => readonly string[] | null | undefined = () => item.tag_ids
 	): Promise<boolean> {
 		if (this._isProcessing) return false;
@@ -75,10 +75,10 @@ export class ReviewEditor {
 					notes: item.notes,
 				},
 				prompt,
-				{ signal: request.signal }
+				{ signal: request.signal, additionalImages: item.additionalImages }
 			);
 			if (!valid() || !response.items.length) return false;
-			const corrected = response.items[0];
+
 			// Suggestions may add tags, but correction never removes an explicit selection.
 			// Only collection-verified metadata can authorize new suggested IDs.
 			try {
@@ -87,22 +87,25 @@ export class ReviewEditor {
 				// Keep the draft intact when metadata is unavailable.
 			}
 			if (!valid()) return false;
-			const suggestions = tagStore.fetched ? tagStore.validateIds(corrected.tag_ids) : [];
-			// eslint-disable-next-line svelte/prefer-svelte-reactivity -- One-shot normalization, not reactive state
-			const tagIds = [...new Set([...(currentTagIds() ?? []), ...suggestions])];
-			apply({
-				name: corrected.name,
-				quantity: corrected.quantity,
-				description: corrected.description ?? null,
-				tag_ids: tagIds,
-				manufacturer: corrected.manufacturer ?? null,
-				model_number: corrected.model_number ?? null,
-				serial_number: corrected.serial_number ?? null,
-				purchase_price: corrected.purchase_price ?? null,
-				purchase_from: corrected.purchase_from ?? null,
-				notes: corrected.notes ?? null,
-				...(corrected.custom_fields != null ? { custom_fields: corrected.custom_fields } : {}),
+			const [first, ...others] = response.items.map((corrected): Partial<ReviewItem> => {
+				const suggestions = tagStore.fetched ? tagStore.validateIds(corrected.tag_ids) : [];
+				// eslint-disable-next-line svelte/prefer-svelte-reactivity -- One-shot normalization, not reactive state
+				const tagIds = [...new Set([...(currentTagIds() ?? []), ...suggestions])];
+				return {
+					name: corrected.name,
+					quantity: corrected.quantity,
+					description: corrected.description ?? null,
+					tag_ids: tagIds,
+					manufacturer: corrected.manufacturer ?? null,
+					model_number: corrected.model_number ?? null,
+					serial_number: corrected.serial_number ?? null,
+					purchase_price: corrected.purchase_price ?? null,
+					purchase_from: corrected.purchase_from ?? null,
+					notes: corrected.notes ?? null,
+					...(corrected.custom_fields != null ? { custom_fields: corrected.custom_fields } : {}),
+				};
 			});
+			apply(first, others);
 			return true;
 		} catch (error) {
 			if (valid()) {

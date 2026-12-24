@@ -45,6 +45,20 @@ export class ReviewService {
 		return true;
 	}
 
+	insertCorrections(siblings: Partial<ReviewItem>[]): void {
+		const draft = this.activeDraft;
+		if (!draft || !siblings.length) return;
+		const rows = siblings.map((fields) =>
+			copyReviewItem({
+				...draft,
+				...fields,
+				reviewId: createUuidV4(),
+				asset_id: null,
+				duplicate_match: null,
+			})
+		);
+		this._detectedItems.splice(this._currentReviewIndex + 1, 0, ...rows);
+	}
 	restoreDraft(draft: ReviewItem | undefined): void {
 		this._activeDraft =
 			draft?.reviewId && draft.reviewId === this.currentItem?.reviewId ? draft : null;

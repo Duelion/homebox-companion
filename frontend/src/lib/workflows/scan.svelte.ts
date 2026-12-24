@@ -656,6 +656,15 @@ class ScanWorkflow {
 			this.schedulePersist();
 	}
 
+	applyCorrection(
+		updates: Partial<ReviewItem>,
+		siblings: Partial<ReviewItem>[],
+		identity: string | undefined
+	): void {
+		if (!this.reviewService.updateDraft(updates, identity)) return;
+		this.reviewService.insertCorrections(siblings);
+		if (!this.isEditingFailedItem) this.schedulePersist();
+	}
 	discardReviewDraft(): void {
 		this.reviewService.discardDraft();
 		if (!this.isEditingFailedItem) this.schedulePersist();
