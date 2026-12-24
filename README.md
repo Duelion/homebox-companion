@@ -566,3 +566,9 @@ This project is licensed under the GNU General Public License v3.0 - see the [LI
 ### Shared LLM profile credentials
 
 Active profiles apply to all connected users. A saved or inherited key stays with its provider and API root. To approve additional roots for that provider, set `HBC_LLM_TRUSTED_ENDPOINTS` to a comma-separated list of full API roots including the path, then restart. Approved changes still require confirmation in the editor. For other destinations, supply a fresh key or choose **Clear API key and disable inheritance**. Clearing survives restart and sends a non-secret placeholder to OpenAI-compatible services to prevent SDK key discovery. Check legacy profiles that inherited a key across different endpoints before upgrading. Connection tests use the draft and do not save changes.
+
+### Inventory statistics in chat
+
+Ask for counts, missing prices or serial numbers, or sums and averages of prices or quantities. The read-only `get_inventory_statistics` tool supports exact tags, physical locations and archive filters. Counts refer to records. Sum quantity for units. Price sums are unweighted, and Homebox can return zero for a missing price. Comparisons count each tag independently and deduplicate the combined result. Limits affect displayed links only.
+
+On two isolated local inventories of 100 records the serial completeness scan took 155 ms on 0.26.2 and 145 ms on 0.27.0. Summary prices took 9 ms and 8 ms respectively. A statistics call has a 120-second deadline. Detail reads are shared across overlapping tags within that call.
