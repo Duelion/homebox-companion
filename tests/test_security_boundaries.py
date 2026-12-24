@@ -311,3 +311,53 @@ async def test_approved_reuse_needs_confirmation_and_is_rechecked(profile_store,
         monkeypatch.setattr(config.settings, "llm_trusted_endpoints", "")
         assert (await client.post(path, json=draft)).status_code == 400
         assert profile_store[2].await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_implicit_provider_cannot_override_cleared_credentials(profile_store, monkeypatch):
+    from homebox_companion.core import llm_router
+
+    monkeypatch.setenv("GROQ_API_KEY", "dummy-ambient")
+    body = {"model": "gpt-5-nano", "api_base": "https://api.groq.com/openai/v1", "api_key": ""}
+    async with security_client() as (client, _, _):
+        for path in ("/api/llm/test-draft", "/api/llm/profiles/primary/test"):
+            assert (await client.post(path, json=body)).status_code == 400
+    profile_store[2].assert_not_called()
+    profile = ModelProfile(name="unsafe", model=body["model"], api_base=body["api_base"], key_cleared=True)
+    with pytest.raises(ValueError):
+        llm_router._profile_to_params(profile)
+    with pytest.raises(ValueError):
+        llm_profiles.credentials(profile)
+
+
+@pytest.mark.asyncio
+async def test_new_profile_reuse_matches_draft_and_can_resume_inheritance(profile_store, monkeypatch):
+    base = "https://provider.test/v1"
+    target = "https://approved.test/v1"
+    model = "gpt-5-nano"
+    origin = llm_profiles.destination(model, base)
+    monkeypatch.setattr(llm_profiles, "environment", lambda: ("dummy", origin))
+    monkeypatch.setattr(config.settings, "llm_trusted_endpoints", target)
+    async with security_client() as (client, _, _):
+        path = "/api/llm/test-draft"
+        draft = {"model": model, "api_base": base}
+        assert (await client.post(path, json=draft)).status_code == 200
+        draft["api_base"] = target
+        assert (await client.post(path, json=draft)).status_code == 409
+        assert (await client.post("/api/llm/profiles", json=dict(draft, name="new"))).status_code == 409
+        draft["reuse_from"] = origin
+        assert (await client.post(path, json=draft)).status_code == 200
+        assert (await client.post("/api/llm/profiles", json=dict(draft, name="new"))).status_code == 201
+        assert (await client.put("/api/llm/profiles/primary", json={"inherit_key": True})).status_code == 200
+
+        saved = profile_store[0].llm_profiles[0]
+        assert saved.api_key is None and not saved.key_cleared
+        assert (await client.post("/api/llm/profiles/primary/test", json={})).status_code == 200
+        assert profile_store[2].call_args.kwargs["api_key"] == "dummy"
+        conflict = dict(draft, inherit_key=True, api_key="explicit")
+        assert (await client.post(path, json=conflict)).status_code == 400
+        assert (await client.post("/api/llm/profiles", json=dict(conflict, name="another"))).status_code == 400
+        assert (
+            llm_profiles.credentials(ModelProfile(name="fallback", model=model), llm_profiles.KEYLESS, origin)[0]
+            == llm_profiles.KEYLESS
+        )

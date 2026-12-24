@@ -64,11 +64,26 @@ def credentials(
     profile: ModelProfile, inherited_key: str | None = None, inherited_origin: str | None = None
 ) -> tuple[str, str]:
     target = destination(profile.model, profile.api_base)
+    # A recognized URL can change LiteLLM's provider and replace even an
+    # explicit key with an environment secret. Require unambiguous routing.
+    if profile.api_base:
+        import litellm
+
+        try:
+            _, provider, selected, _ = litellm.get_llm_provider(
+                model=profile.model, api_base=profile.api_base, api_key=KEYLESS
+            )
+        except Exception:
+            if not target.startswith("unknown:"):
+                raise ValueError("Cannot validate provider routing") from None
+        else:
+            if provider != target.partition("|")[0] or selected not in (None, KEYLESS):
+                raise ValueError("Use an explicit provider prefix for this API root")
     if profile.api_key:
         key = profile.api_key.get_secret_value()
         literal(key)
         origin = profile.key_origin if isinstance(profile.key_origin, str) and profile.key_origin else target
-    elif profile.key_cleared is True or not inherited_key:
+    elif profile.key_cleared is True or not inherited_key or inherited_key == KEYLESS:
         return KEYLESS, target
     else:
         key = inherited_key

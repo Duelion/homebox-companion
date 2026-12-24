@@ -40,7 +40,10 @@
 	let formStatus = $state<ProfileStatus>('off');
 
 	let clearKey = $state(false);
-	let confirmation = $state<{ test: boolean; to: string; model: string } | null>(null);
+	let inheritKey = $state(false);
+	let confirmation = $state<{ from?: string; test: boolean; to: string; model: string } | null>(
+		null
+	);
 	let draftResult = $state('');
 	let testingDraft = $state(false);
 	let saving = $state(false);
@@ -95,6 +98,7 @@
 		valid = false;
 		formStatus = 'off';
 		clearKey = false;
+		inheritKey = false;
 		confirmation = null;
 		draftResult = '';
 		showModal = true;
@@ -117,6 +121,7 @@
 		valid = false;
 		formStatus = profile.status;
 		clearKey = false;
+		inheritKey = false;
 		confirmation = null;
 		draftResult = '';
 		showModal = true;
@@ -151,7 +156,8 @@
 				status: formStatus,
 				reasoning_effort: effort,
 				advanced_json: advanced.trim() || '{}',
-				reuse_from: confirmed ? editingProfile?.destination : undefined,
+				inherit_key: inheritKey || undefined,
+				reuse_from: confirmed ? confirmation?.from : undefined,
 			};
 			confirmation = null;
 			draftResult = '';
@@ -183,7 +189,12 @@
 		} catch (e) {
 			if (isCurrent() && version === draftVersion) {
 				if (e instanceof ApiError && e.status === 409 && e.message.includes('Confirm reuse')) {
-					confirmation = { test, to: formApiBase, model: formModel };
+					confirmation = {
+						from: e.message.split(' endpoint from ')[1] ?? editingProfile?.destination,
+						test,
+						to: formApiBase,
+						model: formModel,
+					};
 					return;
 				}
 				formError = e instanceof Error ? e.message : 'Failed to save profile';
@@ -437,16 +448,37 @@
 				id="profile-api-key"
 				type="password"
 				bind:value={formApiKey}
-				oninput={() => (clearKey = false)}
+				oninput={() => {
+					clearKey = false;
+					inheritKey = false;
+				}}
 				placeholder={editingProfile?.has_api_key ? '••••••••' : 'sk-...'}
 				class="input-sm"
 			/>
 
 			<label class="flex min-h-touch items-center gap-2 text-body-sm text-neutral-300"
-				><input type="checkbox" bind:checked={clearKey} onchange={() => (formApiKey = '')} /> Clear API
-				key and disable inheritance</label
+				><input
+					type="checkbox"
+					bind:checked={clearKey}
+					onchange={() => {
+						formApiKey = '';
+						inheritKey = false;
+					}}
+				/> Clear API key and disable inheritance</label
 			>
-			{#if editingProfile && !clearKey}<p class="text-caption text-neutral-400">
+			{#if editingProfile?.key_cleared || editingProfile?.has_api_key}
+				<label class="flex min-h-touch items-center gap-2 text-body-sm"
+					><input
+						type="checkbox"
+						bind:checked={inheritKey}
+						onchange={() => {
+							clearKey = false;
+							formApiKey = '';
+						}}
+					/> Use inherited API key</label
+				>
+			{/if}
+			{#if editingProfile && !clearKey && !inheritKey}<p class="text-caption text-neutral-400">
 					{editingProfile.key_cleared
 						? 'No saved key. Inheritance disabled.'
 						: editingProfile.has_api_key
@@ -500,14 +532,15 @@
 			Active profiles process photos and chats for everyone using this Companion instance.
 		</p>
 		{#if draftResult}<p role="status" class="text-body-sm text-neutral-300">{draftResult}</p>{/if}
-		{#if confirmation && editingProfile}
+		{#if confirmation}
 			<div
 				role="alert"
 				class="space-y-2 rounded-lg bg-warning-500/10 p-3 text-body-sm text-warning-400"
 			>
 				<p class="break-all">
-					Reuse the API key from {editingProfile.api_base || editingProfile.model} at {confirmation.to ||
-						confirmation.model}?
+					Reuse the API key from {confirmation.from ||
+						editingProfile?.api_base ||
+						editingProfile?.model} at {confirmation.to || confirmation.model}?
 				</p>
 				<div class="flex flex-wrap gap-2">
 					<Button type="button" variant="ghost" onclick={() => (confirmation = null)}>Cancel</Button
@@ -517,6 +550,7 @@
 						variant="secondary"
 						onclick={() => {
 							clearKey = true;
+							inheritKey = false;
 							formApiKey = '';
 							confirmation = null;
 						}}>Clear API key</Button

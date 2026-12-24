@@ -305,6 +305,7 @@ export interface LLMProfile {
 }
 
 export interface LLMProfileCreate {
+	reuse_from?: string;
 	name: string;
 	model: string;
 	api_key?: string | null;
@@ -315,6 +316,7 @@ export interface LLMProfileCreate {
 }
 
 export interface LLMProfileUpdate {
+	inherit_key?: boolean;
 	reuse_from?: string;
 	new_name?: string | null;
 	model?: string | null;

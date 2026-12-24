@@ -89,6 +89,7 @@ class ProfileCreateRequest(BaseModel, extra="forbid"):
     reasoning_effort: str | None = None
     advanced_json: str | None = None
     reuse_from: str | None = None
+    inherit_key: bool = False
     api_key: str | None = None
     api_base: str | None = None
     status: ProfileStatus = ProfileStatus.OFF
@@ -108,6 +109,7 @@ class ProfileUpdateRequest(BaseModel, extra="forbid"):
     reasoning_effort: str | None = None
     advanced_json: str | None = None
     reuse_from: str | None = None
+    inherit_key: bool = False
     api_key: str | None = None
     api_base: str | None = None
     status: ProfileStatus | None = None
@@ -123,6 +125,7 @@ class TestConnectionRequest(BaseModel, extra="forbid"):
     reasoning_effort: str | None = None
     advanced_json: str | None = None
     reuse_from: str | None = None
+    inherit_key: bool = False
     api_key: str | None = None
     api_base: str | None = None
 
@@ -166,18 +169,31 @@ def _find_profile(settings: PersistentSettings, name: str) -> tuple[int, ModelPr
     raise HTTPException(status_code=404, detail=f"Profile '{name}' not found")
 
 
-def _resolve(settings: PersistentSettings, profile: ModelProfile) -> str:
-    profile_options(profile)
+def _inherited(settings: PersistentSettings, profile: ModelProfile) -> tuple[str | None, str]:
     key, origin = environment()
     if profile.status == ProfileStatus.FALLBACK and not profile.api_key and not profile.key_cleared:
         primary = next((p for p in settings.llm_profiles if p.status == ProfileStatus.PRIMARY), None)
         if primary:
             key, origin = credentials(primary, key, origin)
-    return credentials(profile, key, origin)[0]
+    return key, origin
+
+
+def _resolve(settings: PersistentSettings, profile: ModelProfile) -> str:
+    profile_options(profile)
+    return credentials(profile, *_inherited(settings, profile))[0]
+
+
+def _confirm(key: str, origin: str, target: str, confirmed: str | None) -> None:
+    if key != KEYLESS and origin != target and confirmed != origin:
+        raise HTTPException(409, f"Confirm reuse of the API key for the changed endpoint from {origin}")
 
 
 def _draft(
-    settings: PersistentSettings, profile: ModelProfile, request: ProfileUpdateRequest | TestConnectionRequest
+    settings: PersistentSettings,
+    profile: ModelProfile,
+    request: ProfileUpdateRequest | TestConnectionRequest,
+    *,
+    creating: bool = False,
 ) -> str:
     if isinstance(request, TestConnectionRequest) and request.status is not None:
         profile.status = request.status
@@ -194,13 +210,21 @@ def _draft(
         profile.advanced = parse_options(request.advanced_json)
         profile.disable_workers_ai_gemma_thinking = False
     target = destination(profile.model, profile.api_base)
+    if request.inherit_key:
+        if request.api_key is not None:
+            raise ValueError("Conflicting key options")
+        profile.key_cleared = False
+        profile.key_origin = None
+        profile.api_key = None
     if request.api_key is not None:
         profile.api_key = SecretStr(request.api_key) if request.api_key else None
         profile.key_cleared = not request.api_key
         profile.key_origin = target if profile.api_key else None
     key = _resolve(settings, profile)
-    if request.api_key is None and key != KEYLESS and old != target and request.reuse_from != old:
-        raise HTTPException(409, "Confirm reuse of the API key for the changed endpoint")
+    if request.api_key is None:
+        if creating or request.inherit_key:
+            old = _inherited(settings, profile)[1]
+        _confirm(key, old, target, request.reuse_from)
     return key
 
 
@@ -267,6 +291,8 @@ async def create_profile(request: ProfileCreateRequest) -> ProfileResponse:
     """Create a new LLM profile."""
 
     def mutate(settings: PersistentSettings) -> None:
+        if request.inherit_key and request.api_key is not None:
+            raise ValueError("Conflicting key options")
         # Check for duplicate name
         for p in settings.llm_profiles:
             if p.name == request.name:
@@ -290,13 +316,21 @@ async def create_profile(request: ProfileCreateRequest) -> ProfileResponse:
             disable_workers_ai_gemma_thinking=request.disable_workers_ai_gemma_thinking,
         )
 
+        key = _resolve(settings, new_profile)
+        if request.api_key is None:
+            _confirm(
+                key,
+                _inherited(settings, new_profile)[1],
+                destination(new_profile.model, new_profile.api_base),
+                request.reuse_from,
+            )
+
         if status in (ProfileStatus.PRIMARY, ProfileStatus.FALLBACK):
             for profile in settings.llm_profiles:
                 if profile.status == status:
                     profile.status = ProfileStatus.OFF
 
         settings.llm_profiles.append(new_profile)
-        _resolve(settings, new_profile)
 
     settings = _mutate_profiles(mutate)
     logger.info("LLM profile mutation saved: create_profile")
@@ -413,7 +447,7 @@ async def test_profile_connection(
     # Use overrides if provided, otherwise use saved values
     profile = profile.model_copy(deep=True)
     try:
-        api_key = _draft(settings, profile, request or TestConnectionRequest())
+        api_key = _draft(settings, profile, request or TestConnectionRequest(), creating=name is None)
     except OptionError as exc:
         raise HTTPException(400, str(exc)) from None
     except ValueError:
