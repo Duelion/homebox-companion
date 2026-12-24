@@ -702,3 +702,90 @@ async def test_summary_overlap_counted_in_both_tags_but_once_in_union(mock_clien
     assert result.data["unique_total"] == 1000 and result.data["unique_without_purchase_price"] == 999
     assert [row["without_purchase_price"] for row in result.data["tags"]] == [699, 699]
     mock_client.get_item.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_stats_snapshot_and_conflicting_tag_rows(mock_client):
+    tool = GetInventoryStatisticsTool()
+    with pytest.raises(ValueError):
+        tool.Params(location_id=" ")
+    mock_client.get_version = AsyncMock(return_value="0.26.2")
+    mock_client.list_locations.return_value = [
+        {"name": "A", "id": "a"},
+        {"name": "B", "id": "b", "parent": {"id": "a"}},
+    ]
+
+    def row(key, price):
+        return {"id": key, "name": key, "quantity": 1, "purchasePrice": price, "parent": {"id": "b"}}
+
+    initial = {"items": [row("1", 0), dict(row("2", 1), archived=True)], "total": 2}
+    mock_client.list_items.return_value = initial
+    for kwargs, expected in [({}, 1), ({"recursive": False}, 0), ({"archive": "all"}, 2), ({"archive": "archived"}, 1)]:
+        result = await tool.execute(mock_client, "token", tool.Params.model_validate({"location_id": "a", **kwargs}))
+        assert result.success and result.data["total"] == expected
+    assert mock_client.list_items.await_count == 4
+    mock_client.list_tags.return_value = [{"id": "x", "name": "X"}, {"id": "y", "name": "Y"}]
+    mock_client.list_items.side_effect = [
+        initial,
+        {"items": [row("3", 0)], "total": 1},
+        {"items": [row("1", 0)], "total": 1},
+        {"items": [row("1", 10)], "total": 1},
+    ]
+    assert not (await tool.execute(mock_client, "token", tool.Params(location_id="a", tag_name="X"))).success
+    assert not (await tool.execute(mock_client, "token", tool.Params(tag_names=["X", "Y"]))).success
+
+
+@pytest.mark.asyncio
+async def test_stats_bound_lists_and_parallel_detail_reads(mock_client):
+    import asyncio
+
+    tool = GetInventoryStatisticsTool()
+    rows = [{"id": str(i), "name": str(i)} for i in range(50)]
+    mock_client.list_items.return_value = {"items": rows, "total": 50}
+    active = peak = 0
+
+    async def detail(token, key):
+        nonlocal active, peak
+        active += 1
+        peak = max(active, peak)
+        await asyncio.sleep(0)
+        active -= 1
+        return {"id": key, "name": key, "purchasePrice": 0}
+
+    mock_client.get_item.side_effect = detail
+    results = await asyncio.gather(
+        *(tool.execute(mock_client, "token", tool.Params(operation="sum")) for _ in range(3))
+    )
+    assert 1 <= peak <= 10
+    for result in results:
+        assert result.data["unpriced_items"] == [] and result.data["without_purchase_price"] == 50
+    mock_client.list_tags.return_value = [{"id": "x", "name": "X"}, {"id": "y", "name": "Y"}]
+    result = await tool.execute(mock_client, "token", tool.Params(tag_names=["X", "Y"], unpriced_limit=1000))
+    assert result.data["union"]["unpriced_items_truncated"]
+    assert len(result.data["union"]["unpriced_items"]) == 33
+
+
+@pytest.mark.asyncio
+async def test_conflicting_detail_does_not_overwrite_scope(mock_client):
+    tool = GetInventoryStatisticsTool()
+    mock_client.list_items.return_value = {"items": [{"id": "1", "parent": {"id": "a"}}], "total": 1}
+    mock_client.get_item.return_value = {"id": "1", "parent": {"id": "b"}, "name": "x", "purchasePrice": 0}
+    assert not (await tool.execute(mock_client, "token", tool.Params())).success
+
+
+@pytest.mark.asyncio
+async def test_stats_rate_limit_and_http_timeout(mock_client, monkeypatch):
+    from homebox_companion.core.exceptions import HomeboxAPIError
+    from homebox_companion.mcp.tools import _read_detail
+    from server.api import mcp
+
+    mock_client.get_item.side_effect = [HomeboxAPIError("busy", context={"status_code": 429}), {"id": "a"}]
+    assert await _read_detail(mock_client, "dummy", "a") == {"id": "a"}
+    request = MagicMock()
+    request.json = AsyncMock(return_value={"token": "dummy"})
+    monkeypatch.setattr(mcp, "get_homebox_access", AsyncMock())
+    executor = MagicMock()
+    executor.get_tool.return_value = GetInventoryStatisticsTool()
+    executor.execute = AsyncMock(side_effect=TimeoutError())
+    response = await mcp.execute_mcp_tool("get_inventory_statistics", request, executor, mock_client)
+    assert response.status_code == 504

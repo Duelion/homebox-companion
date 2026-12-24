@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, cast
+from weakref import WeakValueDictionary
 
 from loguru import logger
 from pydantic import Field, field_validator, model_validator
@@ -614,17 +615,44 @@ class GetStatisticsByTagTool:
         return ToolResult(success=True, data=stats)
 
 
-async def physical_scope(client: HomeboxClient, token: str, location_id: str, recursive: bool) -> set[str]:
+# Concurrent chat and MCP scans share slots, never cached inventory or credentials.
+_detail_slots: WeakValueDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = WeakValueDictionary()
+
+
+async def _read_detail(client: HomeboxClient, token: str, key: str) -> dict[str, Any]:
+    loop = asyncio.get_running_loop()
+    slots = _detail_slots.setdefault(loop, asyncio.Semaphore(10))
+    async with slots:
+        try:
+            return await client.get_item(token, key)
+        except HomeboxAPIError as exc:
+            if exc.context.get("status_code") != 429:
+                raise
+            await asyncio.sleep(1)
+            return await client.get_item(token, key)
+
+
+@dataclass
+class PhysicalScope:
+    inventory: dict[str, dict[str, Any]]
+    selected: set[str]
+
+
+async def physical_scope(client: HomeboxClient, token: str, location_id: str, recursive: bool) -> PhysicalScope:
     from ..homebox.client import HomeboxGateway
     from ..homebox.totals import location_totals
 
     # The MCP transport is already group-scoped. Bind just the caller's credential.
     class Bound:
+        async def get_item(self, key: str) -> dict[str, Any]:
+            return await _read_detail(client, token, key)
+
         def __getattr__(self, name: str) -> Any:
             return partial(getattr(client, name), token)
 
     placements: dict[str, str | None] = {}
-    stack = await location_totals(cast(HomeboxGateway, Bound()), placement_map=placements)
+    inventory: dict[str, dict[str, Any]] = {}
+    stack = await location_totals(cast(HomeboxGateway, Bound()), placement_map=placements, inventory=inventory)
     while stack:
         row = stack.pop()
         if row["id"] == location_id:
@@ -634,7 +662,7 @@ async def physical_scope(client: HomeboxClient, token: str, location_id: str, re
                 child = children.pop()
                 selected.add(child["id"])
                 children.extend(child["children"])
-            return {key for key, target in placements.items() if target in selected}
+            return PhysicalScope(inventory, {key for key, target in placements.items() if target in selected})
         stack.extend(row["children"])
     raise ValueError("Unknown location")
 
@@ -665,6 +693,8 @@ class GetInventoryStatisticsTool:
 
         @model_validator(mode="after")
         def validate_scope(self):
+            if self.location_id is not None and not self.location_id.strip():
+                raise ValueError("Provide a location ID or omit the filter")
             if self.tag_name is not None and self.tag_names is not None:
                 raise ValueError("Choose tag_name or tag_names")
             if self.operation in {"sum", "average"} and self.field not in {"purchasePrice", "quantity"}:
@@ -692,9 +722,10 @@ class GetInventoryStatisticsTool:
             )
             # Cache only the requested fields for this authenticated tool call.
             cache: dict[str, dict[str, Any]] = {}
+            observed: dict[str, dict[str, Any]] = {}
             results = []
             for tag in selected or [None]:
-                rows = await self._read(client, token, params, tag, scope, cache)
+                rows = await self._read(client, token, params, tag, scope, cache, observed)
                 data = self._summary(rows, params)
                 if tag:
                     data.update(tag=tag["name"], tag_url=f"{settings.effective_link_base_url}/items?tags={tag['id']}")
@@ -722,8 +753,9 @@ class GetInventoryStatisticsTool:
         token: str,
         params: Params,
         tag: dict[str, Any] | None,
-        scope: set[str] | None,
+        scope: PhysicalScope | None,
         cache: dict[str, dict[str, Any]],
+        observed: dict[str, dict[str, Any]],
     ) -> list[dict[str, Any]]:
         from ..core.config import settings
 
@@ -731,11 +763,30 @@ class GetInventoryStatisticsTool:
         rows = []
         expected = None
         field = params.field
+
+        def observe(row: dict[str, Any], *, summary: bool = False) -> None:
+            prior = observed.setdefault(row["id"], {})
+            if len(observed) > 100000:
+                raise ValueError("Inventory too large")
+            values = {k: row[k] for k in ("name", field, "locationId") if k in row}
+            if "parent" in row:
+                values["parent"] = (row["parent"] or {}).get("id")
+            if summary or "archived" in row:
+                values["archived"] = bool(row.get("archived"))
+            if any(k in prior and v != prior[k] for k, v in values.items()):
+                raise ValueError("Conflicting inventory reads")
+            prior.update(values)
+
+        snapshot = list(scope.inventory.values()) if scope is not None and tag is None else None
         for page in range(1, 2001):
             options: dict[str, Any] = {"tag_ids": [tag["id"]] if tag else None, "page": page, "page_size": 50}
             if params.archive != "active":
                 options["include_archived"] = True
-            response = await client.list_items(token, **options)
+            response = (
+                await client.list_items(token, **options)
+                if snapshot is None
+                else {"items": snapshot[(page - 1) * 50 : page * 50], "total": len(snapshot)}
+            )
             if expected is None:
                 expected = response["total"]
             if response["total"] != expected or expected > 100000:
@@ -746,7 +797,11 @@ class GetInventoryStatisticsTool:
                 if key in seen:
                     raise ValueError
                 seen.add(key)
-                if scope is not None and key not in scope:
+                if scope is not None and snapshot is None:
+                    observe(scope.inventory[key], summary=True)
+                    item = {**scope.inventory[key], **item}
+                observe(item, summary=True)
+                if scope is not None and key not in scope.selected:
                     continue
                 if params.archive != "all" and bool(item.get("archived")) != (params.archive == "archived"):
                     continue
@@ -755,7 +810,7 @@ class GetInventoryStatisticsTool:
             details = {}
             for start in range(0, len(missing), 10):
                 ids = missing[start : start + 10]
-                tasks = [asyncio.create_task(client.get_item(token, k)) for k in ids]
+                tasks = [asyncio.create_task(_read_detail(client, token, k)) for k in ids]
                 try:
                     answers = await asyncio.gather(*tasks)
                 finally:
@@ -765,6 +820,7 @@ class GetInventoryStatisticsTool:
                 for key, answer in zip(ids, answers, strict=True):
                     if answer["id"] != key:
                         raise ValueError
+                    observe(answer)
                     details[key] = answer
             for item in batch:
                 key = item["id"]
@@ -803,7 +859,12 @@ class GetInventoryStatisticsTool:
             if field == "purchasePrice":
                 missing = [r for r in ordered if r[field] is None or Decimal(str(r[field])) == 0]
                 present = [r for r in present if Decimal(str(r[field])) != 0]
-                shown = missing[: params.unpriced_limit]
+                # Bound the combined tag/union response as well as each list.
+                cap = 100 // (len(params.tag_names) + 1) if params.tag_names else 100
+                requested = params.unpriced_limit
+                if requested is None:
+                    requested = 50 if params.operation == "completeness" and not params.tag_names else 0
+                shown = missing[: min(cap, requested)]
                 data.update(
                     with_purchase_price=len(present),
                     without_purchase_price=len(missing),
@@ -812,10 +873,12 @@ class GetInventoryStatisticsTool:
                     zero=sum(v == 0 for v in values),
                     unpriced_items=shown,
                     unpriced_items_returned=len(shown),
+                    unpriced_items_truncated=len(shown) < len(missing),
                     note="Homebox may report missing prices as zero. Zero and null count as unpriced.",
                 )
                 if params.include_priced_items:
-                    data["priced_items"] = present[: params.list_limit or None]
+                    data["priced_items"] = present[: min(cap, params.list_limit or 50)]
+                    data["priced_items_truncated"] = len(data["priced_items"]) < len(present)
             if params.operation in {"sum", "average"}:
                 total = sum(values, Decimal(0))
                 data.update(
@@ -824,8 +887,10 @@ class GetInventoryStatisticsTool:
                     value=float(total) if params.operation == "sum" else float(total / len(values)) if values else None,
                 )
         data.update(present=len(present), missing=len(rows) - len(present))
-        if params.list_limit:
-            data["items"] = ordered[: params.list_limit]
+        if params.list_limit and not params.include_priced_items:
+            limit = 100 // (len(params.tag_names) + 1) if params.tag_names else 100
+            data["items"] = ordered[: min(limit, params.list_limit)]
+            data["items_truncated"] = len(data["items"]) < len(ordered)
         return data
 
 

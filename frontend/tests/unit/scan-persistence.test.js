@@ -354,3 +354,20 @@ test('an obsolete autosave cannot replace the latest completed Saved indicator',
 	await older;
 	assert.equal(scanWorkflow.saveState, 'saved');
 });
+
+test('a long statistics call and its sibling stay pending for the backend deadline', (t) => {
+	t.mock.timers.enable({ apis: ['setTimeout'] });
+	const { chatStore } = load(
+		'../stores/chat.svelte.ts',
+		{
+			'$app/environment': { browser: false },
+			'../utils/logger': { chatLogger: { trace() {}, warn() {} } },
+		},
+		{ $state: (v) => v, setTimeout, clearTimeout }
+	);
+	chatStore._messages = [{ role: 'assistant', id: 'msg' }];
+	chatStore.markToolExecuting('get_inventory_statistics', 'one');
+	chatStore.markToolExecuting('list_tags', 'two');
+	t.mock.timers.tick(120000);
+	assert.equal(chatStore._messages[0].toolResults.filter((row) => row.isExecuting).length, 2);
+});

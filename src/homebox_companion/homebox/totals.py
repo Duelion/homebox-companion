@@ -63,13 +63,20 @@ async def _inventory(gateway: HomeboxGateway) -> list[Row]:
     raise ValueError("Incomplete inventory")
 
 
-async def location_totals(gateway: HomeboxGateway, *, placement_map: dict[str, str | None] | None = None) -> list[Row]:
+async def location_totals(
+    gateway: HomeboxGateway,
+    *,
+    placement_map: dict[str, str | None] | None = None,
+    inventory: dict[str, Row] | None = None,
+) -> list[Row]:
     locations = await gateway.list_locations(include_archived=True)
     items = await _inventory(gateway)
     parents = {row["id"]: _parent(row) for row in locations + items}
     if len(parents) != len(locations) + len(items) or len(parents) > LIMIT:
         raise ValueError("Duplicate IDs or inventory too large")
     order = _order(parents)
+    if inventory is not None:
+        inventory.update((item["id"], item) for item in items)
     nodes: dict[str, Row] = {
         row["id"]: {
             "id": row["id"],

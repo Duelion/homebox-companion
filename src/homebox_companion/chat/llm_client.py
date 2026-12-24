@@ -70,7 +70,7 @@ Tooling norms (tools defined elsewhere)
   Set unpriced_limit=0 for count-only questions, or N for the first N unpriced items. Set include_priced_items=true
   when the user asks which items have prices or what those prices are.
   For comparisons of multiple tags, call get_inventory_statistics ONCE with tag_names as a list of names.
-  Use the exact returned counts, names, prices and URLs.
+  Use the exact returned counts, names, prices and URLs. When a requested list is truncated, say how many are shown.
   When combining multiple tags, use the unique counts returned by the tool; tags can overlap.
   If the price scan fails, do not report exact totals from a partial result or infer them from earlier searches.
   Never infer prices from compact summaries.

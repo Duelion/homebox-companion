@@ -123,8 +123,8 @@ class ChatStore {
 	/** Timeout handles for stuck tool cleanup, keyed by executionId */
 	private toolTimeouts = new Map<string, ReturnType<typeof setTimeout>>();
 
-	/** Timeout duration for stuck tools (90 seconds) */
-	private static readonly TOOL_TIMEOUT_MS = 90_000;
+	/** Results arrive together after the longest tool deadline (120s), plus transport time. */
+	private static readonly TOOL_TIMEOUT_MS = 150_000;
 
 	/** Backend session ID for synchronization */
 	private _sessionId: string | null = null;
