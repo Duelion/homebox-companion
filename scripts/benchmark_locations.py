@@ -123,6 +123,30 @@ async def verify(exe):
             assert (counts[a], counts[b]) == ((15, 2) if modern else (17, 0))
 
 
+async def measure_totals(c, token):
+    """Run the production aggregate with its real timeout and count upstream responses."""
+    sizes = []
+
+    async def record(response):
+        sizes.append(len(await response.aread()))
+
+    async with httpx.AsyncClient(timeout=30, trust_env=False, event_hooks={"response": [record]}) as http:
+        client = HomeboxClient(base_url=str(c.base_url).rstrip("/"), client=http)
+
+        class Bound:
+            def __getattr__(self, name):
+                return partial(getattr(client, name), token)
+
+        start = time.perf_counter()
+        try:
+            async with asyncio.timeout(30):
+                await location_totals(cast(HomeboxGateway, Bound()))
+            outcome = "ok"
+        except Exception as exc:
+            outcome = type(exc).__name__
+        return len(sizes), sum(sizes), round((time.perf_counter() - start) * 1000), outcome
+
+
 def measure(c, mode):
     start = time.perf_counter()
 
@@ -181,6 +205,7 @@ def run(exe):
             for i in range(prev, size):
                 seed(i)
             prev = size
+            print(size, "production totals", asyncio.run(measure_totals(c, token)), flush=True)
             for mode in ["baseline", "cold", "warm", "refresh", "recursive"]:
                 print(size, mode, measure(c, mode), flush=True)
 

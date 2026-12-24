@@ -142,29 +142,39 @@
 		log.debug(`Fetching ${itemsWithThumbnails.length} thumbnails`);
 
 		// Register each result as soon as it completes so cleanup always owns it.
-		await Promise.all(
-			itemsWithThumbnails.map(async (item) => {
-				try {
-					const result = await itemsApi.getThumbnail(item.id, item.thumbnailId!, controller.signal);
-					if (!isCurrentRequest(controller)) {
-						result.revoke();
-						return;
+		for (
+			let start = 0;
+			start < itemsWithThumbnails.length && isCurrentRequest(controller);
+			start += 6
+		) {
+			await Promise.all(
+				itemsWithThumbnails.slice(start, start + 6).map(async (item) => {
+					try {
+						const result = await itemsApi.getThumbnail(
+							item.id,
+							item.thumbnailId!,
+							controller.signal
+						);
+						if (!isCurrentRequest(controller)) {
+							result.revoke();
+							return;
+						}
+						const existing = thumbnailResults.get(item.id);
+						if (existing) existing.revoke();
+						thumbnailResults.set(item.id, result);
+					} catch (error) {
+						if (
+							!isCurrentRequest(controller) ||
+							(error instanceof Error && error.name === 'AbortError')
+						) {
+							return;
+						}
+						// Log other errors but continue - missing thumbnails are not critical
+						log.debug(`Failed to load thumbnail for item ${item.id}:`, error);
 					}
-					const existing = thumbnailResults.get(item.id);
-					if (existing) existing.revoke();
-					thumbnailResults.set(item.id, result);
-				} catch (error) {
-					if (
-						!isCurrentRequest(controller) ||
-						(error instanceof Error && error.name === 'AbortError')
-					) {
-						return;
-					}
-					// Log other errors but continue - missing thumbnails are not critical
-					log.debug(`Failed to load thumbnail for item ${item.id}:`, error);
-				}
-			})
-		);
+				})
+			);
+		}
 		if (isCurrentRequest(controller)) log.debug(`Loaded ${thumbnailResults.size} thumbnails`);
 	}
 

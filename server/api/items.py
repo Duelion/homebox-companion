@@ -64,8 +64,27 @@ async def list_items(
     """
     logger.debug(f"Fetching items for location_id={location_id}")
 
-    response = await gateway.list_items(location_id=location_id)
-    items = response.get("items", [])
+    items: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    expected = None
+    for page in range(1, 1001):
+        response = await gateway.list_items(location_id=location_id, page=page, page_size=500)
+        batch = response["items"]
+        if expected is None:
+            expected = response.get("total")
+        if type(expected) is not int or response.get("total") != expected:
+            raise HTTPException(503, "Inventory changed while loading destinations")
+        for item in batch:
+            if item["id"] in seen:
+                raise HTTPException(503, "Inventory changed while loading destinations")
+            seen.add(item["id"])
+            items.append(item)
+        if len(items) == expected:
+            break
+        if not batch or len(items) > expected:
+            raise HTTPException(503, "Incomplete destination list")
+    else:
+        raise HTTPException(503, "Destination list is too large")
 
     # Return simplified item data
     result = [

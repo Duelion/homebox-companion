@@ -149,3 +149,33 @@ test('expiry returns to direct counts without repeating a scan', async ({ page, 
 	await expect(page.getByText('1 direct unit')).toBeVisible();
 	expect(api.requests.filter((r) => r.url().includes('include_item_totals'))).toHaveLength(1);
 });
+
+test('first location is selectable while summaries wait and a warm return shares counts', async ({
+	page,
+	api,
+}) => {
+	let release!: () => void;
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	let calls = 0;
+	api.on('GET', '/api/locations', async () => {
+		calls++;
+		await gate;
+		return json([{ ...location(), itemCount: 42 }]);
+	});
+	const start = Date.now();
+	await page.goto('/location');
+	try {
+		await page.getByRole('button', { name: /Storage/ }).click({ trial: true });
+		console.info('Location selectable after', Date.now() - start, 'ms');
+	} finally {
+		release();
+	}
+	await expect(page.getByText('42 direct units')).toBeVisible();
+	await page.locator('a[href="/settings"]:visible').first().click();
+	await expect(page).toHaveURL(/\/settings/);
+	await page.goBack();
+	await expect(page.getByText('42 direct units')).toBeVisible();
+	expect(calls).toBe(1);
+});

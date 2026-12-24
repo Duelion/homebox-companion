@@ -27,7 +27,7 @@ from ..core.exceptions import (
 )
 from .auth import HomeboxAccess
 from .models import Attachment, Group, Item, ItemCreate, Location, Tag
-from .relationships import check_move, item_update_payload
+from .relationships import InvalidMove, check_move, item_update_payload
 
 
 @lru_cache
@@ -769,6 +769,8 @@ class HomeboxClient:
         name: str,
         description: str = "",
         parent_id: str | None = None,
+        *,
+        preserve_parent: bool = False,
     ) -> dict[str, Any]:
         """Update an existing location.
 
@@ -785,6 +787,8 @@ class HomeboxClient:
         # Locations are entities, and Homebox replaces the whole entity on PUT,
         # so send back everything it already has before applying the changes.
         current = await self.get_item(token, location_id)
+        if preserve_parent:
+            parent_id = (current.get("parent") or {}).get("id")
         if parent_id and parent_id != (current.get("parent") or {}).get("id"):
             await check_move(location_id, parent_id, lambda key: self.get_item(token, key))
         payload = {
@@ -1521,6 +1525,8 @@ class HomeboxGateway:
                     "Homebox network request failed",
                     user_message="Homebox is unavailable. Please retry.",
                 ) from exc
+            except InvalidMove:
+                raise
             except (ValueError, TypeError) as exc:
                 raise HomeboxAPIError(
                     "Homebox response could not be processed",

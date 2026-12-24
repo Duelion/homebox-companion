@@ -175,3 +175,28 @@ test('a failed tree refresh keeps selected details and the cached tree on the sa
 	assert.equal(locationNavigator.isLoading, false);
 	assert.deepEqual(toasts, [['Failed to refresh location', 'error']]);
 });
+
+test('selected destination follows external parent changes even without a rename', async () => {
+	const { locationNavigator, locationStore, locationsApi, scanWorkflow } = await setup();
+	const box = location('Box');
+	locationStore.setPath([{ id: 'A', name: 'A' }]);
+	locationNavigator.selectLocation(box, 'A / Box');
+	locationsApi.tree = async () => [location('B', [box])];
+	await locationNavigator.refreshSelected();
+	assert.equal(locationStore.selectedPath, 'B / Box');
+	assert.equal(scanWorkflow.state.locationPath, 'B / Box');
+});
+
+test('browsed location follows an external move', async () => {
+	const { locationNavigator, locationStore, locationsApi } = await setup();
+	locationStore.setPath([
+		{ id: 'A', name: 'A' },
+		{ id: 'Box', name: 'Box' },
+	]);
+	locationsApi.tree = async () => [location('B', [location('Box')])];
+	await locationNavigator.refreshCurrentLevel('Box');
+	assert.deepEqual(
+		locationStore.path.map((x) => x.id),
+		['B', 'Box']
+	);
+});

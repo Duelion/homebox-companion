@@ -16,3 +16,17 @@ All times are milliseconds for one run per case. Tree availability approximates 
 | 0.27.0 | 10000 | 26 | 37 | 55 | 26 | 38 | 41 | 12 | 7998132 partial | 19183 disconnected |
 
 The full probe launches paginated items, locations and the placement tree concurrently to isolate endpoint cost. Bytes are decoded response bodies for completed reads. It is a comparison of Homebox endpoints, not the elapsed time of the production calculation. Companion reads summaries, checks the server version and skips the placement tree on 0.26. On 0.27 it can fetch up to 20 missing item details. For 10,000 records across 108 locations this means 12 upstream requests on 0.26 and 13 on 0.27 before any fallback details. A disconnect, missing coverage or invalid hierarchy leaves the direct view usable. There is no automatic full retry.
+
+## Production totals and interactive checks
+
+A repeat run on disposable local Homebox servers timed the production location_totals function including pagination, placement and aggregation. Counts include completed HTTP responses and decoded bytes. The servers ran concurrently, so treat these as observations specific to this machine.
+
+| Items | Homebox 0.26.2 | Homebox 0.27.0 |
+|---|---|---|
+| 1,000 | 46 ms · 3 responses · 849,763 B | 339 ms · 4 responses · 953,376 B |
+| 3,000 | 150 ms · 5 responses · 2,438,149 B | 2,322 ms · 6 responses · 2,729,748 B |
+| 10,000 | 603 ms · 12 responses · 7,997,240 B | Connection closed during the placement tree after 18,733 ms · 12 completed responses · 7,997,099 B |
+
+At 10,000 items on 0.27.0 the direct requests still completed in 30 ms (tree) and 43 ms (counts). Keep the direct view available if optional totals fail.
+
+The location-preferences browser test holds back the summary response and waits for a selectable row. In a Chrome run with a mocked one-location API, the first row was actionable 294 ms after starting navigation. Visiting Settings and returning reused the cached summary, with one total summary request over both visits. This browser measurement isolates UI behavior from Homebox performance.

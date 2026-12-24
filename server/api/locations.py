@@ -168,6 +168,7 @@ async def update_location(
             name=data.name,
             description=data.description,
             parent_id=data.parent_id,
+            preserve_parent="parent_id" not in data.model_fields_set,
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc

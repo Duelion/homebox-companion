@@ -200,6 +200,8 @@ class LocationNavigator {
 				const tree = await locationsApi.tree();
 				if (!valid()) return;
 				locationStore.setTree(tree);
+				const path = locationStore.getPathTo(parentId);
+				if (path.length) locationStore.setPath(path);
 			} else {
 				// Refresh top-level locations (tree fetch covers both tree cache and current level)
 				const tree = await locationsApi.tree();
@@ -451,12 +453,16 @@ class LocationNavigator {
 				itemCount: details.itemCount ?? 0,
 				children: details.children || [],
 			});
-			// Update workflow if name changed
-			if (details.name !== scanWorkflow.state.locationName) {
+			const path = locationStore.getPathTo(details.id);
+			if (path.length) locationStore.setPath(path);
+			else await this.updateBreadcrumbNames();
+			if (
+				valid() &&
+				(details.name !== scanWorkflow.state.locationName ||
+					locationStore.selectedPath !== scanWorkflow.state.locationPath)
+			) {
 				scanWorkflow.setLocation(details.id, details.name, locationStore.selectedPath);
 			}
-			// Also update breadcrumb names in case parent locations were renamed
-			await this.updateBreadcrumbNames();
 		} catch (error) {
 			if (!valid() || (error instanceof Error && error.name === 'AbortError')) return;
 			log.error('Failed to refresh selected location', error);

@@ -549,3 +549,59 @@ async def test_direct_override_unknown_status_blocks_but_ordinary_edit_passes(st
         assert payload["tagIds"] == ["tag-1"]
         assert payload["warrantyExpires"] == FULL_ITEM["warrantyExpires"]
         gateway.get_version.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_location_api_rename_preserves_parent_and_cycle_returns_422():
+    from fastapi import HTTPException
+    from pydantic import SecretStr
+
+    from homebox_companion.homebox.auth import HomeboxAccess, HomeboxAuthKind
+    from homebox_companion.homebox.client import HomeboxGateway
+    from server.api.locations import update_location
+    from server.schemas.locations import LocationUpdate
+
+    parents = []
+
+    def handler(request):
+        if request.method == "PUT":
+            parents.append(httpx.Response(200, content=request.content).json()["parentId"])
+        return httpx.Response(200, json=LOCATION)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        gateway = HomeboxGateway(
+            HomeboxClient(base_url="http://homebox.test/api/v1", client=http),
+            HomeboxAccess(SecretStr("dummy"), HomeboxAuthKind.LEGACY, "test"),
+        )
+        for update in (LocationUpdate(name="New"), LocationUpdate(name="New", parent_id=None)):
+            await update_location(location_id="garage", data=update, gateway=gateway)
+        assert parents == ["house", None]
+        with pytest.raises(HTTPException) as err:
+            await update_location(
+                location_id="garage", data=LocationUpdate(name="New", parent_id="garage"), gateway=gateway
+            )
+        assert err.value.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_picker_paginates_and_rejects_repeats():
+    from fastapi import HTTPException
+
+    from server.api.items import list_items
+
+    gateway = AsyncMock()
+
+    def page(key):
+        return {"total": 2, "items": [{"id": key, "name": key}]}
+
+    gateway.list_items.side_effect = [page("A"), page("B"), page("A"), page("A")]
+    assert [row["id"] for row in await list_items(gateway, "box")] == ["A", "B"]
+    with pytest.raises(HTTPException):
+        await list_items(gateway, "box")
+
+    assert gateway.list_items.await_args_list[1].kwargs == {"location_id": "box", "page": 2, "page_size": 500}
+    for bad in ({"items": []}, {"items": [], "total": 2}, {"items": [], "total": 3}):
+        gateway.list_items.side_effect = [page("A"), bad]
+        with pytest.raises(HTTPException) as error:
+            await list_items(gateway, "box")
+        assert error.value.status_code == 503

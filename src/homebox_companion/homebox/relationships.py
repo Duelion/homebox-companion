@@ -145,6 +145,10 @@ def validate_placement_changes(
         raise ValueError("Physical location override controls conflict with location_id and clear_parent")
 
 
+class InvalidMove(ValueError):
+    """Rejected relationship change, distinct from malformed upstream responses."""
+
+
 async def check_move(
     entity_id: str, parent_id: str, get_entity: Callable[[str], Awaitable[dict[str, Any]]]
 ) -> dict[str, Any]:
@@ -153,7 +157,7 @@ async def check_move(
     key = parent_id
     for _ in range(100):
         if key in seen:
-            raise ValueError("Cannot move under self or a descendant")
+            raise InvalidMove("Cannot move under self or a descendant")
         seen.add(key)
         row = await get_entity(key)
         if key == parent_id:
@@ -161,7 +165,7 @@ async def check_move(
         key = (row.get("parent") or {}).get("id")
         if not key:
             return parent
-    raise ValueError("Parent chain exceeds the move validation limit")
+    raise InvalidMove("Parent chain exceeds the move validation limit")
 
 
 async def preflight_item_placement(
