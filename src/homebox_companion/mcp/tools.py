@@ -712,6 +712,14 @@ class GetPurchasePriceStatisticsTool:
             seen.update(ids)
 
             # List responses may omit purchasePrice. Read uncached details in bounded batches.
+            for row in items:
+                if row["id"] not in item_details and "purchasePrice" in row and "name" in row:
+                    item_details[row["id"]] = {
+                        "id": row["id"],
+                        "name": row["name"],
+                        "purchasePrice": row["purchasePrice"],
+                        "url": f"{settings.effective_link_base_url}/item/{row['id']}",
+                    }
             missing_ids = [item_id for item_id in ids if item_id not in item_details]
             for start in range(0, len(missing_ids), 10):
                 batch_ids = missing_ids[start : start + 10]

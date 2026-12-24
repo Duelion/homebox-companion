@@ -644,3 +644,16 @@ class TestGetPurchasePriceStatistics:
         assert [tag["with_purchase_price"] for tag in result.data["tags"]] == [0, 1]
         assert result.data["tags"][0]["unpriced_items"] == []
         assert mock_client.list_tags.await_count == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size,missing", [(96, 48), (97, 49)])
+async def test_summary_prices_without_detail_calls(mock_client, size, missing):
+    mock_client.list_tags.return_value = [{"id": "tag", "name": "Records"}]
+    rows = [{"name": str(i), "id": str(i), "purchasePrice": 0 if i < missing else 20} for i in range(size)]
+    mock_client.list_items.side_effect = [{"items": rows[:50], "total": size}, {"items": rows[50:], "total": size}]
+    tool = GetPurchasePriceStatisticsTool()
+    result = await tool.execute(mock_client, "token", tool.Params(tag_name="Records", unpriced_limit=3))
+    assert result.success and result.data["without_purchase_price"] == missing
+    assert len(result.data["unpriced_items"]) == 3
+    mock_client.get_item.assert_not_awaited()
