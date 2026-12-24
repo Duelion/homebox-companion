@@ -33,7 +33,9 @@
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import X from '@lucide/svelte/icons/x';
 	import Camera from '@lucide/svelte/icons/camera';
-	import Images from '@lucide/svelte/icons/images';
+	import Plus from '@lucide/svelte/icons/plus';
+	import { tick } from 'svelte';
+	import { createUuidV4 } from '$lib/utils/uuid';
 	import Upload from '@lucide/svelte/icons/upload';
 	import Image from '@lucide/svelte/icons/image';
 	import MapPin from '@lucide/svelte/icons/map-pin';
@@ -45,7 +47,16 @@
 	let maxImages = $state(30);
 	let maxFileSizeMb = $state(10);
 
-	let groupedInput = $state<HTMLInputElement>();
+	const workflow = scanWorkflow;
+	let emptyId = $state<string | null>(
+		untrack(() => (workflow.state.images.length ? null : createUuidV4()))
+	);
+	let emptyCard = $state<HTMLDivElement>();
+	async function addItem() {
+		emptyId ??= createUuidV4();
+		await tick();
+		if (!disposed) emptyCard?.focus();
+	}
 	let pendingBatches = $state(0);
 	let fileInput = $state<HTMLInputElement>();
 	let cameraInput = $state<HTMLInputElement>();
@@ -102,7 +113,7 @@
 	}
 
 	// Get workflow state for reading
-	const workflow = scanWorkflow;
+
 	// A history visit keeps the review checkpoint; restarting capture is an explicit review action.
 	let reviewPreview = $state(untrack(() => workflow.state.status === 'reviewing'));
 
@@ -215,7 +226,7 @@
 	type FileOptions = {
 		targetFile?: File;
 		cameraSignal?: AbortSignal;
-		grouped?: boolean;
+		cardId?: string;
 	};
 
 	async function acceptFiles(files: File[], options: FileOptions = {}) {
@@ -233,7 +244,7 @@
 	 */
 	async function processFiles(
 		files: File[],
-		{ targetFile, cameraSignal, grouped }: FileOptions
+		{ targetFile, cameraSignal, cardId }: FileOptions
 	): Promise<string | undefined> {
 		let rejection: string | undefined;
 		const scope = JSON.stringify(captureSessionScope());
@@ -247,7 +258,10 @@
 			workflow.state.locationId === locationId &&
 			workflow.analysisAttemptId === attemptId &&
 			['idle', 'capturing'].includes(workflow.state.status) &&
-			(targetFile ? workflow.state.images.some((image) => image.file === targetFile) : true);
+			(targetFile
+				? workflow.state.images.some((image) => image.file === targetFile)
+				: !!cardId &&
+					(cardId === emptyId || workflow.state.images.some((image) => image.cardId === cardId)));
 		for (const file of files) {
 			let validated: File;
 			try {
@@ -270,18 +284,20 @@
 			}
 			if (cameraSignal) acceptedPhotos.set(file, validated);
 			const previewUrl = createTrackedObjectUrl(validated);
-			if (targetFile) {
-				const currentIndex = current.findIndex((image) => image.file === targetFile);
+			const currentIndex = current.findIndex((image) =>
+				targetFile ? image.file === targetFile : image.cardId === cardId
+			);
+			if (currentIndex >= 0) {
 				workflow.addAdditionalImages(currentIndex, [validated], [previewUrl]);
 			} else {
 				workflow.addImage({
+					cardId,
 					file: validated,
 					dataUrl: previewUrl,
 					separateItems: false,
 					extraInstructions: '',
 				});
-				// Follow the first valid file even if another batch prepends a card.
-				if (grouped) targetFile = validated;
+				if (emptyId === cardId) emptyId = null;
 				expandedImages.clear();
 			}
 		}
@@ -292,7 +308,7 @@
 		const input = e.target as HTMLInputElement;
 		const files = Array.from(input.files ?? []);
 		input.value = '';
-		void acceptFiles(files, { grouped: input === groupedInput });
+		if (emptyId) void acceptFiles(files, { cardId: emptyId });
 	}
 
 	function handleAdditionalImageSelect(imageIndex: number, e: Event) {
@@ -323,14 +339,14 @@
 	 * The photo list the open in-page camera adds to: the main list, or the additional photos of
 	 * one image. Mobile browsers open their camera app from the capture inputs instead.
 	 */
-	let cameraTarget = $state<{ file?: File } | null>(null);
+	let cameraTarget = $state<{ file?: File; cardId?: string } | null>(null);
 
 	function openCamera(imageIndex?: number) {
 		if (shouldUseInPageCamera()) {
 			const file = imageIndex === undefined ? undefined : images[imageIndex]?.file;
 			if (imageIndex !== undefined && !file) return;
 			if (totalImageCount >= maxImages) showToast(`Maximum ${maxImages} images allowed`, 'warning');
-			else cameraTarget = { file };
+			else cameraTarget = { file, cardId: file ? undefined : (emptyId ?? undefined) };
 		} else if (imageIndex === undefined) {
 			cameraInput?.click();
 		} else {
@@ -347,7 +363,14 @@
 		if (!stored) return;
 		const index = images.findIndex((image) => image.file === stored);
 		if (index !== -1) {
-			removeImage(index);
+			if (images[index].additionalFiles?.length) {
+				revokeObjectUrl(images[index].dataUrl);
+				workflow.promoteNextPhoto(index);
+			} else {
+				const id = images[index].cardId;
+				removeImage(index);
+				emptyId = id ?? createUuidV4();
+			}
 			return;
 		}
 		for (const [imageIndex, image] of images.entries()) {
@@ -395,6 +418,7 @@
 		}
 
 		workflow.removeImage(index);
+		if (!workflow.state.images.length) emptyId ??= createUuidV4();
 		// Update expanded indices: remove this index and shift higher indices down
 		const updated = [...expandedImages]
 			.filter((i) => i !== index)
@@ -498,28 +522,7 @@
 		// Reset the starting flag in case cancel happened during startup
 		isStartingAnalysis = false;
 	}
-
-	const captureActions = [
-		{ label: 'Camera', icon: Camera, open: () => openCamera() },
-		{ label: 'One item', icon: Images, open: () => groupedInput?.click() },
-		{ label: 'Separate items', icon: Upload, open: () => fileInput?.click() },
-	];
 </script>
-
-{#snippet captureButtons()}
-	<div class="mx-auto grid w-full max-w-md grid-cols-3 gap-2">
-		{#each captureActions as action (action.label)}
-			<button
-				type="button"
-				class="flex flex-col items-center gap-2 rounded-2xl bg-primary-500/10 px-1 py-5 text-caption font-medium text-primary-400 transition-all hover:bg-primary-500/20"
-				onclick={action.open}
-			>
-				<action.icon size={32} strokeWidth={1.5} />
-				<span>{action.label}</span>
-			</button>
-		{/each}
-	</div>
-{/snippet}
 
 <svelte:head>
 	<title>Capture Items - Homebox Companion</title>
@@ -571,7 +574,7 @@
 					class="flex shrink-0 items-center justify-center rounded-lg bg-primary-500/10 text-neutral-400 transition-colors hover:bg-primary-500/20 hover:text-neutral-200 size-10"
 					aria-label="Change location"
 					onclick={goBack}
-					disabled={isAnalyzing}
+					disabled={isAnalyzing || status === 'partial_analysis'}
 				>
 					<ChevronLeft size={24} strokeWidth={2} />
 				</button>
@@ -689,14 +692,44 @@
 			</div>
 		{/if}
 
-		<!-- Image list with collapsible cards -->
+		{#if !showAnalyzingUI && status !== 'partial_analysis' && totalImageCount < maxImages}
+			<div class="mb-3 flex items-center justify-between gap-3">
+				<p class="text-caption text-neutral-400">
+					{totalImageCount} / {maxImages} photos · {maxFileSizeMb} MB each
+				</p>
+				<Button variant="secondary" onclick={addItem}><Plus size={18} />Add Item</Button>
+			</div>
+			{#if emptyId}
+				<div
+					tabindex="-1"
+					bind:this={emptyCard}
+					class="mb-3 rounded-xl border border-dashed border-neutral-600 bg-neutral-900 p-3 focus:ring-2 focus:ring-primary-500"
+				>
+					<div class="flex items-center justify-between">
+						<p class="text-body-sm font-semibold text-neutral-100">
+							Item # {String(images.length + 1).padStart(3, '0')}
+						</p>
+						<button
+							type="button"
+							aria-label="Delete empty item"
+							class="flex min-h-touch min-w-touch items-center justify-center text-neutral-400 hover:text-error-400"
+							onclick={() => (emptyId = null)}><Trash2 size={18} /></button
+						>
+					</div>
+					<div class="grid grid-cols-2 gap-2">
+						<Button variant="secondary" onclick={() => openCamera()}
+							><Camera size={20} />Camera</Button
+						>
+						<Button variant="secondary" onclick={() => fileInput?.click()}
+							><Upload size={20} />Upload</Button
+						>
+					</div>
+					<p class="mt-3 text-caption text-neutral-400">Add one or more photos of this item.</p>
+				</div>
+			{/if}
+		{/if}
 		{#if images.length > 0}
 			<div class="mb-4 space-y-3">
-				<!-- Add more images buttons (above image cards) -->
-				{#if totalImageCount < maxImages && !showAnalyzingUI}
-					{@render captureButtons()}
-				{/if}
-
 				{#each images as image, index (image.dataUrl)}
 					<div
 						class="overflow-hidden rounded-xl border border-neutral-700 bg-neutral-900 shadow-sm transition-all hover:border-neutral-600"
@@ -741,10 +774,10 @@
 								{:else}
 									<button
 										type="button"
-										class="rounded-lg p-2 text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-200"
+										class="inline-flex min-h-touch min-w-touch items-center justify-center rounded-lg p-2 text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-200"
 										aria-label={expandedImages.has(index) ? 'Collapse options' : 'Expand options'}
 										onclick={() => toggleImageExpanded(index)}
-										disabled={isAnalyzing}
+										disabled={isAnalyzing || status === 'partial_analysis'}
 									>
 										<ChevronDown
 											class="transition-transform duration-200 {expandedImages.has(index)
@@ -756,10 +789,10 @@
 									</button>
 									<button
 										type="button"
-										class="hover:text-error-400 rounded-lg p-2 text-neutral-400 transition-colors hover:bg-error-500/10"
+										class="hover:text-error-400 inline-flex min-h-touch min-w-touch items-center justify-center rounded-lg p-2 text-neutral-400 transition-colors hover:bg-error-500/10"
 										aria-label="Remove image"
 										onclick={() => removeImage(index)}
-										disabled={isAnalyzing}
+										disabled={isAnalyzing || status === 'partial_analysis'}
 									>
 										<X size={20} strokeWidth={1.5} />
 									</button>
@@ -786,7 +819,7 @@
 													(e.target as HTMLInputElement).checked
 												)}
 											class="peer sr-only"
-											disabled={isAnalyzing}
+											disabled={isAnalyzing || status === 'partial_analysis'}
 										/>
 										<div
 											class="h-6 w-10 rounded-full bg-neutral-700 transition-colors peer-checked:bg-primary-600"
@@ -810,7 +843,7 @@
 										<AssetIdInput
 											identity={image.dataUrl}
 											value={image.assetId ?? null}
-											disabled={isAnalyzing}
+											disabled={isAnalyzing || status === 'partial_analysis'}
 											onChange={(value) => updateImageOption(index, 'assetId', value)}
 											showLabel={false}
 										/>
@@ -837,7 +870,7 @@
 											)}
 										onpaste={(e) => handlePaste(index, e)}
 										class="input flex-1 text-body-sm"
-										disabled={isAnalyzing}
+										disabled={isAnalyzing || status === 'partial_analysis'}
 									/>
 								</div>
 
@@ -860,6 +893,19 @@
 									class="hidden"
 								/>
 
+								<button
+									type="button"
+									class="min-h-touch text-caption text-neutral-400 hover:text-error-400"
+									onclick={() => {
+										if (image.additionalFiles?.length) {
+											revokeObjectUrl(image.dataUrl);
+											workflow.promoteNextPhoto(index);
+										} else {
+											removeImage(index);
+											emptyId ??= createUuidV4();
+										}
+									}}>Remove first photo</button
+								>
 								<!-- Additional photos section -->
 								<div class="border-t border-neutral-800/50 pt-3">
 									<div class="mb-2 flex items-center gap-0.5">
@@ -875,7 +921,7 @@
 											type="button"
 											class="flex flex-1 items-center justify-center gap-2 rounded-lg border border-dashed border-neutral-600 px-3 py-2.5 transition-all hover:border-primary-500/50 hover:bg-primary-500/5"
 											onclick={() => openCamera(index)}
-											disabled={isAnalyzing}
+											disabled={isAnalyzing || status === 'partial_analysis'}
 										>
 											<Camera class="text-neutral-400" size={16} strokeWidth={1.5} />
 											<span class="text-caption font-medium text-neutral-400">Camera</span>
@@ -884,7 +930,7 @@
 											type="button"
 											class="flex flex-1 items-center justify-center gap-2 rounded-lg border border-dashed border-neutral-600 px-3 py-2.5 transition-all hover:border-primary-500/50 hover:bg-primary-500/5"
 											onclick={() => additionalImageInputs[index]?.click()}
-											disabled={isAnalyzing}
+											disabled={isAnalyzing || status === 'partial_analysis'}
 										>
 											<Upload class="text-neutral-400" size={16} strokeWidth={1.5} />
 											<span class="text-caption font-medium text-neutral-400">Upload</span>
@@ -918,7 +964,7 @@
 														class="absolute right-1 top-1 flex items-center justify-center rounded-full bg-neutral-950/70 [@media(hover:hover)]:opacity-0 focus-visible:opacity-100 transition-all hover:bg-error-600 group-hover:opacity-100 size-6"
 														aria-label="Remove additional image"
 														onclick={() => removeAdditionalImage(index, additionalIndex)}
-														disabled={isAnalyzing}
+														disabled={isAnalyzing || status === 'partial_analysis'}
 													>
 														<X class="text-neutral-100" size={14} strokeWidth={2.5} />
 													</button>
@@ -937,37 +983,13 @@
 					</div>
 				{/each}
 			</div>
-		{:else}
-			<!-- Enhanced empty state -->
-			<div class="mb-6 flex flex-col items-center px-4 py-12">
-				<!-- Capture buttons -->
-				<div class="mb-6 w-full">{@render captureButtons()}</div>
-				<h3 class="mb-2 text-center text-h3 text-neutral-100">Capture your items</h3>
-				<p class="mb-4 max-w-xs text-center text-body-sm text-neutral-400">
-					Choose One item for different angles of the same item, or Separate items for one item per
-					photo.
-				</p>
-
-				<p class="text-caption text-neutral-500">
-					{totalImageCount} / {maxImages} images &middot; {maxFileSizeMb}MB per file
-				</p>
-			</div>
 		{/if}
-
 		<!-- Hidden file inputs -->
 		<input
 			type="file"
 			accept="image/jpeg,image/png,image/jpg,image/webp,image/gif,image/heic,image/heif"
 			multiple
 			bind:this={fileInput}
-			onchange={handleFileSelect}
-			class="hidden"
-		/>
-		<input
-			type="file"
-			accept="image/jpeg,image/png,image/jpg,image/webp,image/gif,image/heic,image/heif"
-			multiple
-			bind:this={groupedInput}
 			onchange={handleFileSelect}
 			class="hidden"
 		/>
@@ -1024,7 +1046,11 @@
 	<CameraCapture
 		remaining={maxImages - totalImageCount}
 		onCapture={(file, signal) =>
-			acceptFiles([file], { targetFile: cameraTarget?.file, cameraSignal: signal })}
+			acceptFiles([file], {
+				targetFile: cameraTarget?.file,
+				cardId: cameraTarget?.cardId,
+				cameraSignal: signal,
+			})}
 		onRemove={removeCameraPhoto}
 		onClose={() => (cameraTarget = null)}
 		onUseFilePicker={chooseFileInsteadOfCamera}

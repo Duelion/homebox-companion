@@ -101,7 +101,7 @@ test('a desktop Camera button opens the in-page camera and adds each photo taken
 	await dialog.getByRole('button', { name: 'Done' }).click();
 	await expect(dialog).toHaveCount(0);
 	await expect(page.getByAltText('Captured 1', { exact: true })).toBeVisible();
-	await expect(page.getByAltText('Captured 2', { exact: true })).toBeVisible();
+	await expect(page.getByText('Image Count: 2', { exact: true })).toBeVisible();
 	await expect(page.getByAltText('Captured 3', { exact: true })).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Analyze with AI' })).toBeEnabled();
 	expect(await liveTracks(page)).toBe(0);
@@ -113,7 +113,7 @@ test('the in-page camera adds additional photos to the chosen image', async ({ p
 	await uploadPhoto(page);
 	await expect(page.getByAltText('Captured 1', { exact: true })).toBeVisible();
 	await page.getByRole('button', { name: 'Expand options' }).click();
-	await cameraButton(page).nth(1).click();
+	await cameraButton(page).first().click();
 	const dialog = cameraDialog(page);
 	const shutter = dialog.getByRole('button', { name: 'Take photo' });
 	await shutter.click();
@@ -135,6 +135,7 @@ test('the in-page camera closes when the image limit is reached', async ({ page,
 	await selectLocation(page);
 	await uploadPhoto(page);
 	await expect(page.getByAltText('Captured 1', { exact: true })).toBeVisible();
+	await page.getByRole('button', { name: 'Add Item' }).click();
 	await cameraButton(page).first().click();
 	const dialog = cameraDialog(page);
 	await dialog.getByRole('button', { name: 'Take photo' }).click();

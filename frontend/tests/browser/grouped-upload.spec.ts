@@ -36,7 +36,7 @@ test('two angles go to one detection and one item with two attachments', async (
 		return json({});
 	});
 	await selectLocation(page);
-	await choose(page, 'One item');
+	await choose(page, 'Upload');
 	await expect(page.getByText('Image Count: 2')).toBeVisible();
 	await analyzePhotos(page);
 	expect(bodies).toHaveLength(1);
@@ -52,19 +52,20 @@ test('two angles go to one detection and one item with two attachments', async (
 test('each selection is independent on narrow screens', async ({ page }) => {
 	await page.setViewportSize({ width: 360, height: 800 });
 	await selectLocation(page);
-	await choose(page, 'Separate items');
-	await expect(page.getByText('Image Count: 1')).toHaveCount(2);
-	await choose(page, 'One item');
-	await choose(page, 'One item');
+	await choose(page, 'Upload');
+	await expect(page.getByText('Image Count: 2')).toHaveCount(1);
+	await page.getByRole('button', { name: 'Add Item' }).click();
+	await page.getByRole('button', { name: 'Add Item' }).click();
+	await expect(page.getByRole('button', { name: 'Upload', exact: true })).toHaveCount(1);
+	await choose(page, 'Upload');
 	await expect(page.getByText('Image Count: 2')).toHaveCount(2);
-	await expect(page.getByText('Image Count: 1')).toHaveCount(2);
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 });
 
 test('One item skips a bad first file and groups the remaining photos', async ({ page }) => {
 	await selectLocation(page);
 	const pending = page.waitForEvent('filechooser');
-	await page.getByRole('button', { name: 'One item', exact: true }).click();
+	await page.getByRole('button', { name: 'Upload', exact: true }).click();
 	const valid = await Promise.all(
 		photos.map(async (path, i) => ({
 			name: i + '.jpg',

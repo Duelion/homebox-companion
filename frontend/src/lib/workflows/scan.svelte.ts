@@ -337,6 +337,9 @@ class ScanWorkflow {
 	}
 
 	/** Remove an image by index */
+	promoteNextPhoto(index: number): void {
+		this.captureService.promoteNextPhoto(index);
+	}
 	removeImage(index: number): void {
 		this.captureService.removeImage(index);
 	}

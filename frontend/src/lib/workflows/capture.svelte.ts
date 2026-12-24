@@ -87,6 +87,21 @@ export class CaptureService {
 		});
 	}
 
+	/** Keep the same card and promote its next view. */
+	promoteNextPhoto(index: number): void {
+		this.images = this.images.map((img, i) => {
+			const file = img.additionalFiles?.[0],
+				dataUrl = img.additionalDataUrls?.[0];
+			if (i !== index || !file || !dataUrl) return img;
+			return {
+				...img,
+				file,
+				dataUrl,
+				additionalFiles: img.additionalFiles?.slice(1),
+				additionalDataUrls: img.additionalDataUrls?.slice(1),
+			};
+		});
+	}
 	/** Clear all captured images */
 	clear(): void {
 		log.debug(`Clearing all images (was: ${this.images.length})`);
