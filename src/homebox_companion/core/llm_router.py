@@ -155,7 +155,7 @@ def _build_router_from_profiles() -> Router:
     Returns:
         Configured Router with retry and cooldown settings.
     """
-    from .llm_utils import resolve_llm_credentials, workers_ai_gemma_options
+    from .llm_utils import profile_options, resolve_llm_credentials
 
     # Register our fallback logger with litellm (idempotent check)
     if _fallback_logger not in litellm.callbacks:
@@ -180,12 +180,7 @@ def _build_router_from_profiles() -> Router:
         primary_params["api_key"] = primary_creds.api_key
     if primary_creds.api_base:
         primary_params["api_base"] = primary_creds.api_base
-    primary_params.update(
-        workers_ai_gemma_options(
-            primary_creds.model, primary_creds.api_base, primary_creds.disable_workers_ai_gemma_thinking
-        )
-    )
-
+    primary_params.update(primary_creds.options)
     model_list.append(
         {
             "model_name": "primary",
@@ -205,9 +200,7 @@ def _build_router_from_profiles() -> Router:
             inherit_key=primary_creds.api_key,
             origin=primary_creds.key_origin or destination(primary_creds.model, primary_creds.api_base),
         )
-        fallback_params.update(
-            workers_ai_gemma_options(fallback.model, fallback.api_base, fallback.disable_workers_ai_gemma_thinking)
-        )
+        fallback_params.update(profile_options(fallback))
         model_list.append(
             {
                 "model_name": "fallback",

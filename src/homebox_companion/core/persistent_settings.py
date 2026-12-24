@@ -20,7 +20,7 @@ from contextlib import suppress
 from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
-from typing import Self
+from typing import Any, Self
 
 import yaml
 from loguru import logger
@@ -115,6 +115,8 @@ class ModelProfile(BaseModel):
     key_origin: str | None = None
     status: ProfileStatus = ProfileStatus.OFF
     disable_workers_ai_gemma_thinking: bool = False
+    reasoning_effort: str | None = None
+    advanced: dict[str, Any] = Field(default_factory=dict)
 
 
 class CustomFieldDefinition(BaseModel):
@@ -218,6 +220,10 @@ def _settings_to_yaml_dict(settings: PersistentSettings) -> dict:
             profile_dict["key_cleared"] = True
         if p.api_base:
             profile_dict["api_base"] = p.api_base
+        if p.reasoning_effort:
+            profile_dict["reasoning_effort"] = p.reasoning_effort
+        if p.advanced:
+            profile_dict["advanced"] = p.advanced
         if p.disable_workers_ai_gemma_thinking:
             profile_dict["disable_workers_ai_gemma_thinking"] = True
         profiles.append(profile_dict)
@@ -243,6 +249,8 @@ def _yaml_dict_to_settings(data: dict) -> PersistentSettings:
                 key_cleared=p.get("key_cleared", False),
                 key_origin=p.get("key_origin"),
                 status=ProfileStatus(p.get("status", "off")),
+                reasoning_effort=p.get("reasoning_effort"),
+                advanced=p.get("advanced", {}),
                 disable_workers_ai_gemma_thinking=p.get("disable_workers_ai_gemma_thinking", False),
             )
         )

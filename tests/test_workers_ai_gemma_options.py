@@ -49,6 +49,7 @@ def test_opt_in_survives_profile_updates_and_configures_only_the_gemma_deploymen
             llm_profiles=[
                 storage.ModelProfile(
                     name="other",
+                    key_cleared=True,
                     model="gpt-5.6-luna",
                     status=storage.ProfileStatus.PRIMARY,
                 )

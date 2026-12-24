@@ -14,8 +14,8 @@ from litellm.exceptions import APIConnectionError, AuthenticationError, NotFound
 from loguru import logger
 from pydantic import BaseModel, SecretStr, ValidationError
 
-from homebox_companion.core.inference import capabilities
-from homebox_companion.core.llm_utils import workers_ai_gemma_options
+from homebox_companion.core.inference import OptionError, capabilities, inference_options, parse_options
+from homebox_companion.core.llm_utils import profile_options
 from homebox_companion.core.persistent_settings import (
     ModelProfile,
     PersistentSettings,
@@ -64,6 +64,8 @@ class ProfileResponse(BaseModel):
     name: str
     model: str
     has_api_key: bool
+    reasoning_effort: str | None
+    advanced: dict[str, Any]
     key_cleared: bool
     destination: str
     api_base: str | None
@@ -82,6 +84,8 @@ class ProfileCreateRequest(BaseModel):
 
     name: str
     model: str
+    reasoning_effort: str | None = None
+    advanced_json: str | None = None
     reuse_from: str | None = None
     api_key: str | None = None
     api_base: str | None = None
@@ -99,6 +103,8 @@ class ProfileUpdateRequest(BaseModel):
 
     new_name: str | None = None
     model: str | None = None
+    reasoning_effort: str | None = None
+    advanced_json: str | None = None
     reuse_from: str | None = None
     api_key: str | None = None
     api_base: str | None = None
@@ -110,7 +116,10 @@ class TestConnectionRequest(BaseModel):
     """Request to test a profile connection."""
 
     # Optional override for testing before saving
+    status: ProfileStatus | None = None
     model: str | None = None
+    reasoning_effort: str | None = None
+    advanced_json: str | None = None
     reuse_from: str | None = None
     api_key: str | None = None
     api_base: str | None = None
@@ -135,6 +144,10 @@ def _profile_to_response(profile: ModelProfile) -> ProfileResponse:
         name=profile.name,
         model=profile.model,
         has_api_key=profile.api_key is not None,
+        reasoning_effort=profile.reasoning_effort,
+        advanced=profile_options(profile).get("extra_body", {})
+        if profile.disable_workers_ai_gemma_thinking
+        else profile.advanced,
         destination=destination(profile.model, profile.api_base),
         key_cleared=profile.key_cleared,
         api_base=profile.api_base,
@@ -152,6 +165,7 @@ def _find_profile(settings: PersistentSettings, name: str) -> tuple[int, ModelPr
 
 
 def _resolve(settings: PersistentSettings, profile: ModelProfile) -> str:
+    profile_options(profile)
     key, origin = environment()
     if profile.status == ProfileStatus.FALLBACK and not profile.api_key and not profile.key_cleared:
         primary = next((p for p in settings.llm_profiles if p.status == ProfileStatus.PRIMARY), None)
@@ -163,6 +177,8 @@ def _resolve(settings: PersistentSettings, profile: ModelProfile) -> str:
 def _draft(
     settings: PersistentSettings, profile: ModelProfile, request: ProfileUpdateRequest | TestConnectionRequest
 ) -> str:
+    if isinstance(request, TestConnectionRequest) and request.status is not None:
+        profile.status = request.status
     old = destination(profile.model, profile.api_base)
     if profile.api_key and not profile.key_origin:
         profile.key_origin = old
@@ -170,6 +186,11 @@ def _draft(
         profile.model = request.model
     if request.api_base is not None:
         profile.api_base = request.api_base or None
+    if request.reasoning_effort is not None:
+        profile.reasoning_effort = request.reasoning_effort or None
+    if request.advanced_json is not None:
+        profile.advanced = parse_options(request.advanced_json)
+        profile.disable_workers_ai_gemma_thinking = False
     target = destination(profile.model, profile.api_base)
     if request.api_key is not None:
         profile.api_key = SecretStr(request.api_key) if request.api_key else None
@@ -196,6 +217,8 @@ def _mutate_profiles(mutate: Callable[[PersistentSettings], None]) -> Persistent
         raise HTTPException(
             status_code=400, detail="Profiles must have exactly one primary and at most one fallback"
         ) from None
+    except OptionError as exc:
+        raise HTTPException(400, str(exc)) from None
     except ValueError:
         raise HTTPException(400, "Check the destination and enter a new key or explicitly clear the API key") from None
 
@@ -208,12 +231,21 @@ def _mutate_profiles(mutate: Callable[[PersistentSettings], None]) -> Persistent
 class DraftModel(BaseModel):
     model: str
     api_base: str | None = None
+    advanced_json: str = "{}"
+    reasoning_effort: str | None = None
 
 
 @router.post("/llm/capabilities")
 def model_capabilities(draft: DraftModel) -> dict[str, Any]:
     try:
-        return capabilities(draft.model, draft.api_base)
+        result = capabilities(draft.model, draft.api_base)
+        try:
+            advanced = parse_options(draft.advanced_json)
+            result["preview"] = inference_options(draft.model, draft.api_base, draft.reasoning_effort, advanced)
+            result["override"] = "reasoning_effort" in advanced
+        except OptionError as exc:
+            result["error"] = str(exc)
+        return result
     except ValueError:
         raise HTTPException(400, "Invalid model or API root") from None
 
@@ -251,6 +283,8 @@ async def create_profile(request: ProfileCreateRequest) -> ProfileResponse:
             key_cleared=request.api_key == "",
             api_base=request.api_base,
             status=status,
+            reasoning_effort=request.reasoning_effort or None,
+            advanced=parse_options(request.advanced_json or "{}"),
             disable_workers_ai_gemma_thinking=request.disable_workers_ai_gemma_thinking,
         )
 
@@ -349,8 +383,17 @@ async def activate_profile(name: str) -> ProfileResponse:
     return _profile_to_response(_find_profile(settings, name)[1])
 
 
+@router.post("/llm/test-draft")
+async def test_draft(request: TestConnectionRequest) -> TestConnectionResponse:
+    if not request.model:
+        raise HTTPException(400, "Enter a model")
+    return await test_profile_connection(None, request)
+
+
 @router.post("/llm/profiles/{name}/test", response_model=TestConnectionResponse)
-async def test_profile_connection(name: str, request: TestConnectionRequest | None = None) -> TestConnectionResponse:
+async def test_profile_connection(
+    name: str | None, request: TestConnectionRequest | None = None
+) -> TestConnectionResponse:
     """Test connection to an LLM profile.
 
     Optionally override settings for testing before saving.
@@ -359,12 +402,18 @@ async def test_profile_connection(name: str, request: TestConnectionRequest | No
     clear_settings_cache()
     settings = load_settings()
 
-    _, profile = _find_profile(settings, name)
+    profile = (
+        ModelProfile(name="Draft", model=request.model)
+        if name is None and request and request.model
+        else _find_profile(settings, name or "")[1]
+    )
 
     # Use overrides if provided, otherwise use saved values
     profile = profile.model_copy(deep=True)
     try:
         api_key = _draft(settings, profile, request or TestConnectionRequest())
+    except OptionError as exc:
+        raise HTTPException(400, str(exc)) from None
     except ValueError:
         raise HTTPException(400, "Check the destination and enter a new key or explicitly clear the API key") from None
     model = profile.model
@@ -378,7 +427,7 @@ async def test_profile_connection(name: str, request: TestConnectionRequest | No
             api_base=api_base,
             max_tokens=10,
             timeout=15,
-            **workers_ai_gemma_options(model, api_base, profile.disable_workers_ai_gemma_thinking),
+            **profile_options(profile),
         )
 
         model_info = {
