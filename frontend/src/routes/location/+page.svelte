@@ -13,7 +13,6 @@
 	import { ApiError } from '$lib/api/client';
 	import { authStore } from '$lib/stores/auth.svelte';
 	import { locationStore } from '$lib/stores/locations.svelte';
-	import { locationPreferences } from '$lib/stores/locationPreferences.svelte';
 	import { locationNavigator } from '$lib/services/locationNavigator.svelte';
 	import { fetchTags } from '$lib/stores/tags.svelte';
 	import { showToast } from '$lib/stores/ui.svelte';
@@ -28,7 +27,6 @@
 	import StepIndicator from '$lib/components/StepIndicator.svelte';
 	import LocationModal from '$lib/components/LocationModal.svelte';
 	import ItemPickerModal from '$lib/components/ItemPickerModal.svelte';
-	import ContainerPickerModal from '$lib/components/ContainerPickerModal.svelte';
 	import BackLink from '$lib/components/BackLink.svelte';
 	import QrScanner from '$lib/components/QrScanner.svelte';
 	import PullToRefresh from '$lib/components/PullToRefresh.svelte';
@@ -283,7 +281,6 @@
 			showToast('Please select a location', 'warning');
 			return;
 		}
-		if (locationPreferences.containerLocationsOnly) scanWorkflow.clearParentItem();
 		goto(resolve('/capture'));
 	}
 
@@ -394,6 +391,7 @@
 	}
 
 	function selectContainer(container: Location) {
+		scanWorkflow.clearParentItem();
 		const path = locationStore.getPathTo(container.id);
 		locationStore.setPath(path);
 		locationNavigator.selectLocation(container, path.map((item) => item.name).join(' / '));
@@ -542,12 +540,10 @@
 				<Button variant="secondary" full onclick={openItemPicker}>
 					<Package size={20} strokeWidth={1.5} />
 					<span>
-						{#if locationPreferences.containerLocationsOnly}
-							Place Inside a Container
-						{:else if scanWorkflow.state.parentItemName}
+						{#if scanWorkflow.state.parentItemName}
 							Inside: {scanWorkflow.state.parentItemName}
 						{:else}
-							Place Inside an Item
+							Place Inside a Container
 						{/if}
 					</span>
 				</Button>
@@ -809,20 +805,15 @@
 
 <!-- Item Picker Modal -->
 {#if showItemPicker && locationStore.selected}
-	{#if locationPreferences.containerLocationsOnly}
-		<ContainerPickerModal
-			containers={availableContainers}
-			onSelect={selectContainer}
-			onClose={() => (showItemPicker = false)}
-		/>
-	{:else}
-		<ItemPickerModal
-			locationId={locationStore.selected.id}
-			currentItemId={scanWorkflow.state.parentItemId}
-			onSelect={handleParentItemSelect}
-			onClose={() => (showItemPicker = false)}
-		/>
-	{/if}
+	<ItemPickerModal
+		containers={availableContainers}
+		{quantityLabel}
+		onSelectLocation={selectContainer}
+		locationId={locationStore.selected.id}
+		currentItemId={scanWorkflow.state.parentItemId}
+		onSelect={handleParentItemSelect}
+		onClose={() => (showItemPicker = false)}
+	/>
 {/if}
 
 <!-- QR Scanner Modal -->

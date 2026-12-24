@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Folder from '@lucide/svelte/icons/folder';
 	import Search from '@lucide/svelte/icons/search';
 	import Package from '@lucide/svelte/icons/package';
 	import Check from '@lucide/svelte/icons/check';
@@ -7,7 +8,7 @@
 	import { items as itemsApi, type BlobUrlResult } from '$lib/api';
 	import { showToast } from '$lib/stores/ui.svelte';
 	import { createLogger } from '$lib/utils/logger';
-	import type { ItemSummary } from '$lib/types';
+	import type { ItemSummary, Location } from '$lib/types';
 	import Button from './Button.svelte';
 	import Loader from './Loader.svelte';
 	import Modal from './Modal.svelte';
@@ -16,18 +17,60 @@
 
 	interface Props {
 		locationId: string;
+		containers: Location[];
+		quantityLabel: (id: string) => string;
+		onSelectLocation: (location: Location) => void;
 		currentItemId?: string | null;
 		onSelect: (id: string, name: string) => void;
 		onClose: () => void;
 	}
 
-	let { locationId, currentItemId = null, onSelect, onClose }: Props = $props();
+	let {
+		containers,
+		quantityLabel,
+		onSelectLocation,
+		locationId,
+		currentItemId = null,
+		onSelect,
+		onClose,
+	}: Props = $props();
 
 	let isLoading = $state(true);
 	let items = $state<ItemSummary[]>([]);
 	// Local selection can override the parent until the parent prop changes.
 	let selectedItemId = $derived(currentItemId);
 	let searchQuery = $state('');
+	const filters = ['All', 'Locations', 'Items'] as const;
+	type Filter = (typeof filters)[number];
+	const storageKey = 'hbc-container-filter';
+	function savedFilter(): Filter {
+		try {
+			const saved = localStorage.getItem(storageKey);
+			if (saved === 'Items' || saved === 'Locations') return saved;
+		} catch {
+			/* Storage may be blocked. */
+		}
+		return 'All';
+	}
+	let filter = $state<Filter>(savedFilter());
+	let results: HTMLDivElement;
+	function changeFilter(next: Filter) {
+		filter = next;
+		results.scrollTop = 0;
+		try {
+			localStorage.setItem(storageKey, next);
+		} catch {
+			/* Keep this selection in memory. */
+		}
+	}
+	let matching = $derived(
+		filter === 'Items'
+			? []
+			: containers.filter((row) =>
+					row.name.toLowerCase().includes(searchQuery.trim().toLowerCase())
+				)
+	);
+	let includeItems = $derived(filter !== 'Locations');
 	// Store fetched thumbnail results with their revoke functions (itemId -> BlobUrlResult)
 	let thumbnailResults = new SvelteMap<string, BlobUrlResult>();
 
@@ -46,6 +89,7 @@
 	// Each location load owns its requests and thumbnail URLs. Effect cleanup runs
 	// synchronously when the location changes and when the modal is destroyed.
 	$effect(() => {
+		if (!includeItems) return;
 		const requestedLocationId = locationId;
 		const controller = new AbortController();
 		log.debug('Loading items for location:', requestedLocationId);
@@ -72,6 +116,7 @@
 			const loadedItems = await itemsApi.list(requestedLocationId, controller.signal);
 			if (!isCurrentRequest(controller)) return;
 			items = loadedItems;
+			isLoading = false;
 			log.debug(`Loaded ${items.length} items`);
 			// Fetch thumbnails for items that have them
 			await loadThumbnails(loadedItems, controller);
@@ -135,7 +180,7 @@
 	}
 </script>
 
-<Modal open={true} title="Select Container Item" onclose={onClose}>
+<Modal open={true} title="Select Container" onclose={onClose}>
 	<!-- Search -->
 	<div class="mb-4">
 		<div class="relative">
@@ -144,29 +189,65 @@
 			</div>
 			<input
 				type="text"
-				placeholder="Search items..."
+				placeholder="Search containers..."
+				aria-label="Search containers"
 				bind:value={searchQuery}
 				class="input-with-icon"
 			/>
 		</div>
 	</div>
 
-	<!-- Items list -->
-	<div class="max-h-64 space-y-2 overflow-y-auto">
-		{#if isLoading}
-			<div class="flex items-center justify-center py-12">
-				<Loader size="lg" />
+	<div
+		class="mb-3 flex gap-1 rounded-xl bg-neutral-950 p-1"
+		role="group"
+		aria-label="Container type"
+	>
+		{#each filters as choice (choice)}
+			<button
+				type="button"
+				class="min-h-touch flex-1 rounded-lg text-body-sm font-medium {filter === choice
+					? 'bg-primary-500/20 text-primary-400'
+					: 'text-neutral-400 hover:bg-neutral-800'}"
+				aria-pressed={filter === choice}
+				onclick={() => changeFilter(choice)}>{choice}</button
+			>
+		{/each}
+	</div>
+	<div class="max-h-64 space-y-2 overflow-y-auto" bind:this={results}>
+		{#each matching as row (row.id)}
+			<button type="button" class="selectable-item" onclick={() => onSelectLocation(row)}>
+				<span
+					class="flex shrink-0 items-center justify-center rounded-lg bg-primary-500/10 text-primary-400 size-14"
+					><Folder size={24} /></span
+				>
+				<span class="min-w-0 flex-1"
+					><span class="block truncate font-medium text-neutral-100">{row.name}</span>
+					<span class="block truncate text-body-sm text-neutral-400"
+						>{quantityLabel(row.id) || row.description}</span
+					></span
+				>
+			</button>
+		{/each}
+		{#if includeItems && isLoading}
+			<div class="flex items-center justify-center py-6"><Loader size="lg" /></div>
+		{:else if !matching.length && (!includeItems || !filteredItems.length)}
+			<div class="py-6 text-center text-neutral-400">
+				<p>
+					{searchQuery
+						? 'No matching containers'
+						: filter === 'Locations'
+							? 'No child locations'
+							: filter === 'Items'
+								? 'No items in this location'
+								: 'No containers in this location'}
+				</p>
+				{#if filter !== 'All'}<button
+						type="button"
+						class="min-h-touch text-primary-400"
+						onclick={() => changeFilter('All')}>Show all</button
+					>{/if}
 			</div>
-		{:else if filteredItems.length === 0}
-			<div class="py-12 text-center text-neutral-500">
-				{#if searchQuery}
-					<p>No items found for "{searchQuery}"</p>
-				{:else}
-					<p>No items in this location</p>
-					<p class="mt-2 text-body-sm">Add some items first</p>
-				{/if}
-			</div>
-		{:else}
+		{:else if includeItems}
 			{#each filteredItems as item (item.id)}
 				{@const thumbnailUrl = getThumbnailUrl(item)}
 				<button
@@ -180,7 +261,7 @@
 							<img src={thumbnailUrl} alt="" class="object-cover size-full" />
 						{:else}
 							<div class="flex items-center justify-center size-full">
-								<Package class="text-neutral-500" size={28} strokeWidth={1} />
+								<Package class="text-neutral-400" size={28} strokeWidth={1} />
 							</div>
 						{/if}
 					</div>
@@ -189,7 +270,7 @@
 						<p class="truncate font-medium text-neutral-100">
 							{item.name}
 						</p>
-						<p class="text-body-sm text-neutral-500">
+						<p class="text-body-sm text-neutral-400">
 							Quantity: {item.quantity}
 						</p>
 					</div>

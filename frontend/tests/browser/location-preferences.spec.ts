@@ -42,15 +42,26 @@ test('the default location view avoids requesting totals', async ({ page, api })
 });
 
 test.describe('location cache refresh', () => {
-	test.beforeEach(async ({ page }) => {
-		await page.addInitScript(() => {
-			localStorage.setItem(
-				'hbc-location-preferences',
-				JSON.stringify({ showItemQuantities: true, containerLocationsOnly: true })
-			);
-		});
+	test('picker remembers the type and resets search', async ({ page, api }) => {
+		api.on('GET', '/api/items', () => json([{ id: 'i', name: 'Satchel', quantity: 1 }]));
+		await page.goto('/location');
+		await page.getByRole('button', { name: /Storage/ }).click();
+		await page.getByRole('button', { name: 'Select current location' }).click();
+		const open = page.getByRole('button', { name: 'Place Inside a Container' });
+		await open.click();
+		const dialog = page.getByRole('dialog');
+		await dialog.getByRole('button', { name: 'Locations', exact: true }).click();
+		await dialog.getByRole('textbox').fill('absent');
+		await page.keyboard.press('Escape');
+		await open.click();
+		await expect(dialog.getByRole('textbox')).toHaveValue('');
+		await expect(dialog.getByRole('button', { name: 'Locations', exact: true })).toHaveAttribute(
+			'aria-pressed',
+			'true'
+		);
+		await dialog.getByRole('button', { name: 'Show all' }).click();
+		await expect(dialog.getByText('Satchel')).toBeVisible();
 	});
-
 	test('refresh updates direct counts in browse and search', async ({ page, api }) => {
 		let itemCount = 15;
 		api.on('GET', '/api/locations', () => json([{ ...location(), itemCount }]));
@@ -108,8 +119,33 @@ test.describe('location cache refresh', () => {
 });
 
 async function pullToRefresh(page: import('@playwright/test').Page) {
-	await page.evaluate(() => window.scrollTo(0, 0));
-	await page.dispatchEvent('body', 'touchstart', { touches: [{ clientY: 0 }] });
-	await page.dispatchEvent('body', 'touchmove', { touches: [{ clientY: 400 }] });
-	await page.dispatchEvent('body', 'touchend', { touches: [] });
+	await page.evaluate(() => {
+		window.scrollTo(0, 0);
+		for (const [type, y] of [
+			['touchstart', 0],
+			['touchmove', 400],
+			['touchend', 0],
+		] as const) {
+			const touches =
+				type === 'touchend'
+					? []
+					: [new Touch({ identifier: 1, target: document.body, clientY: y })];
+			document.body.dispatchEvent(
+				new TouchEvent(type, { touches, bubbles: true, cancelable: true })
+			);
+		}
+	});
 }
+test('expiry returns to direct counts without repeating a scan', async ({ page, api }) => {
+	await page.clock.install();
+	api.on('GET', '/api/locations', () => json([{ ...location(), itemCount: 1 }]));
+	api.on('GET', '/api/locations/tree', () =>
+		json([{ ...location(), totalItemCount: 2, totalItemQuantity: 2 }])
+	);
+	await page.goto('/location');
+	await page.getByRole('button', { name: 'Calculate recursive totals' }).click();
+	await expect(page.getByText('2 items')).toBeVisible();
+	await page.clock.fastForward(301000);
+	await expect(page.getByText('1 direct unit')).toBeVisible();
+	expect(api.requests.filter((r) => r.url().includes('include_item_totals'))).toHaveLength(1);
+});

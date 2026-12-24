@@ -11,10 +11,10 @@ test('a location with zero total quantity can select an existing container recor
 	await page.goto('/location');
 	await page.getByRole('button', { name: /Storage/ }).click();
 	await page.getByRole('button', { name: 'Select current location', exact: true }).click();
-	const picker = page.getByRole('button', { name: 'Place Inside an Item', exact: true });
+	const picker = page.getByRole('button', { name: 'Place Inside a Container', exact: true });
 	await expect(picker).toBeEnabled();
 	await picker.click();
-	const dialog = page.getByRole('dialog', { name: 'Select Container Item', exact: true });
+	const dialog = page.getByRole('dialog', { name: 'Select Container', exact: true });
 	await dialog.getByRole('button', { name: 'Empty reusable box Quantity: 0', exact: true }).click();
 	await expect(dialog).toBeHidden();
 	await expect(
@@ -33,9 +33,9 @@ test('a genuinely empty location opens the picker and explains there are no item
 	await page.goto('/location');
 	await page.getByRole('button', { name: /Storage/ }).click();
 	await page.getByRole('button', { name: 'Select current location', exact: true }).click();
-	await page.getByRole('button', { name: 'Place Inside an Item', exact: true }).click();
-	const dialog = page.getByRole('dialog', { name: 'Select Container Item', exact: true });
-	await expect(dialog.getByText('No items in this location', { exact: true })).toBeVisible();
+	await page.getByRole('button', { name: 'Place Inside a Container', exact: true }).click();
+	const dialog = page.getByRole('dialog', { name: 'Select Container', exact: true });
+	await expect(dialog.getByText('No containers in this location', { exact: true })).toBeVisible();
 	await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
 	await expect(dialog).toBeHidden();
 	await expect(

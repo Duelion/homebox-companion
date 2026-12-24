@@ -193,3 +193,44 @@ test('inventory writes invalidate cached summaries, reads do not', async () => {
 		globalThis.fetch = original;
 	}
 });
+
+test('location reads coalesce and discard stale sessions and failed calculations', async () => {
+	let scope = 'first';
+	let invalidate;
+	const calls = [];
+	const { directCounts, recursiveCounts } = await loadModule('services/locationCounts.svelte.ts', {
+		$state: (value) => value,
+		requestScope: () => scope,
+		onInventoryChange: (callback) => {
+			invalidate = callback;
+		},
+		request: (path, { signal }) => {
+			const gate = deferred();
+			calls.push({ path, signal, ...gate });
+			return gate.promise;
+		},
+	});
+	const cold = directCounts.load();
+	assert.equal(directCounts.load(), cold);
+	calls[0].resolve([]);
+	await cold.result;
+	assert.equal(directCounts.load(), cold);
+	assert.equal(calls.length, 1);
+	assert.equal(calls[0].path, '/locations');
+	const detailed = recursiveCounts.load();
+	scope = 'second';
+	assert.equal(recursiveCounts.current(), undefined);
+	assert.notEqual(directCounts.load(), cold);
+	invalidate();
+	assert.ok(detailed.controller.signal.aborted);
+	assert.equal(directCounts.current(), undefined);
+	calls[1].resolve([]);
+	calls[2].resolve([]);
+	await detailed.result;
+	assert.equal(recursiveCounts.current(), undefined);
+	const retry = recursiveCounts.load();
+	calls[3].resolve(Promise.reject(new Error('timeout')));
+	await assert.rejects(retry.result, /timeout/);
+	assert.equal(recursiveCounts.current(), undefined);
+	assert.equal(calls.length, 4);
+});

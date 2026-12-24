@@ -161,7 +161,8 @@ When editing an AI profile, leave the API key blank to keep its saved key, inclu
 ### Location Management
 - Browse hierarchical location tree
 - Search locations by name
-- Optionally show total item quantities and limit the container picker to Homebox container locations in Settings → Location Selection. These preferences are saved in the current browser.
+- Browse direct unit counts or choose **Calculate recursive totals** to include nested locations and container contents. Detailed counts expire after five minutes. If the inventory request fails, direct counts remain available.
+- Use **Place Inside a Container** to choose a child location or a parent item. The browser remembers the **All**, **Locations** or **Items** filter.
 - Scan Homebox QR codes
 - Create new locations on the fly
 - Keep parent containers and physical locations separate on Homebox 0.27+

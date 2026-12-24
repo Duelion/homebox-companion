@@ -21,8 +21,8 @@ async function openPicker(page: import('@playwright/test').Page) {
 	await page.goto('/location');
 	await page.getByRole('button', { name: /Storage/ }).click();
 	await page.getByRole('button', { name: 'Select current location' }).click();
-	await page.getByRole('button', { name: /Place Inside an Item|Inside:/ }).click();
-	await expect(page.getByRole('heading', { name: 'Select Container Item' })).toBeVisible();
+	await page.getByRole('button', { name: /Place Inside a Container|Inside:/ }).click();
+	await expect(page.getByRole('heading', { name: 'Select Container' })).toBeVisible();
 }
 
 function trackObjectUrls(page: import('@playwright/test').Page) {
@@ -83,7 +83,7 @@ test('closing before the item list returns prevents thumbnail requests', async (
 	await page.getByRole('button', { name: 'Cancel' }).click();
 	gate.release();
 	await listSettled;
-	await expect(page.getByRole('heading', { name: 'Select Container Item' })).toHaveCount(0);
+	await expect(page.getByRole('heading', { name: 'Select Container' })).toHaveCount(0);
 	await expect
 		.poll(() =>
 			api.requests.filter((request) => /\/attachments\//.test(new URL(request.url()).pathname))
