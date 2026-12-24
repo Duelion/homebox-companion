@@ -150,3 +150,25 @@ async def test_profile_input_is_literal_and_clear_survives_restart(profile_disk,
     saved = persistent_settings._settings_to_yaml_dict(profile_disk["settings"])
     restored = persistent_settings._yaml_dict_to_settings(saved).llm_profiles[0]
     assert restored.key_cleared and restored.api_key is None
+
+
+@pytest.mark.asyncio
+async def test_multiline_options_are_validated_and_round_trip(profile_disk):
+    import json
+
+    options = {"chat_template_kwargs": {"enable_thinking": False}}
+    draft = {
+        "model": "openai/@cf/google/gemma-4-26b-a4b-it",
+        "api_base": "https://api.cloudflare.com/client/v4/accounts/" + "a" * 32 + "/ai/v1",
+        "advanced_json": json.dumps(options, indent=2),
+    }
+    async with settings_client() as client:
+        preview = await client.post("/api/llm/capabilities", json=draft)
+        assert preview.json()["preview"] == {"extra_body": options}
+        profile = await client.put("/api/llm/profiles/first", json={**draft, "api_key": "dummy"})
+        assert profile.status_code == 200 and profile.json()["advanced"] == options
+        for raw in ['{"seed":1,"seed":2}', '{"chat_template_kwargs":{"enable_thinking":"oidc/env/DUMMY"}}']:
+            invalid = await client.put("/api/llm/profiles/first", json={"advanced_json": raw})
+            assert invalid.status_code == 400
+        assert (await client.put("/api/llm/profiles/first", json={"api_key": "oidc/env/DUMMY"})).status_code == 400
+        assert profile_disk["writes"] == 1

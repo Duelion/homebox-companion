@@ -12,7 +12,7 @@ KEYLESS = "hbc-no-api-key"
 def literal(value: str | None) -> None:
     if value and (
         value != value.strip()
-        or re.search(r"(?i)(os\.environ[./\[]|os\.getenv|secret://|env://|\$\{|[\x00-\x1f])", value)
+        or re.search(r"(?i)(os\.environ[./\[]|os\.getenv|oidc/|secret://|env://|\$\{|[\x00-\x1f])", value)
     ):
         raise ValueError("Use literal profile values only")
 

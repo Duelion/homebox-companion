@@ -43,8 +43,10 @@ async def validate_body(request: Request) -> None:
     try:
         data = json.loads(raw, object_pairs_hook=_unique)
         if isinstance(data, dict):
-            for value in data.values():
-                if isinstance(value, str):
+            # Advanced JSON contains formatting whitespace. Its typed allowlist is
+            # enforced after parsing, including for every nested value.
+            for field, value in data.items():
+                if field != "advanced_json" and isinstance(value, str):
                     literal(value)
     except ValueError:
         raise HTTPException(400, "Use unique keys and literal profile values") from None
@@ -79,7 +81,7 @@ class ProfileListResponse(BaseModel):
     profiles: list[ProfileResponse]
 
 
-class ProfileCreateRequest(BaseModel):
+class ProfileCreateRequest(BaseModel, extra="forbid"):
     """Request to create a new profile."""
 
     name: str
@@ -93,7 +95,7 @@ class ProfileCreateRequest(BaseModel):
     disable_workers_ai_gemma_thinking: bool = False
 
 
-class ProfileUpdateRequest(BaseModel):
+class ProfileUpdateRequest(BaseModel, extra="forbid"):
     """Request to update an existing profile.
 
     For api_key:
@@ -112,7 +114,7 @@ class ProfileUpdateRequest(BaseModel):
     disable_workers_ai_gemma_thinking: bool | None = None
 
 
-class TestConnectionRequest(BaseModel):
+class TestConnectionRequest(BaseModel, extra="forbid"):
     """Request to test a profile connection."""
 
     # Optional override for testing before saving
@@ -228,7 +230,7 @@ def _mutate_profiles(mutate: Callable[[PersistentSettings], None]) -> Persistent
 # ============================================================================
 
 
-class DraftModel(BaseModel):
+class DraftModel(BaseModel, extra="forbid"):
     model: str
     api_base: str | None = None
     advanced_json: str = "{}"

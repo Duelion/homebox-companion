@@ -133,3 +133,51 @@ test('correcting a grouped result sends its retained views and preserves a split
 	await page.getByRole('button', { name: 'Confirm', exact: true }).click();
 	await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Stand');
 });
+
+test('independent source after removing the middle failure and reloading', async ({
+	page,
+	api,
+}) => {
+	api.allowPageError(/navigation aborted/);
+	const buffer = await readFile(
+		new URL('../../../tests/assets/single_item_multi_image_1.jpg', import.meta.url)
+	);
+	api.on('POST', '/api/tools/vision/detect', (r) => {
+		const name = r
+			.postDataBuffer()!
+			.toString('latin1')
+			.match(/filename="([abc]).jpg"/)?.[1];
+		return name === 'b' ? json({ detail: 'bad' }, 400) : json(detectedItems([name!]));
+	});
+	let corrected = '';
+	api.on('POST', '/api/tools/vision/correct', (r) => {
+		corrected = r.postDataBuffer()!.toString('latin1');
+		return json(detectedItems(['Corrected']));
+	});
+	await selectLocation(page);
+	await page
+		.locator('input[type=file]')
+		.first()
+		.setInputFiles(
+			['a', 'b', 'c'].map((name) => ({ name: name + '.jpg', mimeType: 'image/jpeg', buffer }))
+		);
+	await expect(page.getByText('Image Count: 3')).toBeVisible();
+	await page.getByRole('button', { name: 'Expand options' }).click();
+	await page.getByText('Separate into multiple items', { exact: true }).click();
+	await page.getByRole('button', { name: 'Analyze with AI' }).click();
+	await page.getByRole('button', { name: 'Remove Failed', exact: true }).click();
+	await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+	const item = page.getByLabel('Name', { exact: true });
+	const expected = await item.inputValue();
+	await item.fill('Edited');
+	await expect(page.getByRole('status').filter({ hasText: /^Saved$/ })).toBeVisible();
+	await page.reload();
+	await page.getByRole('button', { name: 'Resume Session' }).click();
+	await expect(item).toHaveValue('Edited');
+	await page.getByRole('button', { name: 'AI Correction', exact: true }).click();
+	await page.getByPlaceholder(/The brand is Sony/).fill('check');
+	await page.getByRole('button', { name: 'Correct with AI', exact: true }).click();
+	await expect(item).toHaveValue('Corrected');
+	expect(corrected).toContain('filename="' + expected + '.jpg"');
+	expect(corrected).not.toContain('additional_images');
+});

@@ -454,7 +454,9 @@ export class AnalysisService {
 
 		// Merge with existing items
 		if (result.cancelled) return result;
-		const allItems = [...existingItems, ...result.items];
+		const allItems = [...existingItems, ...result.items].sort(
+			(a, b) => a.sourceImageIndex - b.sourceImageIndex
+		);
 
 		return {
 			success: result.success || allItems.length > 0,

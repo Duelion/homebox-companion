@@ -300,7 +300,6 @@ export interface LLMProfile {
 	destination?: string;
 	api_base: string | null;
 	reasoning_effort?: string | null;
-	advanced_json?: string;
 	advanced?: Record<string, unknown>;
 	status: ProfileStatus;
 }
@@ -312,7 +311,6 @@ export interface LLMProfileCreate {
 	api_base?: string | null;
 	reasoning_effort?: string | null;
 	advanced_json?: string;
-	advanced?: Record<string, unknown>;
 	status?: ProfileStatus;
 }
 
@@ -324,7 +322,6 @@ export interface LLMProfileUpdate {
 	api_base?: string | null;
 	reasoning_effort?: string | null;
 	advanced_json?: string;
-	advanced?: Record<string, unknown>;
 	status?: ProfileStatus | null;
 }
 
