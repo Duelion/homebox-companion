@@ -96,3 +96,32 @@ test('a saved profile with a failed list refresh cannot be created twice by retr
 		)
 	).toHaveLength(1);
 });
+
+test('approved endpoint reuse is explicit and clear stays in the draft', async ({ page, api }) => {
+	const row = {
+		...primary,
+		api_base: 'https://old.test',
+		destination: 'openai|https://old.test:443',
+		has_api_key: true,
+	};
+	api.on('GET', '/api/llm/profiles', () => json({ profiles: [row] }));
+	api.on('POST', '/api/llm/profiles/Primary/test', (r) =>
+		r.postDataJSON().reuse_from === row.destination
+			? json({ success: true, message: 'Test succeeded' })
+			: json({ detail: 'Confirm reuse of the API key' }, 409)
+	);
+	await page.goto('/settings');
+	await page.getByRole('button', { name: 'Edit profile' }).click();
+	const dialog = page.getByRole('dialog');
+	await dialog.getByLabel(/API Base/).fill('https://new.test');
+	const run = dialog.getByRole('button', { name: 'Test', exact: true });
+	await run.click();
+	await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+	await run.click();
+	await dialog.getByRole('button', { name: 'Continue' }).click();
+	await expect(dialog.getByText('Test succeeded')).toBeVisible();
+	await run.click();
+	await dialog.getByRole('button', { name: 'Clear API key' }).click();
+	await expect(dialog.getByRole('checkbox', { name: /Clear API key/ })).toBeChecked();
+	expect(api.requests.some((r) => r.method() === 'PUT')).toBe(false);
+});

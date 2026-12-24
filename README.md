@@ -562,3 +562,7 @@ This project is licensed under the GNU General Public License v3.0 - see the [LI
 - [LiteLLM](https://docs.litellm.ai/) – LLM provider abstraction layer
 - [FastAPI](https://fastapi.tiangolo.com) & [SvelteKit](https://kit.svelte.dev) – Backend & frontend frameworks
 <p align="center"> <a href="https://buymeacoffee.com/duelion" target="_blank" rel="noopener noreferrer"> <img src="https://cdn.buymeacoffee.com/buttons/v2/default-red.png" alt="Buy Me A Coffee" width="125"> </a> </p>
+
+### Shared LLM profile credentials
+
+Active profiles apply to all connected users. A saved or inherited key stays with its provider and API root. To approve additional roots for that provider, set `HBC_LLM_TRUSTED_ENDPOINTS` to a comma-separated list of full API roots including the path, then restart. Approved changes still require confirmation in the editor. For other destinations, supply a fresh key or choose **Clear API key and disable inheritance**. Clearing survives restart and sends a non-secret placeholder to OpenAI-compatible services to prevent SDK key discovery. Check legacy profiles that inherited a key across different endpoints before upgrading. Connection tests use the draft and do not save changes.

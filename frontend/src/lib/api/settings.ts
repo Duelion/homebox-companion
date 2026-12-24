@@ -296,6 +296,8 @@ export interface LLMProfile {
 	name: string;
 	model: string;
 	has_api_key: boolean;
+	key_cleared?: boolean;
+	destination?: string;
 	api_base: string | null;
 	status: ProfileStatus;
 }
@@ -309,6 +311,7 @@ export interface LLMProfileCreate {
 }
 
 export interface LLMProfileUpdate {
+	reuse_from?: string;
 	new_name?: string | null;
 	model?: string | null;
 	api_key?: string | null;
@@ -356,7 +359,7 @@ export const llmProfiles = {
 		}),
 
 	/** Test connection to an LLM profile */
-	test: (name: string, overrides?: { model?: string; api_key?: string; api_base?: string }) =>
+	test: (name: string, overrides?: LLMProfileUpdate) =>
 		request<TestConnectionResponse>(`/llm/profiles/${encodeURIComponent(name)}/test`, {
 			method: 'POST',
 			body: overrides ? JSON.stringify(overrides) : undefined,

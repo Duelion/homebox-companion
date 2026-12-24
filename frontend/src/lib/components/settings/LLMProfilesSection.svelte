@@ -4,6 +4,7 @@
 	 *
 	 * Allows users to configure multiple LLM providers and switch between them.
 	 */
+	import { ApiError } from '$lib/api/client';
 	import { onMount, onDestroy, tick } from 'svelte';
 	import FlaskConical from '@lucide/svelte/icons/flask-conical';
 	import Plus from '@lucide/svelte/icons/plus';
@@ -33,6 +34,9 @@
 	let formApiBase = $state('');
 	let formStatus = $state<ProfileStatus>('off');
 
+	let clearKey = $state(false);
+	let confirmation = $state<{ test: boolean; to: string; model: string } | null>(null);
+	let draftResult = $state('');
 	let saving = $state(false);
 	let disposed = false;
 	let editorGeneration = 0;
@@ -81,6 +85,9 @@
 		formApiKey = '';
 		formApiBase = '';
 		formStatus = 'off';
+		clearKey = false;
+		confirmation = null;
+		draftResult = '';
 		showModal = true;
 	}
 
@@ -94,6 +101,9 @@
 		formApiKey = ''; // Don't pre-fill - user must re-enter
 		formApiBase = profile.api_base || '';
 		formStatus = profile.status;
+		clearKey = false;
+		confirmation = null;
+		draftResult = '';
 		showModal = true;
 	}
 
@@ -105,20 +115,31 @@
 		editingProfile = null;
 	}
 
-	async function handleSave() {
+	async function handleSave(test = false, confirmed = false) {
 		if (saving || !showModal) return;
 		const operation = editorGeneration;
 		const isCurrent = () => !disposed && showModal && operation === editorGeneration;
 		saving = true;
 		formError = null;
 		try {
+			const draft = {
+				model: formModel,
+				api_key: formApiKey || (clearKey ? '' : undefined),
+				api_base: formApiBase.trim(),
+				reuse_from: confirmed ? editingProfile?.destination : undefined,
+			};
+			confirmation = null;
+			draftResult = '';
+			if (test && editingProfile) {
+				const response = await llmProfiles.test(editingProfile.name, draft);
+				if (isCurrent()) draftResult = response.message;
+				return;
+			}
 			if (editingProfile) {
 				// Update existing
 				await llmProfiles.update(editingProfile.name, {
 					new_name: formName !== editingProfile.name ? formName : undefined,
-					model: formModel,
-					api_key: formApiKey || undefined, // undefined = keep existing, value = set new
-					api_base: formApiBase || null,
+					...draft,
 					status: formStatus,
 				});
 			} else {
@@ -126,7 +147,7 @@
 				await llmProfiles.create({
 					name: formName,
 					model: formModel,
-					api_key: formApiKey || undefined,
+					api_key: formApiKey || (clearKey ? '' : undefined),
 					api_base: formApiBase || undefined,
 					status: formStatus,
 				});
@@ -138,6 +159,10 @@
 			await loadProfiles('Profile saved, but the list could not be refreshed: ');
 		} catch (e) {
 			if (isCurrent()) {
+				if (e instanceof ApiError && e.status === 409 && e.message.includes('Confirm reuse')) {
+					confirmation = { test, to: formApiBase, model: formModel };
+					return;
+				}
 				formError = e instanceof Error ? e.message : 'Failed to save profile';
 				await tick();
 				if (isCurrent()) formErrorElement?.focus();
@@ -328,6 +353,10 @@
 >
 	<form
 		class="space-y-4"
+		oninput={() => {
+			confirmation = null;
+			draftResult = '';
+		}}
 		aria-describedby={formError ? 'profile-form-error' : undefined}
 		onsubmit={(e) => {
 			e.preventDefault();
@@ -384,12 +413,22 @@
 				id="profile-api-key"
 				type="password"
 				bind:value={formApiKey}
+				oninput={() => (clearKey = false)}
 				placeholder={editingProfile?.has_api_key ? '••••••••' : 'sk-...'}
 				class="input-sm"
 			/>
-			{#if editingProfile}
-				<p class="mt-1 text-caption text-neutral-500">Leave blank to keep existing key</p>
-			{/if}
+
+			<label class="flex min-h-touch items-center gap-2 text-body-sm text-neutral-300"
+				><input type="checkbox" bind:checked={clearKey} onchange={() => (formApiKey = '')} /> Clear API
+				key and disable inheritance</label
+			>
+			{#if editingProfile && !clearKey}<p class="text-caption text-neutral-400">
+					{editingProfile.key_cleared
+						? 'No saved key. Inheritance disabled.'
+						: editingProfile.has_api_key
+							? 'Leave blank to keep the saved key.'
+							: 'Uses an inherited key when available.'}
+				</p>{/if}
 		</div>
 
 		<div>
@@ -425,11 +464,49 @@
 			</p>
 		</div>
 
-		<div class="flex gap-3 pt-2">
-			<Button variant="ghost" full onclick={closeModal} type="button">Cancel</Button>
-			<Button variant="primary" full type="submit" disabled={saving}>
-				{saving ? 'Saving...' : 'Save'}
-			</Button>
-		</div>
+		<p class="text-caption text-neutral-400">
+			Active profiles process photos and chats for everyone using this Companion instance.
+		</p>
+		{#if draftResult}<p role="status" class="text-body-sm text-neutral-300">{draftResult}</p>{/if}
+		{#if confirmation && editingProfile}
+			<div
+				role="alert"
+				class="space-y-2 rounded-lg bg-warning-500/10 p-3 text-body-sm text-warning-400"
+			>
+				<p class="break-all">
+					Reuse the API key from {editingProfile.api_base || editingProfile.model} at {confirmation.to ||
+						confirmation.model}?
+				</p>
+				<div class="flex flex-wrap gap-2">
+					<Button type="button" variant="ghost" onclick={() => (confirmation = null)}>Cancel</Button
+					>
+					<Button
+						type="button"
+						variant="secondary"
+						onclick={() => {
+							clearKey = true;
+							formApiKey = '';
+							confirmation = null;
+						}}>Clear API key</Button
+					>
+					<Button type="button" onclick={() => handleSave(confirmation?.test, true)}
+						>Continue</Button
+					>
+				</div>
+			</div>
+		{:else}
+			<div class="flex gap-3 pt-2">
+				{#if editingProfile}<Button
+						variant="secondary"
+						type="button"
+						disabled={saving}
+						onclick={() => handleSave(true)}>Test</Button
+					>{/if}
+				<Button variant="ghost" full onclick={closeModal} type="button">Cancel</Button>
+				<Button variant="primary" full type="submit" disabled={saving}>
+					{saving ? 'Saving...' : 'Save'}
+				</Button>
+			</div>
+		{/if}
 	</form>
 </Modal>
