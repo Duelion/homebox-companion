@@ -299,6 +299,7 @@ export interface LLMProfile {
 	key_cleared?: boolean;
 	destination?: string;
 	api_base: string | null;
+	disable_workers_ai_gemma_thinking?: boolean;
 	status: ProfileStatus;
 }
 
@@ -307,6 +308,7 @@ export interface LLMProfileCreate {
 	model: string;
 	api_key?: string | null;
 	api_base?: string | null;
+	disable_workers_ai_gemma_thinking?: boolean;
 	status?: ProfileStatus;
 }
 
@@ -316,6 +318,7 @@ export interface LLMProfileUpdate {
 	model?: string | null;
 	api_key?: string | null;
 	api_base?: string | null;
+	disable_workers_ai_gemma_thinking?: boolean;
 	status?: ProfileStatus | null;
 }
 
