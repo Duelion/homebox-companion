@@ -43,7 +43,9 @@ async function client(authStore, refreshToken = async () => true) {
 		refreshToken,
 		registerRefreshTransport() {},
 		abortSignalAny() {},
-		abortSignalTimeout() {},
+		abortSignalTimeout() {
+			return new AbortController().signal;
+		},
 	});
 }
 
@@ -170,4 +172,24 @@ test('refresh completion cannot install credentials from a previous session', as
 	gate.resolve({ token: 'stale', expires_at: '2030-01-01T00:00:00Z' });
 	assert.equal(await pending, false);
 	assert.equal(installed, false);
+});
+
+test('inventory writes invalidate cached summaries, reads do not', async () => {
+	const original = globalThis.fetch;
+	globalThis.fetch = async () => Response.json({});
+	try {
+		const api = await client(auth());
+		let calls = 0;
+		const stop = api.onInventoryChange(() => calls++);
+		await api.request('/locations');
+		assert.equal(calls, 0);
+		for (const path of ['/items', '/locations/1', '/chat/approve/id'])
+			await api.request(path, { method: 'POST' });
+		assert.equal(calls, 3);
+		stop();
+		api.setActiveGroupId('next');
+		assert.equal(calls, 3);
+	} finally {
+		globalThis.fetch = original;
+	}
 });

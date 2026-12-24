@@ -3,6 +3,7 @@
 	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
 	import { locations as locationsApi } from '$lib/api';
+	import { clearCounts, countsRevision, directCounts } from '$lib/services/locationCounts.svelte';
 	import { ApiError } from '$lib/api/client';
 	import { authStore } from '$lib/stores/auth.svelte';
 	import { locationStore } from '$lib/stores/locations.svelte';
@@ -82,25 +83,29 @@
 	const quantityFormatter = new Intl.NumberFormat(undefined, { maximumFractionDigits: 6 });
 	let direct = $state.raw(new Map<string, number>());
 	let directUnavailable = $state(false);
-	let refreshCounts = $state(0);
 	$effect(() => {
 		if (authStore.sessionExpired || !authStore.isAuthenticated) return;
-		void refreshCounts;
-		const controller = new AbortController();
+		countsRevision();
+		const entry = directCounts.load();
+		let active = true;
 		direct = new Map();
 		directUnavailable = false;
-		locationsApi
-			.list(undefined, controller.signal)
+		const timer = setTimeout(clearCounts, Math.max(0, entry.expires - Date.now()));
+		void entry.result
 			.then((rows) => {
-				if (!controller.signal.aborted)
+				if (active && directCounts.current() === entry)
 					direct = new Map(
 						rows.flatMap((row) => (row.itemCount == null ? [] : [[row.id, row.itemCount] as const]))
 					);
 			})
 			.catch(() => {
-				if (!controller.signal.aborted) directUnavailable = true;
+				if (active) directUnavailable = true;
 			});
-		return () => controller.abort();
+		return () => {
+			active = false;
+			clearTimeout(timer);
+			if (directCounts.current() === entry && direct.size === 0) directCounts.clear();
+		};
 	});
 
 	let totalsByLocation = $derived(
@@ -146,7 +151,7 @@
 
 	// Handler for pull-to-refresh: refreshes current view without resetting navigation
 	async function handlePullRefresh() {
-		refreshCounts++;
+		clearCounts();
 		const path = locationStore.path;
 
 		if (locationStore.selected) {

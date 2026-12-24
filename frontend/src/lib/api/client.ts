@@ -26,15 +26,30 @@ let collectionGeneration = 0;
  * Called from collectionStore whenever the selection changes.
  */
 export function setActiveGroupId(id: string | null): void {
-	if (_activeGroupId !== id) collectionGeneration++;
+	if (_activeGroupId === id) return;
+	collectionGeneration++;
 	_activeGroupId = id;
+	invalidateInventory();
 }
 
 function getActiveGroupId(): string | null {
 	return _activeGroupId;
 }
 
-function requestScope(): string {
+const inventoryListeners = new Set<() => void>();
+
+export function onInventoryChange(listener: () => void) {
+	inventoryListeners.add(listener);
+	return () => {
+		inventoryListeners.delete(listener);
+	};
+}
+
+export function invalidateInventory() {
+	for (const listener of inventoryListeners) listener();
+}
+
+export function requestScope(): string {
 	return `${authStore.sessionGeneration}:${collectionGeneration}:${authStore.mode ?? 'unknown'}:${authStore.contextId ?? 'unverified'}:${_activeGroupId ?? 'none'}`;
 }
 
@@ -457,6 +472,12 @@ export async function request<T>(endpoint: string, options: RequestOptions = {})
 
 	const body = await parseResponseBody<T>(response);
 	assertCurrentScope(scope);
+	if (
+		isUnsafeMethod(options.method) &&
+		/^\/(items|locations|chat\/approve)(?:[/?]|$)/.test(endpoint)
+	) {
+		invalidateInventory();
+	}
 	return body;
 }
 
@@ -720,6 +741,12 @@ export async function requestFormData<T>(
 
 	const body = await parseResponseBody<T>(response);
 	assertCurrentScope(scope);
+	if (
+		isUnsafeMethod(options.method) &&
+		/^\/(items|locations|chat\/approve)(?:[/?]|$)/.test(endpoint)
+	) {
+		invalidateInventory();
+	}
 	return body;
 }
 
