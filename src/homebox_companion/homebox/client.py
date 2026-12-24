@@ -607,15 +607,36 @@ class HomeboxClient:
         if include_archived:
             params["includeArchived"] = "true"
 
-        response = await self.client.get(
-            f"{self.base_url}/entities",
-            headers=self._auth_headers(token),
-            params=params,
-        )
-        self._ensure_success(response, "Fetch locations")
-        # 0.26 returns paginated {items: [...], page, pageSize, total}
-        data = response.json()
-        return data.get("items", data) if isinstance(data, dict) else data
+        return await self._location_pages(token, params)
+
+    async def _location_pages(self, token: str, filters: dict[str, str]) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        total = None
+        for page in range(1, 1001):
+            response = await self.client.get(
+                f"{self.base_url}/entities",
+                headers=self._auth_headers(token),
+                params={**filters, "page": str(page), "pageSize": "1000"},
+            )
+            self._ensure_success(response, "Fetch locations")
+            data = response.json()
+            if isinstance(data, list):
+                return data
+            batch = data["items"]
+            if total is None:
+                total = data.get("total", len(batch))
+            if total != data.get("total", total) or any(x["id"] in seen for x in batch):
+                break
+            rows.extend(batch)
+            seen.update(x["id"] for x in batch)
+            if len(seen) != len(rows):
+                break
+            if len(rows) == total:
+                return rows
+            if not batch or len(rows) > total:
+                break
+        raise HomeboxAPIError("Location pagination was incomplete or inconsistent")
 
     async def list_locations_typed(
         self,
@@ -660,17 +681,7 @@ class HomeboxClient:
 
         # If children are already present (future API change), skip extra call
         if "children" not in location:
-            children_resp = await self.client.get(
-                f"{self.base_url}/entities",
-                headers=headers,
-                params={"parentIds": location_id, "isLocation": "true"},
-            )
-            self._ensure_success(children_resp, "Fetch location children")
-            children_data = children_resp.json()
-            children_items = (
-                children_data.get("items", children_data) if isinstance(children_data, dict) else children_data
-            )
-            location["children"] = children_items
+            location["children"] = await self._location_pages(token, {"parentIds": location_id, "isLocation": "true"})
 
         return location
 

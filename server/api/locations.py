@@ -115,9 +115,14 @@ async def get_locations_tree(
 @router.get("/locations/{location_id}")
 async def get_location(
     location_id: str,
+    *,
+    enrich: bool = True,
     gateway: Annotated[HomeboxGateway, Depends(get_gateway)],
 ) -> dict[str, Any]:
     """Fetch a specific location by ID with its children enriched with their own children info."""
+    if not enrich:
+        location = await gateway.get_location(location_id)
+        return {**location, "children": sort_tree_naturally(location.get("children") or [])}
     # Fetch location details and flat list (for itemCount) in parallel
     location, all_locations = await asyncio.gather(
         gateway.get_location(location_id),

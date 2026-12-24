@@ -45,7 +45,7 @@ class LocationView(BaseModel):
     id: str
     name: str
     description: str = ""
-    item_count: int = Field(default=0, serialization_alias="itemCount")
+    item_count: float = Field(default=0, serialization_alias="itemCount")
     children: list[LocationView] = Field(default_factory=list)
 
     @computed_field

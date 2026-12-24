@@ -80,6 +80,29 @@
 
 	let isSearching = $derived(searchQuery.trim().length > 0);
 	const quantityFormatter = new Intl.NumberFormat(undefined, { maximumFractionDigits: 6 });
+	let direct = $state.raw(new Map<string, number>());
+	let directUnavailable = $state(false);
+	let refreshCounts = $state(0);
+	$effect(() => {
+		if (authStore.sessionExpired || !authStore.isAuthenticated) return;
+		void refreshCounts;
+		const controller = new AbortController();
+		direct = new Map();
+		directUnavailable = false;
+		locationsApi
+			.list(undefined, controller.signal)
+			.then((rows) => {
+				if (!controller.signal.aborted)
+					direct = new Map(
+						rows.flatMap((row) => (row.itemCount == null ? [] : [[row.id, row.itemCount] as const]))
+					);
+			})
+			.catch(() => {
+				if (!controller.signal.aborted) directUnavailable = true;
+			});
+		return () => controller.abort();
+	});
+
 	let totalsByLocation = $derived(
 		new Map(locationStore.flatList.map(({ location }) => [location.id, location.totalItemQuantity]))
 	);
@@ -123,6 +146,7 @@
 
 	// Handler for pull-to-refresh: refreshes current view without resetting navigation
 	async function handlePullRefresh() {
+		refreshCounts++;
 		const path = locationStore.path;
 
 		if (locationStore.selected) {
@@ -437,6 +461,9 @@
 		{:else}
 			<!-- SELECTION STATE -->
 
+			{#if directUnavailable}<p class="text-caption text-neutral-400" role="status">
+					Direct quantities unavailable
+				</p>{/if}
 			<!-- Search box with elevated style and QR scan button -->
 			<div class="mb-4 flex gap-2">
 				<div class="relative flex-1">
@@ -524,8 +551,10 @@
 										{quantityFormatter.format(quantity)}
 										{quantity === 1 ? 'item' : 'items'}
 									</span>
-								{:else if item.location.itemCount !== undefined}
-									<span class="text-body-sm text-neutral-500">{item.location.itemCount} items</span>
+								{:else if direct.has(item.location.id)}
+									<span class="text-body-sm text-neutral-400"
+										>{quantityFormatter.format(direct.get(item.location.id)!)} direct units</span
+									>
 								{/if}
 							</button>
 						{/each}
@@ -646,13 +675,16 @@
 										<ChevronRight size={16} strokeWidth={1.5} />
 									{/if}
 								</div>
-							{:else if location.children && location.children.length > 0}
-								<div class="flex items-center gap-1 text-body-sm text-neutral-500">
-									<span>{location.children.length}</span>
-									<ChevronRight size={16} strokeWidth={1.5} />
-								</div>
-							{:else if location.itemCount !== undefined}
-								<span class="text-body-sm text-neutral-500">{location.itemCount} items</span>
+							{:else}
+								{#if direct.has(location.id)}
+									<span class="text-body-sm text-neutral-400"
+										>{quantityFormatter.format(direct.get(location.id)!)} direct units</span
+									>
+								{/if}
+								{#if location.children?.length}<ChevronRight
+										size={16}
+										class="text-neutral-400"
+									/>{/if}
 							{/if}
 						</button>
 					{/each}

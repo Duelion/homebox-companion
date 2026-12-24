@@ -9,10 +9,13 @@ from __future__ import annotations
 
 from typing import Any
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from homebox_companion import HomeboxClient
+from homebox_companion.core.exceptions import HomeboxAPIError
 from server.api import locations as locations_module
 from server.api.locations import natural_sort_key, sort_tree_naturally
 
@@ -249,3 +252,26 @@ def test_location_route_sorts_nested_children_and_preserves_fallback_data() -> N
     assert fallback["name"] == "Zone 99"
     assert fallback["description"] == "Fallback description"
     assert fallback["itemCount"] == 99
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("repeat", [True, False])
+async def test_location_pages(repeat: bool) -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        page = int(request.url.params["page"])
+        return httpx.Response(200, json={"total": 2, "items": [{"id": str(1 if repeat else page), "itemCount": 1.5}]})
+
+    async with HomeboxClient("http://test", transport=httpx.MockTransport(respond)) as client:
+        if repeat:
+            with pytest.raises(HomeboxAPIError):
+                await client.list_locations("token")
+        else:
+            assert [r["itemCount"] for r in await client.list_locations("token")] == [1.5, 1.5]
+
+
+def test_navigation_needs_no_enrichment() -> None:
+    client = _LocationClient()
+    client.locations["root"] = {"id": "root", "children": [{"id": "a", "name": "A"}]}
+    with _http_client(client) as api:
+        body = api.get("/locations/root?enrich=false").json()
+    assert body == client.locations["root"]
