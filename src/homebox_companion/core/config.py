@@ -94,6 +94,7 @@ class Settings(BaseSettings):
     llm_api_key: str = ""
     llm_model: str = ""
     llm_api_base: str | None = None
+    llm_trusted_endpoints: str = ""
     llm_allow_unsafe_models: bool = False
 
     # Web server configuration

@@ -4,10 +4,12 @@ CRUD operations for LLM model profiles with connection testing.
 API keys are never sent to the frontend - only `has_api_key: bool` is exposed.
 """
 
+import json
 from collections.abc import Callable
+from typing import Any
 
 import litellm
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from litellm.exceptions import APIConnectionError, AuthenticationError, NotFoundError
 from loguru import logger
 from pydantic import BaseModel, SecretStr, ValidationError
@@ -20,10 +22,33 @@ from homebox_companion.core.persistent_settings import (
     load_settings,
     mutate_settings,
 )
+from homebox_companion.core.profile_credentials import literal
 
 from ..dependencies import require_auth
 
-router = APIRouter(dependencies=[Depends(require_auth)])
+
+def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Repeated key")
+    return result
+
+
+async def validate_body(request: Request) -> None:
+    raw = await request.body()
+    if not raw:
+        return
+    try:
+        data = json.loads(raw, object_pairs_hook=_unique)
+        if isinstance(data, dict):
+            for value in data.values():
+                if isinstance(value, str):
+                    literal(value)
+    except ValueError:
+        raise HTTPException(400, "Use unique keys and literal profile values") from None
+
+
+router = APIRouter(dependencies=[Depends(require_auth), Depends(validate_body)])
 
 
 # ============================================================================
@@ -37,6 +62,7 @@ class ProfileResponse(BaseModel):
     name: str
     model: str
     has_api_key: bool
+    key_cleared: bool
     api_base: str | None
     status: str
 
@@ -100,6 +126,7 @@ def _profile_to_response(profile: ModelProfile) -> ProfileResponse:
         name=profile.name,
         model=profile.model,
         has_api_key=profile.api_key is not None,
+        key_cleared=profile.key_cleared,
         api_base=profile.api_base,
         status=profile.status.value,
     )
@@ -158,6 +185,7 @@ async def create_profile(request: ProfileCreateRequest) -> ProfileResponse:
             name=request.name,
             model=request.model,
             api_key=SecretStr(request.api_key) if request.api_key else None,
+            key_cleared=request.api_key == "",
             api_base=request.api_base,
             status=status,
         )
@@ -202,6 +230,7 @@ async def update_profile(name: str, request: ProfileUpdateRequest) -> ProfileRes
 
         # Handle api_key specially
         if request.api_key is not None:
+            profile.key_cleared = request.api_key == ""
             if request.api_key == "":
                 profile.api_key = None  # Clear the key
             else:

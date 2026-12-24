@@ -111,6 +111,8 @@ class ModelProfile(BaseModel):
     model: str
     api_key: SecretStr | None = None
     api_base: str | None = None
+    key_cleared: bool = False
+    key_origin: str | None = None
     status: ProfileStatus = ProfileStatus.OFF
 
 
@@ -209,6 +211,10 @@ def _settings_to_yaml_dict(settings: PersistentSettings) -> dict:
         }
         if p.api_key:
             profile_dict["api_key"] = p.api_key.get_secret_value()
+        if p.key_origin:
+            profile_dict["key_origin"] = p.key_origin
+        if p.key_cleared:
+            profile_dict["key_cleared"] = True
         if p.api_base:
             profile_dict["api_base"] = p.api_base
         profiles.append(profile_dict)
@@ -231,6 +237,8 @@ def _yaml_dict_to_settings(data: dict) -> PersistentSettings:
                 model=p["model"],
                 api_key=SecretStr(p["api_key"]) if p.get("api_key") else None,
                 api_base=p.get("api_base"),
+                key_cleared=p.get("key_cleared", False),
+                key_origin=p.get("key_origin"),
                 status=ProfileStatus(p.get("status", "off")),
             )
         )
