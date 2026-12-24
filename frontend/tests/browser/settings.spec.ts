@@ -86,6 +86,8 @@ test('invalid JSON blocks saving and testing a draft and an advanced effort over
 	await editor.fill('{"reasoning_effort":"high"}');
 	await expect(dialog.getByLabel('Reasoning effort', { exact: true })).toBeDisabled();
 	await expect(dialog.getByText(/Valid settings/)).toBeVisible();
+	await dialog.getByLabel('Preview operation').selectOption('JSON repair');
+	await expect(dialog.getByText(/may include photos/)).toBeVisible();
 	await dialog.getByRole('button', { name: 'Clear', exact: true }).click();
 	await expect(dialog.getByLabel('Reasoning effort', { exact: true })).toBeEnabled();
 });

@@ -12,8 +12,15 @@ from .profile_credentials import destination
 def capabilities(model: str, base: str | None) -> dict[str, Any]:
     """Use the same metadata resolver as Router without creating a deployment or contacting the provider."""
     provider = destination(model, base).partition("|")[0]
-    name = model.removeprefix("openai/")
+    name = model.removeprefix("openai/").removeprefix("azure/")
     info = litellm.model_cost.get(model) or litellm.model_cost.get(name)
+    # get_model_info merges provider aliases with their base catalog entry.
+    # Avoid discovery for unmapped local models.
+    if info and provider in {"azure", "openai"}:
+        try:
+            info = litellm.get_model_info(model)
+        except Exception:
+            pass
     levels = resolve_supported_reasoning_efforts(info or {}, deployment_is_mapped=bool(info))
     standard = {"verbosity", "temperature", "top_p", "seed", "frequency_penalty", "presence_penalty"}
     try:
@@ -21,7 +28,7 @@ def capabilities(model: str, base: str | None) -> dict[str, Any]:
     except Exception:
         supported = set()
     keys = standard.intersection(supported)
-    if levels or "reasoning_effort" in supported:
+    if levels or (levels is None and "reasoning_effort" in supported):
         keys.add("reasoning_effort")
     if name.startswith("gpt-5"):
         keys.difference_update({"frequency_penalty", "presence_penalty"})
@@ -31,7 +38,12 @@ def capabilities(model: str, base: str | None) -> dict[str, Any]:
         keys.update({"chat_template_kwargs", "top_k", "min_p", "repeat_penalty"})
     if provider == "anthropic" and "thinking" in supported:
         keys.add("thinking")
-    return {"levels": list(levels or []), "parameters": sorted(keys), "known": bool(info)}
+    return {
+        "effort_known": levels is not None,
+        "levels": list(levels or []),
+        "parameters": sorted(keys),
+        "known": bool(info),
+    }
 
 
 class OptionError(ValueError):
@@ -92,7 +104,7 @@ def inference_options(model: str, base: str | None, reasoning: str | None, advan
                 raise OptionError(f"{key} must be between {lo} and {hi}")
             if (
                 key in {"temperature", "top_p"}
-                and model.removeprefix("openai/").startswith("gpt-5")
+                and model.removeprefix("openai/").removeprefix("azure/").startswith("gpt-5")
                 and options.get("reasoning_effort") != "none"
             ):
                 raise OptionError(f"{key} requires reasoning effort none for this model")

@@ -3,6 +3,8 @@
 	import InfoTooltip from '$lib/components/InfoTooltip.svelte';
 
 	let {
+		legacy,
+		role,
 		model,
 		base,
 		effort = $bindable(),
@@ -10,6 +12,8 @@
 		valid = $bindable(),
 		onedit,
 	}: {
+		legacy: boolean;
+		role: string;
 		model: string;
 		base: string;
 		effort: string;
@@ -36,6 +40,14 @@
 	let pending = $state(false);
 	let error = $state('');
 	let expanded = $state(false);
+	let operation = $state('Chat');
+	const formats: Record<string, string> = {
+		Chat: 'Conversation and tools',
+		'Photo analysis': 'Photos and structured JSON',
+		'AI correction': 'Retained photos and correction instructions',
+		'JSON repair': 'Original input (may include photos), prior response and repair instructions',
+		'Connection test': 'Short text request, no failover',
+	};
 	let advanced = $derived(raw.trim() !== '' && raw.trim() !== '{}');
 	let override = $derived(info?.override ?? false);
 	let levels = $derived(info?.levels ?? []);
@@ -45,6 +57,7 @@
 		const name = model.trim();
 		const data = {
 			model: name,
+			disable_workers_ai_gemma_thinking: legacy,
 			api_base: base.trim() || null,
 			advanced_json: raw.trim() || '{}',
 			reasoning_effort: effort || null,
@@ -100,7 +113,11 @@
 				>Reasoning effort</label
 			>
 			<InfoTooltip
-				text="Provider default leaves effort unset. Unavailable means LiteLLM does not list levels for this model. Custom endpoints may differ."
+				text={levels.length
+					? 'Provider default leaves effort unset. Custom endpoints may differ.'
+					: info?.effort_known
+						? 'LiteLLM lists no supported reasoning levels for this model.'
+						: 'LiteLLM has no verified effort levels for this model.'}
 			/>
 		</div>
 		<select
@@ -187,8 +204,29 @@
 							: 'Provider default'}
 				</p>
 				<p class="text-caption text-neutral-400">
-					Chat, photo analysis, correction and connection test
+					Preview · {role === 'fallback'
+						? 'Fallback'
+						: role === 'primary'
+							? 'Primary'
+							: 'Inactive draft'}
 				</p>
+				<select
+					class="input-sm"
+					aria-label="Preview operation"
+					oninput={(e) => e.stopPropagation()}
+					bind:value={operation}
+				>
+					{#each Object.keys(formats) as name (name)}<option value={name}>{name}</option>{/each}
+				</select>
+				<p class="text-caption text-neutral-400">
+					{formats[operation]}
+					{#if operation !== 'Connection test' && role === 'fallback'}
+						· Uses this profile’s own overrides on failover.{/if}
+				</p>
+				{#each Object.entries(info.sources ?? {}) as [key, source] (key)}
+					<p class="text-caption text-neutral-300">{key} · {source}</p>
+				{/each}
+				<p class="sr-only">Inference overrides</p>
 				<pre class="whitespace-pre-wrap break-all text-caption text-neutral-300">{JSON.stringify(
 						info.preview,
 						null,
@@ -198,7 +236,9 @@
 					Only inference overrides are shown. A successful test confirms request acceptance.
 					Providers may ignore options.
 				</p>
-				{#if !info.known || info.preview.extra_body}<p class="text-caption text-warning-400">
+				{#if !info.known || info.preview.extra_body || (!info.effort_known && override) || base.trim()}<p
+						class="text-caption text-warning-400"
+					>
 						Provider-specific options are unverified for this endpoint.
 					</p>{/if}
 			{/if}

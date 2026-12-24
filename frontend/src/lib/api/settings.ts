@@ -296,6 +296,8 @@ export interface LLMProfile {
 	name: string;
 	model: string;
 	has_api_key: boolean;
+	invalid_options?: boolean;
+	disable_workers_ai_gemma_thinking?: boolean;
 	key_cleared?: boolean;
 	destination?: string;
 	api_base: string | null;
@@ -316,6 +318,7 @@ export interface LLMProfileCreate {
 }
 
 export interface LLMProfileUpdate {
+	disable_workers_ai_gemma_thinking?: boolean;
 	inherit_key?: boolean;
 	reuse_from?: string;
 	new_name?: string | null;
@@ -337,6 +340,8 @@ export interface TestConnectionResponse {
 }
 
 export interface ProfileCapabilities {
+	effort_known?: boolean;
+	sources?: Record<string, string>;
 	levels: string[];
 	parameters: string[];
 	known: boolean;

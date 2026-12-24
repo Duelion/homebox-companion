@@ -35,6 +35,12 @@
 	let formApiBase = $state('');
 	let effort = $state('');
 	let advanced = $state('');
+	let keepLegacy = $state(false);
+	const legacy = $derived(
+		keepLegacy &&
+			editingProfile?.model === formModel &&
+			(editingProfile?.api_base ?? '') === formApiBase.trim()
+	);
 	let valid = $state(false);
 	let draftVersion = 0;
 	let formStatus = $state<ProfileStatus>('off');
@@ -109,6 +115,7 @@
 		formError = null;
 		saving = false;
 		editingProfile = profile;
+		keepLegacy = !!profile.disable_workers_ai_gemma_thinking;
 		formName = profile.name;
 		formModel = profile.model;
 		formApiKey = ''; // Don't pre-fill - user must re-enter
@@ -155,6 +162,8 @@
 				api_base: formApiBase.trim(),
 				status: formStatus,
 				reasoning_effort: effort,
+				disable_workers_ai_gemma_thinking:
+					legacy || editingProfile?.disable_workers_ai_gemma_thinking ? legacy : undefined,
 				advanced_json: advanced.trim() || '{}',
 				inherit_key: inheritKey || undefined,
 				reuse_from: confirmed ? confirmation?.from : undefined,
@@ -500,7 +509,22 @@
 			/>
 		</div>
 
+		{#if editingProfile?.invalid_options}<p role="alert" class="text-caption text-warning-400">
+				Invalid stored options were hidden. Saving will replace them.
+			</p>{/if}
+		{#if legacy}<p class="text-caption text-neutral-300">
+				This profile disables thinking for the original Gemma endpoint. <button
+					type="button"
+					class="min-h-touch text-primary-400"
+					onclick={() => {
+						keepLegacy = false;
+						resetResult();
+					}}>Remove legacy setting</button
+				>
+			</p>{/if}
 		<InferenceOptions
+			{legacy}
+			role={formStatus}
 			model={formModel}
 			base={formApiBase}
 			bind:effort

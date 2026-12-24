@@ -15,7 +15,7 @@ from loguru import logger
 from pydantic import BaseModel, SecretStr, ValidationError
 
 from homebox_companion.core.inference import OptionError, capabilities, inference_options, parse_options
-from homebox_companion.core.llm_utils import profile_options
+from homebox_companion.core.llm_utils import profile_options, workers_ai_gemma_options
 from homebox_companion.core.persistent_settings import (
     ModelProfile,
     PersistentSettings,
@@ -65,6 +65,7 @@ class ProfileResponse(BaseModel):
 
     name: str
     model: str
+    invalid_options: bool = False
     has_api_key: bool
     reasoning_effort: str | None
     advanced: dict[str, Any]
@@ -119,6 +120,7 @@ class ProfileUpdateRequest(BaseModel, extra="forbid"):
 class TestConnectionRequest(BaseModel, extra="forbid"):
     """Request to test a profile connection."""
 
+    disable_workers_ai_gemma_thinking: bool | None = None
     # Optional override for testing before saving
     status: ProfileStatus | None = None
     model: str | None = None
@@ -145,14 +147,22 @@ class TestConnectionResponse(BaseModel):
 
 def _profile_to_response(profile: ModelProfile) -> ProfileResponse:
     """Convert internal profile to safe frontend response."""
+    # Files can be edited outside the API. Only validated inference settings
+    # may cross the profile-list boundary, even for inactive profiles.
+    try:
+        if profile.reasoning_effort is not None:
+            inference_options(profile.model, profile.api_base, profile.reasoning_effort, {})
+        profile_options(profile)
+        invalid = False
+    except ValueError, TypeError:
+        invalid = True
     return ProfileResponse(
+        invalid_options=invalid,
         name=profile.name,
         model=profile.model,
         has_api_key=profile.api_key is not None,
-        reasoning_effort=profile.reasoning_effort,
-        advanced=profile_options(profile).get("extra_body", {})
-        if profile.disable_workers_ai_gemma_thinking
-        else profile.advanced,
+        reasoning_effort=None if invalid else profile.reasoning_effort,
+        advanced={} if invalid else profile.advanced,
         destination=destination(profile.model, profile.api_base),
         key_cleared=profile.key_cleared,
         api_base=profile.api_base,
@@ -188,6 +198,15 @@ def _confirm(key: str, origin: str, target: str, confirmed: str | None) -> None:
         raise HTTPException(409, f"Confirm reuse of the API key for the changed endpoint from {origin}")
 
 
+def _normalize_legacy(profile: ModelProfile, previous: str | None = None) -> None:
+    if (
+        (previous is not None and previous != destination(profile.model, profile.api_base))
+        or not workers_ai_gemma_options(profile.model, profile.api_base, True)
+        or "chat_template_kwargs" in profile.advanced
+    ):
+        profile.disable_workers_ai_gemma_thinking = False
+
+
 def _draft(
     settings: PersistentSettings,
     profile: ModelProfile,
@@ -208,7 +227,9 @@ def _draft(
         profile.reasoning_effort = request.reasoning_effort or None
     if request.advanced_json is not None:
         profile.advanced = parse_options(request.advanced_json)
-        profile.disable_workers_ai_gemma_thinking = False
+    if request.disable_workers_ai_gemma_thinking is not None:
+        profile.disable_workers_ai_gemma_thinking = request.disable_workers_ai_gemma_thinking
+    _normalize_legacy(profile, None if creating else old)
     target = destination(profile.model, profile.api_base)
     if request.inherit_key:
         if request.api_key is not None:
@@ -255,6 +276,7 @@ def _mutate_profiles(mutate: Callable[[PersistentSettings], None]) -> Persistent
 
 
 class DraftModel(BaseModel, extra="forbid"):
+    disable_workers_ai_gemma_thinking: bool = False
     model: str
     api_base: str | None = None
     advanced_json: str = "{}"
@@ -267,7 +289,12 @@ def model_capabilities(draft: DraftModel) -> dict[str, Any]:
         result = capabilities(draft.model, draft.api_base)
         try:
             advanced = parse_options(draft.advanced_json)
-            result["preview"] = inference_options(draft.model, draft.api_base, draft.reasoning_effort, advanced)
+            legacy = workers_ai_gemma_options(draft.model, draft.api_base, draft.disable_workers_ai_gemma_thinking)
+            options = {**legacy.get("extra_body", {}), **advanced}
+            result["preview"] = inference_options(draft.model, draft.api_base, draft.reasoning_effort, options)
+            result["sources"] = {key: ("Advanced" if key in advanced else "Legacy profile") for key in options}
+            if draft.reasoning_effort and "reasoning_effort" not in advanced:
+                result["sources"]["reasoning_effort"] = "Selector"
             result["override"] = "reasoning_effort" in advanced
         except OptionError as exc:
             result["error"] = str(exc)
@@ -316,6 +343,7 @@ async def create_profile(request: ProfileCreateRequest) -> ProfileResponse:
             disable_workers_ai_gemma_thinking=request.disable_workers_ai_gemma_thinking,
         )
 
+        _normalize_legacy(new_profile)
         key = _resolve(settings, new_profile)
         if request.api_key is None:
             _confirm(
@@ -354,8 +382,6 @@ async def update_profile(name: str, request: ProfileUpdateRequest) -> ProfileRes
             logger.info(f"Renamed LLM profile: {name} -> {request.new_name}")
 
         # Update fields if provided
-        if request.disable_workers_ai_gemma_thinking is not None:
-            profile.disable_workers_ai_gemma_thinking = request.disable_workers_ai_gemma_thinking
         if request.status is not None:
             new_status = request.status
 

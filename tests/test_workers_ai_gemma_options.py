@@ -95,3 +95,30 @@ def test_opt_in_survives_profile_updates_and_configures_only_the_gemma_deploymen
         assert cleared.json()["disable_workers_ai_gemma_thinking"] is False
         saved = next(profile for profile in storage.load_settings().llm_profiles if profile.name == "gemma")
         assert not saved.disable_workers_ai_gemma_thinking
+
+
+def test_legacy_setting_stays_scoped_across_an_editor_round_trip(isolated_profiles):
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[require_auth] = lambda: None
+    with TestClient(app) as client:
+        seed = '{"seed":42}'
+        created = client.post(
+            "/llm/profiles",
+            json={
+                "name": "Old",
+                "model": MODEL,
+                "api_base": API_BASE,
+                "api_key": "synthetic",
+                "advanced_json": seed,
+                "disable_workers_ai_gemma_thinking": True,
+            },
+        )
+        assert created.status_code == 201 and created.json()["advanced"] == {"seed": 42}
+        draft = {"model": MODEL, "api_base": API_BASE, "advanced_json": seed, "disable_workers_ai_gemma_thinking": True}
+        caps = client.post("/llm/capabilities", json=draft).json()
+        assert caps["sources"] == {"seed": "Advanced", "chat_template_kwargs": "Legacy profile"}
+        assert caps["preview"]["extra_body"] == OPTIONS
+        draft["model"] = "openai/@cf/openai/gpt-oss-20b"
+        changed = client.put("/llm/profiles/Old", json=draft).json()
+        assert not changed["disable_workers_ai_gemma_thinking"] and changed["advanced"] == {"seed": 42}
