@@ -14,7 +14,12 @@ export async function selectLocation(page: Page, name = 'Storage') {
 }
 
 export async function uploadPhoto(page: Page) {
-	await page.locator('input[type="file"]').first().setInputFiles(image);
+	if (!(await page.getByRole('button', { name: 'Upload', exact: true }).count()))
+		await page.getByRole('button', { name: 'Add Item' }).click();
+	const chooser = page.waitForEvent('filechooser');
+	await page.getByRole('button', { name: 'Upload', exact: true }).click();
+	await (await chooser).setFiles(image);
+	await expect(page.getByRole('button', { name: 'Upload', exact: true })).toHaveCount(0);
 }
 
 export async function analyzePhotos(page: Page) {

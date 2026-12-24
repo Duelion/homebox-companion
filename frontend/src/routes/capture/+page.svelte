@@ -807,30 +807,34 @@
 								transition:slide={{ duration: prefersReducedMotion.current ? 0 : 200 }}
 							>
 								<!-- Separate into multiple items toggle -->
-								<label class="flex cursor-pointer items-center gap-3 pt-3">
-									<div class="relative">
-										<input
-											type="checkbox"
-											checked={image.separateItems}
-											onchange={(e) =>
-												updateImageOption(
-													index,
-													'separateItems',
-													(e.target as HTMLInputElement).checked
-												)}
-											class="peer sr-only"
-											disabled={isAnalyzing || status === 'partial_analysis'}
-										/>
-										<div
-											class="h-6 w-10 rounded-full bg-neutral-700 transition-colors peer-checked:bg-primary-600"
-										></div>
-										<div
-											class="absolute left-1 top-1 rounded-full bg-neutral-400 transition-all peer-checked:translate-x-4 peer-checked:bg-neutral-100 size-4"
-										></div>
-									</div>
-									<span class="text-body-sm text-neutral-200">Separate into multiple items</span>
-								</label>
-
+								<div class="flex items-center gap-1">
+									<label class="flex cursor-pointer items-center gap-3 pt-3">
+										<div class="relative">
+											<input
+												type="checkbox"
+												checked={image.separateItems}
+												onchange={(e) =>
+													updateImageOption(
+														index,
+														'separateItems',
+														(e.target as HTMLInputElement).checked
+													)}
+												class="peer sr-only"
+												disabled={isAnalyzing || status === 'partial_analysis'}
+											/>
+											<div
+												class="h-6 w-10 rounded-full bg-neutral-700 transition-colors peer-checked:bg-primary-600"
+											></div>
+											<div
+												class="absolute left-1 top-1 rounded-full bg-neutral-400 transition-all peer-checked:translate-x-4 peer-checked:bg-neutral-100 size-4"
+											></div>
+										</div>
+										<span class="text-body-sm text-neutral-200">Separate into multiple items</span>
+									</label>
+									<InfoTooltip
+										text="Analyze each photo independently and identify distinct objects in it. Multiple angles of the same object can create duplicates."
+									/>
+								</div>
 								<!-- Asset ID section -->
 								{#if !image.separateItems}
 									<div>

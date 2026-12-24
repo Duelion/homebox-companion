@@ -102,6 +102,31 @@ export class CaptureService {
 			};
 		});
 	}
+	/** One work unit per source photo in separate mode. Keep the original card ID for regrouping. */
+	prepareAnalysis(): void {
+		this.images = this.images.flatMap((img) => {
+			if (!img.separateItems) return [img];
+			return [img.file, ...(img.additionalFiles ?? [])].map((file, i) => ({
+				...img,
+				file,
+				dataUrl: i === 0 ? img.dataUrl : img.additionalDataUrls![i - 1],
+				assetId: null,
+				additionalFiles: [],
+				additionalDataUrls: [],
+			}));
+		});
+	}
+	restoreCards(): void {
+		const cards: CapturedImage[] = [];
+		for (const image of this.images) {
+			const last = cards.at(-1);
+			if (last && image.cardId && last.cardId === image.cardId) {
+				last.additionalFiles = [...(last.additionalFiles ?? []), image.file];
+				last.additionalDataUrls = [...(last.additionalDataUrls ?? []), image.dataUrl];
+			} else cards.push({ ...image });
+		}
+		this.images = cards;
+	}
 	/** Clear all captured images */
 	clear(): void {
 		log.debug(`Clearing all images (was: ${this.images.length})`);

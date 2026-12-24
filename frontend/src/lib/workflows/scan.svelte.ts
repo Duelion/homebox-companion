@@ -398,6 +398,7 @@ class ScanWorkflow {
 		this._error = null;
 		log.debug('Status set to "analyzing", delegating to AnalysisService');
 
+		this.captureService.prepareAnalysis();
 		const result = await this.analysisService.analyze(this.captureService.images);
 
 		// Check if cancelled (status may have changed)
@@ -427,6 +428,7 @@ class ScanWorkflow {
 				);
 			}
 		} else {
+			this.captureService.restoreCards();
 			this._error = result.error || 'Analysis failed';
 			this._status = 'capturing';
 			log.error(`Analysis failed: ${this._error}, returning to capture mode`);
@@ -608,6 +610,7 @@ class ScanWorkflow {
 			} else {
 				this._status = 'capturing';
 			}
+			if (!wasRetry) this.captureService.restoreCards();
 			this.analysisService.clearProgress(wasRetry);
 
 			// Persist after cancellation to save the current state
