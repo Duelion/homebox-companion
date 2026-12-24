@@ -14,6 +14,7 @@ from litellm.exceptions import APIConnectionError, AuthenticationError, NotFound
 from loguru import logger
 from pydantic import BaseModel, SecretStr, ValidationError
 
+from homebox_companion.core.inference import capabilities
 from homebox_companion.core.llm_utils import workers_ai_gemma_options
 from homebox_companion.core.persistent_settings import (
     ModelProfile,
@@ -202,6 +203,19 @@ def _mutate_profiles(mutate: Callable[[PersistentSettings], None]) -> Persistent
 # ============================================================================
 # Endpoints
 # ============================================================================
+
+
+class DraftModel(BaseModel):
+    model: str
+    api_base: str | None = None
+
+
+@router.post("/llm/capabilities")
+def model_capabilities(draft: DraftModel) -> dict[str, Any]:
+    try:
+        return capabilities(draft.model, draft.api_base)
+    except ValueError:
+        raise HTTPException(400, "Invalid model or API root") from None
 
 
 @router.get("/llm/profiles", response_model=ProfileListResponse)
