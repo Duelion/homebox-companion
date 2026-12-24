@@ -335,7 +335,9 @@ async def test_chat_price_scan_of_overlapping_tags(monkeypatch: pytest.MonkeyPat
 
     monkeypatch.setattr(orchestration, "TOOL_EXECUTION_TIMEOUT", 0.05)
     monkeypatch.setattr(
-        orchestration, "TOOL_EXECUTION_TIMEOUT_OVERRIDES", {"get_inventory_statistics": 1.0 if failure else 4.0}
+        orchestration,
+        "TOOL_EXECUTION_TIMEOUT_OVERRIDES",
+        {"get_inventory_statistics": 1.0 if failure == "timeout" else 5.0},
     )
     client = MagicMock()
     client.list_tags = AsyncMock(return_value=[{"id": "a", "name": "Records"}, {"id": "b", "name": "Collection"}])

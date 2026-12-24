@@ -755,7 +755,13 @@ class GetInventoryStatisticsTool:
             details = {}
             for start in range(0, len(missing), 10):
                 ids = missing[start : start + 10]
-                answers = await asyncio.gather(*(client.get_item(token, k) for k in ids))
+                tasks = [asyncio.create_task(client.get_item(token, k)) for k in ids]
+                try:
+                    answers = await asyncio.gather(*tasks)
+                finally:
+                    for task in tasks:
+                        task.cancel()
+                    await asyncio.gather(*tasks, return_exceptions=True)
                 for key, answer in zip(ids, answers, strict=True):
                     if answer["id"] != key:
                         raise ValueError
