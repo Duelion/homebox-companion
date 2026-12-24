@@ -28,6 +28,7 @@ export interface Location {
 	description?: string;
 	itemCount?: number;
 	totalItemQuantity?: number;
+	totalItemCount?: number;
 	children?: Location[];
 }
 

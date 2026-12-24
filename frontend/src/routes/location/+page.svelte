@@ -1,9 +1,15 @@
 <script lang="ts">
+	import { SvelteMap } from 'svelte/reactivity';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
 	import { locations as locationsApi } from '$lib/api';
-	import { clearCounts, countsRevision, directCounts } from '$lib/services/locationCounts.svelte';
+	import {
+		clearCounts,
+		countsRevision,
+		recursiveCounts,
+		directCounts,
+	} from '$lib/services/locationCounts.svelte';
 	import { ApiError } from '$lib/api/client';
 	import { authStore } from '$lib/stores/auth.svelte';
 	import { locationStore } from '$lib/stores/locations.svelte';
@@ -82,24 +88,34 @@
 	let isSearching = $derived(searchQuery.trim().length > 0);
 	const quantityFormatter = new Intl.NumberFormat(undefined, { maximumFractionDigits: 6 });
 	let direct = $state.raw(new Map<string, number>());
+	let directRevision = $state(0);
+	let loadingDirect = $state(true);
 	let directUnavailable = $state(false);
 	$effect(() => {
 		if (authStore.sessionExpired || !authStore.isAuthenticated) return;
 		countsRevision();
+		void directRevision;
+		loadingDirect = true;
 		const entry = directCounts.load();
 		let active = true;
 		direct = new Map();
 		directUnavailable = false;
-		const timer = setTimeout(clearCounts, Math.max(0, entry.expires - Date.now()));
+		const timer = setTimeout(
+			() => {
+				directRevision++;
+			},
+			Math.max(0, entry.expires - Date.now())
+		);
 		void entry.result
 			.then((rows) => {
 				if (active && directCounts.current() === entry)
-					direct = new Map(
-						rows.flatMap((row) => (row.itemCount == null ? [] : [[row.id, row.itemCount] as const]))
-					);
+					direct = new Map(rows.map((row) => [row.id, row.itemCount ?? 0] as const));
 			})
 			.catch(() => {
 				if (active) directUnavailable = true;
+			})
+			.finally(() => {
+				if (active) loadingDirect = false;
 			});
 		return () => {
 			active = false;
@@ -108,10 +124,80 @@
 		};
 	});
 
-	let totalsByLocation = $derived(
-		new Map(locationStore.flatList.map(({ location }) => [location.id, location.totalItemQuantity]))
-	);
-
+	let detailRevision = $state(0);
+	let totals = $state.raw(new Map<string, string>());
+	let calculating = $state(false);
+	let failed = $state(false);
+	let ready = $state(false);
+	function calculate() {
+		if (ready) recursiveCounts.clear();
+		else recursiveCounts.load();
+		detailRevision++;
+	}
+	$effect(() => {
+		countsRevision();
+		void detailRevision;
+		totals = new Map();
+		failed = false;
+		ready = false;
+		const entry = recursiveCounts.current();
+		calculating = !!entry;
+		if (!entry) return;
+		let active = true;
+		const timer = setTimeout(
+			() => {
+				recursiveCounts.clear();
+				detailRevision++;
+			},
+			Math.max(0, entry.expires - Date.now())
+		);
+		void entry.result
+			.then((rows) => {
+				if (!active || recursiveCounts.current() !== entry) return;
+				const result = new SvelteMap<string, string>();
+				const stack: Location[] = [...rows];
+				while (stack.length) {
+					const row = stack.pop()!;
+					const count = row.totalItemCount;
+					const units = row.totalItemQuantity;
+					if (count == null || units == null || result.has(row.id))
+						throw new Error('Incomplete totals');
+					const label = quantityFormatter.format(count) + (count === 1 ? ' item' : ' items');
+					result.set(
+						row.id,
+						count === units
+							? label
+							: label + ' · ' + quantityFormatter.format(units) + (units === 1 ? ' unit' : ' units')
+					);
+					stack.push(...(row.children ?? []));
+				}
+				totals = result;
+				ready = true;
+				calculating = false;
+			})
+			.catch(() => {
+				if (active) {
+					recursiveCounts.clear();
+					calculating = false;
+					failed = true;
+					clearTimeout(timer);
+				}
+			});
+		return () => {
+			active = false;
+			clearTimeout(timer);
+			if (calculating && recursiveCounts.current() === entry) recursiveCounts.clear();
+		};
+	});
+	function quantityLabel(id: string) {
+		const units = direct.get(id);
+		return (
+			totals.get(id) ??
+			(units === undefined
+				? ''
+				: quantityFormatter.format(units) + (units === 1 ? ' direct unit' : ' direct units'))
+		);
+	}
 	// Reload locations when session is restored after expiry
 	// Use a simple variable to track previous state (not reactive, just storage)
 	let prevSessionExpired = false;
@@ -426,6 +512,9 @@
 									{locationStore.selectedPath}
 								</p>
 							{/if}
+							<p class="text-caption text-neutral-400">
+								{quantityLabel(locationStore.selected.id)}
+							</p>
 							{#if locationStore.selected.description}
 								<p class="mt-1 text-body-sm text-neutral-400">
 									{locationStore.selected.description}
@@ -466,9 +555,30 @@
 		{:else}
 			<!-- SELECTION STATE -->
 
-			{#if directUnavailable}<p class="text-caption text-neutral-400" role="status">
-					Direct quantities unavailable
-				</p>{/if}
+			<div class="mb-1 flex flex-wrap items-center justify-between gap-x-2 text-caption">
+				<span role="status" class="text-neutral-400"
+					>{failed
+						? 'Recursive totals unavailable'
+						: ready
+							? 'Recursive totals'
+							: directUnavailable
+								? 'Direct quantities unavailable'
+								: loadingDirect
+									? 'Loading counts…'
+									: 'Direct quantities'}</span
+				>
+				<button
+					type="button"
+					class="min-h-touch font-medium text-primary-400 hover:underline"
+					disabled={calculating}
+					onclick={calculate}
+					>{calculating
+						? 'Calculating…'
+						: ready
+							? 'Show direct quantities'
+							: 'Calculate recursive totals'}</button
+				>
+			</div>
 			<!-- Search box with elevated style and QR scan button -->
 			<div class="mb-4 flex gap-2">
 				<div class="relative flex-1">
@@ -524,9 +634,6 @@
 							{filteredLocations.length} location{filteredLocations.length !== 1 ? 's' : ''} found
 						</p>
 						{#each filteredLocations as item (item.location.id)}
-							{@const quantity = locationPreferences.showItemQuantities
-								? item.location.totalItemQuantity
-								: undefined}
 							<button
 								type="button"
 								class="group flex w-full items-center gap-3 rounded-xl border border-neutral-700 bg-neutral-900 p-4 text-left shadow-sm transition-all hover:border-neutral-600 hover:shadow-md"
@@ -551,17 +658,10 @@
 										</p>
 									{/if}
 								</div>
-								{#if quantity !== undefined}
-									<span class="shrink-0 text-body-sm text-neutral-500">
-										{quantityFormatter.format(quantity)}
-										{quantity === 1 ? 'item' : 'items'}
-									</span>
-								{:else if direct.has(item.location.id)}
-									<span class="text-body-sm text-neutral-400"
-										>{quantityFormatter.format(direct.get(item.location.id)!)} direct units</span
-									>
-								{/if}
-							</button>
+								<span class="text-right text-body-sm text-neutral-400"
+									>{quantityLabel(item.location.id)}</span
+								></button
+							>
 						{/each}
 					{/if}
 				</div>
@@ -641,9 +741,6 @@
 				<!-- Location list with improved cards -->
 				<div class="space-y-2">
 					{#each locationStore.currentLevel as location (location.id)}
-						{@const quantity = locationPreferences.showItemQuantities
-							? totalsByLocation.get(location.id)
-							: undefined}
 						<button
 							type="button"
 							class="group flex w-full items-center gap-3 rounded-xl border border-neutral-700/70 bg-neutral-900/60 p-4 text-left shadow-sm transition-all hover:border-neutral-600 hover:bg-neutral-900 hover:shadow-md {locationStore
@@ -671,27 +768,13 @@
 									</p>
 								{/if}
 							</div>
-							{#if quantity !== undefined}
-								<div class="flex shrink-0 items-center gap-1 text-body-sm text-neutral-500">
-									<span
-										>{quantityFormatter.format(quantity)} {quantity === 1 ? 'item' : 'items'}</span
-									>
-									{#if location.children && location.children.length > 0}
-										<ChevronRight size={16} strokeWidth={1.5} />
-									{/if}
-								</div>
-							{:else}
-								{#if direct.has(location.id)}
-									<span class="text-body-sm text-neutral-400"
-										>{quantityFormatter.format(direct.get(location.id)!)} direct units</span
-									>
-								{/if}
-								{#if location.children?.length}<ChevronRight
-										size={16}
-										class="text-neutral-400"
-									/>{/if}
-							{/if}
-						</button>
+							<span class="text-right text-body-sm text-neutral-400"
+								>{quantityLabel(location.id)}</span
+							>{#if location.children?.length}<ChevronRight
+									size={16}
+									class="text-neutral-400"
+								/>{/if}</button
+						>
 					{/each}
 
 					<!-- Create new location button (secondary style) -->

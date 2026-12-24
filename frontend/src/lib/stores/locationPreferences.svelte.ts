@@ -1,17 +1,15 @@
 type LocationPreferences = {
-	showItemQuantities: boolean;
 	containerLocationsOnly: boolean;
 };
 
 const storageKey = 'hbc-location-preferences';
 
 function loadPreferences(): LocationPreferences {
-	const defaults = { showItemQuantities: false, containerLocationsOnly: false };
+	const defaults = { containerLocationsOnly: false };
 	if (typeof window === 'undefined') return defaults;
 	try {
 		const saved = JSON.parse(window.localStorage.getItem(storageKey) ?? '{}');
 		return {
-			showItemQuantities: saved?.showItemQuantities === true,
 			containerLocationsOnly: saved?.containerLocationsOnly === true,
 		};
 	} catch {
@@ -22,10 +20,6 @@ function loadPreferences(): LocationPreferences {
 const preferences = $state(loadPreferences());
 
 export const locationPreferences = {
-	get showItemQuantities() {
-		return preferences.showItemQuantities;
-	},
-
 	get containerLocationsOnly() {
 		return preferences.containerLocationsOnly;
 	},

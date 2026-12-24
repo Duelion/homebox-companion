@@ -2,44 +2,32 @@ import { expect, test } from './fixtures/test';
 import { json } from './fixtures/api';
 import { location } from './fixtures/data';
 
-test('location options persist and use Homebox container locations', async ({ page, api }) => {
-	const box = { ...location('box', 'Reusable box'), type: 'location', totalItemQuantity: 12 };
-	const record = { ...location('record', 'Vinyl record'), type: 'item' };
-	const storage = { ...location(), children: [box, record], totalItemQuantity: 15 };
-	api.on('GET', '/api/locations/tree', () => json([storage]));
-	api.on('GET', '/api/locations/loc-1', () => json(storage));
-
-	await page.goto('/settings');
-	const totals = page.getByRole('checkbox', { name: /Show total item quantities/ });
-	const containers = page.getByRole('checkbox', {
-		name: /Only pick containers marked as locations/,
-	});
-	await expect(totals).not.toBeChecked();
-	await expect(containers).not.toBeChecked();
-	await totals.check();
-	await containers.check();
-	await page.reload();
-	await expect(totals).toBeChecked();
-	await expect(containers).toBeChecked();
-
+test('only explicit calculation loads recursive counts', async ({ page, api }) => {
+	api.on('GET', '/api/locations', () => json([{ ...location(), itemCount: 1.5 }]));
+	api.on('GET', '/api/locations/tree', (request) =>
+		json([
+			request.url().includes('include_item_totals')
+				? { ...location(), totalItemQuantity: 65, totalItemCount: 6 }
+				: location(),
+		])
+	);
 	await page.goto('/location');
-	await page.getByRole('button', { name: 'Storage 15 items', exact: true }).click();
-	expect(
-		api.requests.some(
-			(request) =>
-				new URL(request.url()).pathname === '/api/locations/tree' &&
-				new URL(request.url()).searchParams.get('include_item_totals') === 'true'
-		)
-	).toBe(true);
-	await page.getByRole('button', { name: 'Select current location', exact: true }).click();
-	await page.getByRole('button', { name: 'Place Inside a Container', exact: true }).click();
+	await expect(page.getByText('1.5 direct units')).toBeVisible();
+	await page.getByRole('button', { name: 'Calculate recursive totals' }).click();
+	await expect(page.getByText('6 items · 65 units')).toBeVisible();
+	await page.getByPlaceholder('Search all locations...').fill('Storage');
+	await expect(page.getByText('6 items · 65 units')).toBeVisible();
+	await page.getByRole('button', { name: 'Show direct quantities' }).click();
+	await expect(page.getByText('1.5 direct units')).toBeVisible();
+	expect(api.requests.filter((r) => r.url().includes('include_item_totals'))).toHaveLength(1);
+});
 
-	const dialog = page.getByRole('dialog', { name: 'Select Container', exact: true });
-	await expect(dialog.getByRole('button', { name: 'Vinyl record' })).toHaveCount(0);
-	await dialog.getByRole('button', { name: 'Reusable box', exact: true }).click();
-	await expect(page.getByText('Storage / Reusable box', { exact: true })).toBeVisible();
-	await page.getByRole('button', { name: 'Continue to Capture', exact: true }).click();
-	await expect(page.getByText('Storage / Reusable box', { exact: true })).toBeVisible();
+test('failed totals retain direct counts', async ({ page, api }) => {
+	api.on('GET', '/api/locations', () => json([{ id: 'loc-1', name: 'Storage' }]));
+	await page.goto('/location');
+	await page.getByRole('button', { name: 'Calculate recursive totals' }).click();
+	await expect(page.getByText('Recursive totals unavailable')).toBeVisible();
+	await expect(page.getByText('0 direct units')).toBeVisible();
 });
 
 test('the default location view avoids requesting totals', async ({ page, api }) => {
@@ -63,18 +51,16 @@ test.describe('location cache refresh', () => {
 		});
 	});
 
-	test('returning to All refreshes quantities in browsing and search', async ({ page, api }) => {
-		let quantity = 15;
-		api.on('GET', '/api/locations/tree', () =>
-			json([{ ...location(), totalItemQuantity: quantity }])
-		);
+	test('refresh updates direct counts in browse and search', async ({ page, api }) => {
+		let itemCount = 15;
+		api.on('GET', '/api/locations', () => json([{ ...location(), itemCount }]));
 		await page.goto('/location');
-		await page.getByRole('button', { name: 'Storage 15 items', exact: true }).click();
-		quantity = 27;
-		await page.getByRole('button', { name: 'All', exact: true }).click();
-		await expect(page.getByRole('button', { name: 'Storage 27 items', exact: true })).toBeVisible();
+		await expect(page.getByText('15 direct units')).toBeVisible();
+		itemCount = 27;
+		await pullToRefresh(page);
+		await expect(page.getByText('27 direct units')).toBeVisible();
 		await page.getByPlaceholder('Search all locations...').fill('Storage');
-		await expect(page.getByRole('button', { name: 'Storage 27 items', exact: true })).toBeVisible();
+		await expect(page.getByText('27 direct units')).toBeVisible();
 	});
 
 	for (const selectedName of ['New box', 'Moved box']) {
@@ -97,7 +83,7 @@ test.describe('location cache refresh', () => {
 				})
 			);
 			await page.goto('/location');
-			await page.getByRole('button', { name: 'Storage 0 items', exact: true }).click();
+			await page.getByRole('button', { name: /Storage/ }).click();
 			await page.getByRole('button', { name: 'Select current location', exact: true }).click();
 
 			storage = { ...storage, children: [newBox, movedBox, record] };

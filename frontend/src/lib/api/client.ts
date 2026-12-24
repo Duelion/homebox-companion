@@ -741,10 +741,7 @@ export async function requestFormData<T>(
 
 	const body = await parseResponseBody<T>(response);
 	assertCurrentScope(scope);
-	if (
-		isUnsafeMethod(options.method) &&
-		/^\/(items|locations|chat\/approve)(?:[/?]|$)/.test(endpoint)
-	) {
+	if (/^\/(items|locations|chat\/approve)(?:[/?]|$)/.test(endpoint)) {
 		invalidateInventory();
 	}
 	return body;

@@ -7,20 +7,6 @@
 	<label class="flex cursor-pointer items-start gap-3">
 		<input
 			type="checkbox"
-			checked={locationPreferences.showItemQuantities}
-			onchange={(event) =>
-				locationPreferences.set('showItemQuantities', event.currentTarget.checked)}
-		/>
-		<span>
-			<span class="block font-medium text-neutral-100">Show total item quantities</span>
-			<span class="block text-body-sm text-neutral-400">
-				Includes items stored in sublocations and containers.
-			</span>
-		</span>
-	</label>
-	<label class="flex cursor-pointer items-start gap-3">
-		<input
-			type="checkbox"
 			checked={locationPreferences.containerLocationsOnly}
 			onchange={(event) =>
 				locationPreferences.set('containerLocationsOnly', event.currentTarget.checked)}
