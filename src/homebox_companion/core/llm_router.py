@@ -23,6 +23,7 @@ from litellm.router import Router
 from loguru import logger
 
 from .persistent_settings import get_fallback_profile
+from .profile_credentials import credentials, destination
 
 if TYPE_CHECKING:
     from .persistent_settings import ModelProfile
@@ -194,7 +195,11 @@ def _build_router_from_profiles() -> Router:
     # Add fallback deployment if configured
     fallback = get_fallback_profile()
     if fallback:
-        fallback_params = _profile_to_params(fallback, inherit_key=primary_creds.api_key)
+        fallback_params = _profile_to_params(
+            fallback,
+            inherit_key=primary_creds.api_key,
+            origin=primary_creds.key_origin or destination(primary_creds.model, primary_creds.api_base),
+        )
         model_list.append(
             {
                 "model_name": "fallback",
@@ -226,6 +231,7 @@ def _build_router_from_profiles() -> Router:
 def _profile_to_params(
     profile: ModelProfile,
     inherit_key: str | None = None,
+    origin: str | None = None,
 ) -> dict[str, Any]:
     """Convert a ModelProfile to Router litellm_params format.
 
@@ -240,12 +246,7 @@ def _profile_to_params(
         "model": profile.model,
     }
 
-    # Use profile's key, or inherit from primary if not specified
-    if profile.api_key:
-        params["api_key"] = profile.api_key.get_secret_value()
-    elif inherit_key:
-        params["api_key"] = inherit_key
-
+    params["api_key"] = credentials(profile, inherit_key, origin)[0]
     if profile.api_base:
         params["api_base"] = profile.api_base
 

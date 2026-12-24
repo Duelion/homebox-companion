@@ -67,7 +67,7 @@ def credentials(
     if profile.api_key:
         key = profile.api_key.get_secret_value()
         literal(key)
-        origin = profile.key_origin or target
+        origin = profile.key_origin if isinstance(profile.key_origin, str) and profile.key_origin else target
     elif profile.key_cleared is True or not inherited_key:
         return KEYLESS, target
     else:

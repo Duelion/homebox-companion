@@ -12,10 +12,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from loguru import logger
-
 from . import config
 from .persistent_settings import get_primary_profile
+from .profile_credentials import credentials, environment
 
 
 @dataclass
@@ -33,42 +32,13 @@ class LLMCredentials:
     api_key: str | None
     api_base: str | None
     profile_name: str | None = None
+    key_origin: str | None = None
 
 
 def resolve_llm_credentials() -> LLMCredentials:
-    """Resolve LLM credentials using the unified priority order.
-
-    Resolution priority:
-    1. PRIMARY profile from persistent settings
-    2. Environment variable defaults
-
-    Returns:
-        LLMCredentials with resolved values
-    """
-    profile_name: str | None = None
-    model: str | None = None
-    api_key: str | None = None
-    api_base: str | None = None
-
-    # Check for PRIMARY profile first
     primary = get_primary_profile()
+    key, origin = environment()
     if primary:
-        profile_name = primary.name
-        model = primary.model
-        api_key = primary.api_key.get_secret_value() if primary.api_key else None
-        api_base = primary.api_base
-        logger.debug(f"Using PRIMARY profile '{primary.name}' with model: {model}")
-    else:
-        logger.debug("No PRIMARY profile, using env defaults")
-
-    # Fall back to env vars for any missing values
-    model = model or config.settings.effective_llm_model
-    api_key = api_key or config.settings.effective_llm_api_key
-    api_base = api_base if api_base is not None else config.settings.llm_api_base
-
-    return LLMCredentials(
-        model=model,
-        api_key=api_key,
-        api_base=api_base,
-        profile_name=profile_name,
-    )
+        key, origin = credentials(primary, key, origin)
+        return LLMCredentials(primary.model, key, primary.api_base, primary.name, origin)
+    return LLMCredentials(config.settings.effective_llm_model, key, config.settings.llm_api_base, None, origin)

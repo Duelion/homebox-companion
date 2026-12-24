@@ -22,7 +22,7 @@ from homebox_companion.core.persistent_settings import (
     load_settings,
     mutate_settings,
 )
-from homebox_companion.core.profile_credentials import literal
+from homebox_companion.core.profile_credentials import KEYLESS, credentials, destination, environment, literal
 
 from ..dependencies import require_auth
 
@@ -63,6 +63,7 @@ class ProfileResponse(BaseModel):
     model: str
     has_api_key: bool
     key_cleared: bool
+    destination: str
     api_base: str | None
     status: str
 
@@ -78,6 +79,7 @@ class ProfileCreateRequest(BaseModel):
 
     name: str
     model: str
+    reuse_from: str | None = None
     api_key: str | None = None
     api_base: str | None = None
     status: ProfileStatus = ProfileStatus.OFF
@@ -93,6 +95,7 @@ class ProfileUpdateRequest(BaseModel):
 
     new_name: str | None = None
     model: str | None = None
+    reuse_from: str | None = None
     api_key: str | None = None
     api_base: str | None = None
     status: ProfileStatus | None = None
@@ -103,6 +106,7 @@ class TestConnectionRequest(BaseModel):
 
     # Optional override for testing before saving
     model: str | None = None
+    reuse_from: str | None = None
     api_key: str | None = None
     api_base: str | None = None
 
@@ -126,6 +130,7 @@ def _profile_to_response(profile: ModelProfile) -> ProfileResponse:
         name=profile.name,
         model=profile.model,
         has_api_key=profile.api_key is not None,
+        destination=destination(profile.model, profile.api_base),
         key_cleared=profile.key_cleared,
         api_base=profile.api_base,
         status=profile.status.value,
@@ -140,14 +145,53 @@ def _find_profile(settings: PersistentSettings, name: str) -> tuple[int, ModelPr
     raise HTTPException(status_code=404, detail=f"Profile '{name}' not found")
 
 
+def _resolve(settings: PersistentSettings, profile: ModelProfile) -> str:
+    key, origin = environment()
+    if profile.status == ProfileStatus.FALLBACK and not profile.api_key and not profile.key_cleared:
+        primary = next((p for p in settings.llm_profiles if p.status == ProfileStatus.PRIMARY), None)
+        if primary:
+            key, origin = credentials(primary, key, origin)
+    return credentials(profile, key, origin)[0]
+
+
+def _draft(
+    settings: PersistentSettings, profile: ModelProfile, request: ProfileUpdateRequest | TestConnectionRequest
+) -> str:
+    old = destination(profile.model, profile.api_base)
+    if profile.api_key and not profile.key_origin:
+        profile.key_origin = old
+    if request.model is not None:
+        profile.model = request.model
+    if request.api_base is not None:
+        profile.api_base = request.api_base or None
+    target = destination(profile.model, profile.api_base)
+    if request.api_key is not None:
+        profile.api_key = SecretStr(request.api_key) if request.api_key else None
+        profile.key_cleared = not request.api_key
+        profile.key_origin = target if profile.api_key else None
+    key = _resolve(settings, profile)
+    if request.api_key is None and key != KEYLESS and old != target and request.reuse_from != old:
+        raise HTTPException(409, "Confirm reuse of the API key for the changed endpoint")
+    return key
+
+
 def _mutate_profiles(mutate: Callable[[PersistentSettings], None]) -> PersistentSettings:
     """Preserve the public validation error while committing one transaction."""
     try:
-        return mutate_settings(mutate)
+
+        def checked(settings: PersistentSettings) -> None:
+            mutate(settings)
+            for p in settings.llm_profiles:
+                if p.status != ProfileStatus.OFF:
+                    _resolve(settings, p)
+
+        return mutate_settings(checked)
     except ValidationError:
         raise HTTPException(
             status_code=400, detail="Profiles must have exactly one primary and at most one fallback"
         ) from None
+    except ValueError:
+        raise HTTPException(400, "Check the destination and enter a new key or explicitly clear the API key") from None
 
 
 # ============================================================================
@@ -196,6 +240,7 @@ async def create_profile(request: ProfileCreateRequest) -> ProfileResponse:
                     profile.status = ProfileStatus.OFF
 
         settings.llm_profiles.append(new_profile)
+        _resolve(settings, new_profile)
 
     settings = _mutate_profiles(mutate)
     logger.info("LLM profile mutation saved: create_profile")
@@ -219,23 +264,6 @@ async def update_profile(name: str, request: ProfileUpdateRequest) -> ProfileRes
             logger.info(f"Renamed LLM profile: {name} -> {request.new_name}")
 
         # Update fields if provided
-        if request.model is not None:
-            profile.model = request.model
-
-        if request.api_base is not None:
-            new_base = request.api_base if request.api_base else None
-            if new_base != profile.api_base and profile.api_key is not None and not request.api_key:
-                raise HTTPException(status_code=400, detail="Re-enter the API key when changing api_base")
-            profile.api_base = new_base
-
-        # Handle api_key specially
-        if request.api_key is not None:
-            profile.key_cleared = request.api_key == ""
-            if request.api_key == "":
-                profile.api_key = None  # Clear the key
-            else:
-                profile.api_key = SecretStr(request.api_key)
-
         if request.status is not None:
             new_status = request.status
 
@@ -252,6 +280,7 @@ async def update_profile(name: str, request: ProfileUpdateRequest) -> ProfileRes
                         p.status = ProfileStatus.OFF
 
             profile.status = new_status
+        _draft(settings, profile, request)
 
     settings = _mutate_profiles(mutate)
     logger.info("LLM profile mutation saved: update_profile")
@@ -311,16 +340,13 @@ async def test_profile_connection(name: str, request: TestConnectionRequest | No
     _, profile = _find_profile(settings, name)
 
     # Use overrides if provided, otherwise use saved values
-    model = request.model if request and request.model else profile.model
-    api_key = (
-        request.api_key
-        if request and request.api_key
-        else (profile.api_key.get_secret_value() if profile.api_key else None)
-    )
-    api_base = request.api_base if request and request.api_base else profile.api_base
-    if api_base != profile.api_base and not (request and request.api_key):
-        raise HTTPException(status_code=400, detail="Provide an API key when testing a different api_base")
-
+    profile = profile.model_copy(deep=True)
+    try:
+        api_key = _draft(settings, profile, request or TestConnectionRequest())
+    except ValueError:
+        raise HTTPException(400, "Check the destination and enter a new key or explicitly clear the API key") from None
+    model = profile.model
+    api_base = profile.api_base
     try:
         # Simple completion test
         response = await litellm.acompletion(
