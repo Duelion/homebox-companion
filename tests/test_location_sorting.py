@@ -126,7 +126,10 @@ class _LocationClient:
     async def get_location_tree(self, token: str, *, with_items: bool = False) -> list[dict[str, Any]]:
         return self.tree
 
-    async def list_items(self, token: str, *, page: int, page_size: int) -> dict[str, Any]:
+    async def get_version(self, token: str) -> str:
+        return "0.27.0"
+
+    async def list_items(self, token: str, *, include_archived: bool, page: int, page_size: int) -> dict[str, Any]:
         self.requested_item_pages.append(page)
         return {
             "items": self.item_pages[page - 1],
@@ -139,7 +142,9 @@ class _LocationClient:
             raise RuntimeError("simulated child lookup failure")
         return self.locations[location_id]
 
-    async def list_locations(self, token: str, *, filter_children: bool | None = None) -> list[dict[str, Any]]:
+    async def list_locations(
+        self, token: str, *, filter_children: bool | None = None, include_archived: bool = False
+    ) -> list[dict[str, Any]]:
         return self.all_locations
 
 
@@ -192,9 +197,16 @@ def test_tree_totals_include_nested_locations_and_items_and_skip_archived() -> N
         ],
     }
     client = _LocationClient([root])
+    client.all_locations = [root, dict(root["children"][0], parent={"id": "room"})]
     client.item_pages = [
-        [{"id": "box", "quantity": 1}, {"id": "screws", "quantity": 12}],
-        [{"id": "archived", "quantity": 50, "archived": True}, {"id": "lamp", "quantity": 2}],
+        [
+            {"id": "box", "parent": {"id": "shelf"}, "quantity": 1},
+            {"id": "screws", "parent": {"id": "box"}, "quantity": 12},
+        ],
+        [
+            {"id": "archived", "parent": {"id": "shelf"}, "quantity": 50, "archived": True},
+            {"id": "lamp", "parent": {"id": "room"}, "quantity": 2},
+        ],
     ]
 
     with _http_client(client) as http_client:
@@ -275,3 +287,52 @@ def test_navigation_needs_no_enrichment() -> None:
     with _http_client(client) as api:
         body = api.get("/locations/root?enrich=false").json()
     assert body == client.locations["root"]
+
+
+@pytest.mark.parametrize("parents", [{"a": "a"}, {"root": None, "a": "b", "b": "a"}, {"a": "missing"}])
+def test_invalid_components(parents: dict[str, str | None]) -> None:
+    from homebox_companion.homebox.totals import _order
+
+    with pytest.raises(ValueError):
+        _order(parents)
+
+
+def test_deep_shared_ancestors() -> None:
+    from homebox_companion.homebox.totals import _order
+
+    parents: dict[str, str | None] = {str(i): str(i + 1) for i in range(5000)}
+    parents.update({"5000": None, "other": "22"})
+    assert len(_order(parents)) == 5002
+
+
+@pytest.mark.asyncio
+async def test_descendant_move_rejected() -> None:
+    from homebox_companion.homebox.relationships import check_move
+
+    async def fetch(key: str) -> dict[str, Any]:
+        return {"id": key, "parent": {"id": "original"}}
+
+    with pytest.raises(ValueError, match="descendant"):
+        await check_move("original", "child", fetch)
+
+
+def test_override_is_local_and_incomplete_reads_fail_closed() -> None:
+    box = {"id": "box", "type": "item", "children": [{"id": "loose", "type": "item"}]}
+    client = _LocationClient([{"id": "a", "type": "location"}, {"id": "b", "type": "location", "children": [box]}])
+    client.all_locations = [{"id": "a", "name": "A"}, {"id": "b", "name": "B"}]
+    client.item_pages = [
+        [
+            {"id": "box", "parent": {"id": "a"}, "quantity": 1, "archived": True},
+            {"id": "loose", "parent": {"id": "box"}, "quantity": 0.5},
+        ]
+    ]
+    with _http_client(client) as http:
+        path = "/locations/tree?include_item_totals=true"
+        a, b = http.get(path).json()
+        assert a["totalItemCount"] == 1 and a["totalItemQuantity"] == 0.5
+        assert b["totalItemCount"] == 0
+        client.tree.append(box)
+        assert http.get(path).status_code == 503
+        client.tree.pop()
+        client.item_pages.append(client.item_pages[0])
+        assert http.get(path).status_code == 503

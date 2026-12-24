@@ -77,6 +77,8 @@ async def test_mcp_update_preserves_override_then_clears_on_move():
         "locationId": "other-location",
         "location": {"id": "resolved"},
     }
+    current = client.get_item.return_value
+    client.get_item.side_effect = [current, current, {"id": "new-container"}]
     client.update_item.return_value = {"id": "item", "name": "Item"}
     tool = UpdateItemTool()
 
@@ -85,7 +87,7 @@ async def test_mcp_update_preserves_override_then_clears_on_move():
     await tool.execute(client, "token", tool.Params(item_id="item", parent_id="new-container"))
     assert "locationId" not in client.update_item.await_args.args[2]
     assert client.update_item.await_args.args[2]["parentId"] == "new-container"
-    assert client.get_item.await_count == 2
+    assert client.get_item.await_count == 3
 
 
 @pytest.mark.asyncio

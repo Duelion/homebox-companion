@@ -27,7 +27,7 @@ from ..core.exceptions import (
 )
 from .auth import HomeboxAccess
 from .models import Attachment, Group, Item, ItemCreate, Location, Tag
-from .relationships import item_update_payload
+from .relationships import check_move, item_update_payload
 
 
 @lru_cache
@@ -785,6 +785,8 @@ class HomeboxClient:
         # Locations are entities, and Homebox replaces the whole entity on PUT,
         # so send back everything it already has before applying the changes.
         current = await self.get_item(token, location_id)
+        if parent_id and parent_id != (current.get("parent") or {}).get("id"):
+            await check_move(location_id, parent_id, lambda key: self.get_item(token, key))
         payload = {
             **item_update_payload(current),
             "id": location_id,
@@ -1047,6 +1049,7 @@ class HomeboxClient:
         query: str | None = None,
         page: int | None = None,
         page_size: int | None = None,
+        include_archived: bool = False,
     ) -> dict[str, Any]:
         """List items with optional filtering, search, and pagination.
 
@@ -1062,6 +1065,8 @@ class HomeboxClient:
             Full paginated response: {items: [...], page, pageSize, total}
         """
         params = {}
+        if include_archived:
+            params["includeArchived"] = "true"
         if location_id:
             params["parentIds"] = location_id
         if tag_ids:

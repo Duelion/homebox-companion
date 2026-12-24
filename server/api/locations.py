@@ -4,11 +4,13 @@ import asyncio
 import re
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Query
 from loguru import logger
 
 from homebox_companion import HomeboxGateway
 from homebox_companion.core.exceptions import HomeboxCompanionError
+from homebox_companion.homebox.totals import location_totals
 
 from ..dependencies import get_gateway
 from ..schemas.locations import LocationCreate, LocationUpdate
@@ -45,38 +47,6 @@ def sort_tree_naturally(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return sorted_nodes
 
 
-async def _item_quantities(gateway: HomeboxGateway) -> dict[str, int | float]:
-    quantities: dict[str, int | float] = {}
-    page = 1
-    page_size = 100
-    while True:
-        result = await gateway.list_items(page=page, page_size=page_size)
-        items = result["items"]
-        quantities.update((item["id"], item["quantity"]) for item in items if not item.get("archived"))
-        if not items or page * result.get("pageSize", page_size) >= result["total"]:
-            return quantities
-        page += 1
-
-
-def _location_totals(nodes: list[dict[str, Any]], quantities: dict[str, int | float]) -> list[dict[str, Any]]:
-    """Use Homebox's physical placement tree and keep only location rows."""
-
-    def summarize(node: dict[str, Any]) -> tuple[dict[str, Any] | None, int | float]:
-        is_item = node.get("type") == "item"
-        total = quantities.get(node["id"], 0) if is_item else 0
-        locations = []
-        for child in node.get("children") or []:
-            location, child_total = summarize(child)
-            total += child_total
-            if location is not None:
-                locations.append(location)
-        if is_item:
-            return None, total
-        return {**node, "children": locations, "totalItemQuantity": total}, total
-
-    return [location for node in nodes if (location := summarize(node)[0]) is not None]
-
-
 @router.get("/locations")
 async def get_locations(
     gateway: Annotated[HomeboxGateway, Depends(get_gateway)],
@@ -103,12 +73,19 @@ async def get_locations_tree(
     """
     if include_item_totals:
         try:
-            tree, quantities = await asyncio.gather(
-                gateway.get_location_tree(with_items=True), _item_quantities(gateway)
-            )
-            return sort_tree_naturally(_location_totals(tree, quantities))
-        except HomeboxCompanionError as exc:
+            async with asyncio.timeout(30):
+                return sort_tree_naturally(await location_totals(gateway))
+        except (
+            HomeboxCompanionError,
+            httpx.HTTPError,
+            TimeoutError,
+            ValueError,
+            KeyError,
+            TypeError,
+            ArithmeticError,
+        ) as exc:
             logger.warning("Location totals unavailable ({})", type(exc).__name__)
+            raise HTTPException(503, "Recursive totals unavailable") from exc
     return sort_tree_naturally(await gateway.get_location_tree())
 
 
@@ -185,9 +162,12 @@ async def update_location(
     gateway: Annotated[HomeboxGateway, Depends(get_gateway)],
 ) -> dict[str, Any]:
     """Update an existing location."""
-    return await gateway.update_location(
-        location_id=location_id,
-        name=data.name,
-        description=data.description,
-        parent_id=data.parent_id,
-    )
+    try:
+        return await gateway.update_location(
+            location_id=location_id,
+            name=data.name,
+            description=data.description,
+            parent_id=data.parent_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc

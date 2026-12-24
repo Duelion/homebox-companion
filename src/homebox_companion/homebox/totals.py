@@ -1,0 +1,127 @@
+"""Resolve item placement without inheriting a container's physical override."""
+
+from decimal import Decimal
+from typing import Any
+
+from .client import HomeboxGateway
+
+Row = dict[str, Any]
+LIMIT = 100_000
+
+
+def _parent(row: Row) -> str | None:
+    parent = row.get("parent")
+    return parent["id"] if parent is not None else None
+
+
+def _order(parents: dict[str, str | None]) -> list[str]:
+    """Parents first, including disconnected components. Each edge is visited once."""
+    done: set[str] = set()
+    order = []
+    for start in parents:
+        key: str | None = start
+        path: dict[str, None] = {}
+        while key is not None and key not in done:
+            if not key or key in path or key not in parents:
+                raise ValueError("Invalid parent chain")
+            path[key] = None
+            key = parents[key]
+        done.update(path)
+        order.extend(reversed(path))
+    return order
+
+
+def _placements(tree: list[Row], locations: set[str], parents: dict[str, str | None]) -> dict[str, str | None]:
+    stack: list[tuple[Row, str | None]] = [(node, None) for node in tree]
+    result: dict[str, str | None] = {}
+    while stack:
+        node, parent = stack.pop()
+        key = node["id"]
+        if key in result or key not in parents or node["type"] != ("location" if key in locations else "item"):
+            raise ValueError("Unexpected placement tree entry")
+        if parent != parents[key] and (key in locations or parent not in locations):
+            raise ValueError("Inconsistent placement")
+        result[key] = parent
+        stack.extend((child, key) for child in node.get("children") or [])
+    return result
+
+
+async def _inventory(gateway: HomeboxGateway) -> list[Row]:
+    rows: list[Row] = []
+    total = None
+    for page in range(1, 1001):
+        data = await gateway.list_items(page=page, page_size=1000, include_archived=True)
+        if total is None:
+            total = data["total"]
+        if total != data["total"] or total > LIMIT:
+            break
+        rows.extend(data["items"])
+        if len(rows) == total:
+            return rows
+        if not data["items"] or len(rows) > total:
+            break
+    raise ValueError("Incomplete inventory")
+
+
+async def location_totals(gateway: HomeboxGateway) -> list[Row]:
+    locations = await gateway.list_locations(include_archived=True)
+    items = await _inventory(gateway)
+    parents = {row["id"]: _parent(row) for row in locations + items}
+    if len(parents) != len(locations) + len(items) or len(parents) > LIMIT:
+        raise ValueError("Duplicate IDs or inventory too large")
+    order = _order(parents)
+    nodes: dict[str, Row] = {
+        row["id"]: {
+            "id": row["id"],
+            "name": row["name"],
+            "type": "location",
+            "children": [],
+            "totalItemCount": 0,
+            "totalItemQuantity": Decimal(0),
+        }
+        for row in locations
+    }
+    roots = []
+    structural: dict[str | None, str | None] = {None: None}
+    depth: dict[str | None, int] = {None: 0}
+    for key in order:
+        parent = parents[key]
+        if key in nodes:
+            depth[key] = depth[parent] + 1
+            if depth[key] > 128:
+                raise ValueError("Location nesting limit exceeded")
+            (roots if parent is None else nodes[parent]["children"]).append(nodes[key])
+            structural[key] = key
+        else:
+            structural[key] = structural[parent]
+    version = await gateway.get_version()
+    legacy = (version or "").removeprefix("v").startswith("0.26.")
+    placement = (
+        parents if legacy else _placements(await gateway.get_location_tree(with_items=True), set(nodes), parents)
+    )
+    remaining = 20
+    for item in items:
+        if item.get("archived"):
+            continue
+        key = item["id"]
+        if key not in placement:
+            if not remaining:
+                raise ValueError("Too many unresolved placements")
+            remaining -= 1
+            detail = await gateway.get_item(key)
+            if detail["id"] != key or _parent(detail) != parents[key]:
+                raise ValueError("Placement changed during calculation")
+            placement[key] = detail.get("locationId") or parents[key]
+        # Only the item's own immediate parent may reflect an override.
+        target = structural[placement[key]]
+        if target is not None:
+            nodes[target]["totalItemCount"] += 1
+            nodes[target]["totalItemQuantity"] += Decimal(str(item["quantity"]))
+    for key in reversed(order):
+        parent = parents[key]
+        if key in nodes and parent is not None:
+            for field in ("totalItemCount", "totalItemQuantity"):
+                nodes[parent][field] += nodes[key][field]
+    for node in nodes.values():
+        node["totalItemQuantity"] = float(node["totalItemQuantity"])
+    return roots

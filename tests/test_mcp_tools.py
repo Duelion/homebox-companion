@@ -392,6 +392,7 @@ class TestUpdateItem:
             "name": "Existing item",
             "parent": {"id": "parent-current"},
         }
+        mock_client.get_item.side_effect = [mock_client.get_item.return_value, {"id": expected_parent}]
         mock_client.update_item.return_value = {"id": "item-1", "name": "Existing item"}
 
         tool = UpdateItemTool()
