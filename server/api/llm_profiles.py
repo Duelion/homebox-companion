@@ -214,7 +214,8 @@ def _draft(
     *,
     creating: bool = False,
 ) -> str:
-    if isinstance(request, TestConnectionRequest) and request.status is not None:
+    role_changed = request.status is not None and request.status != profile.status
+    if request.status is not None:
         profile.status = request.status
     old = destination(profile.model, profile.api_base)
     if profile.api_key and not profile.key_origin:
@@ -243,7 +244,7 @@ def _draft(
         profile.key_origin = target if profile.api_key else None
     key = _resolve(settings, profile)
     if request.api_key is None:
-        if creating or request.inherit_key:
+        if creating or request.inherit_key or (role_changed and not profile.api_key):
             old = _inherited(settings, profile)[1]
         _confirm(key, old, target, request.reuse_from)
     return key
@@ -370,7 +371,8 @@ async def update_profile(name: str, request: ProfileUpdateRequest) -> ProfileRes
     """Update an existing LLM profile."""
 
     def mutate(settings: PersistentSettings) -> None:
-        _, profile = _find_profile(settings, name)
+        index, saved = _find_profile(settings, name)
+        profile = saved.model_copy(deep=True)
 
         # Handle renaming
         if request.new_name is not None and request.new_name != name:
@@ -381,24 +383,12 @@ async def update_profile(name: str, request: ProfileUpdateRequest) -> ProfileRes
             profile.name = request.new_name
             logger.info(f"Renamed LLM profile: {name} -> {request.new_name}")
 
-        # Update fields if provided
-        if request.status is not None:
-            new_status = request.status
-
-            # If setting to active, deactivate others
-            if new_status == ProfileStatus.PRIMARY:
-                for p in settings.llm_profiles:
-                    if p.status == ProfileStatus.PRIMARY:
-                        p.status = ProfileStatus.OFF
-
-            # If setting to fallback, remove other fallbacks
-            if new_status == ProfileStatus.FALLBACK:
-                for p in settings.llm_profiles:
-                    if p.status == ProfileStatus.FALLBACK:
-                        p.status = ProfileStatus.OFF
-
-            profile.status = new_status
         _draft(settings, profile, request)
+        settings.llm_profiles[index] = profile
+        if request.status in (ProfileStatus.PRIMARY, ProfileStatus.FALLBACK):
+            for other in settings.llm_profiles:
+                if other is not profile and other.status == request.status:
+                    other.status = ProfileStatus.OFF
 
     settings = _mutate_profiles(mutate)
     logger.info("LLM profile mutation saved: update_profile")

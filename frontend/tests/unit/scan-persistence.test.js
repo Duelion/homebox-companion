@@ -371,3 +371,23 @@ test('a long statistics call and its sibling stay pending for the backend deadli
 	t.mock.timers.tick(120000);
 	assert.equal(chatStore._messages[0].toolResults.filter((row) => row.isExecuting).length, 2);
 });
+
+test('legacy captures recover stable card, primary and additional identities', async () => {
+	const codec = load('serialize.ts', {}, { File, URL, fetch });
+	const dataUrl = 'data:image/jpeg;base64,AA==';
+	const image = await codec.deserializeImage({
+		id: 'old',
+		filename: 'a.jpg',
+		dataUrl,
+		additionalDataUrls: [dataUrl],
+	});
+	try {
+		assert.equal(image.cardId, 'old');
+		assert.equal(codec.photoId(image.file), 'old');
+		const second = codec.photoId(image.additionalFiles[0]);
+		assert.notEqual(second, 'old');
+		assert.equal(codec.photoId(image.additionalFiles[0]), second);
+	} finally {
+		codec.revokeImageObjectUrls(image);
+	}
+});

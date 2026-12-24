@@ -361,3 +361,21 @@ async def test_new_profile_reuse_matches_draft_and_can_resume_inheritance(profil
             llm_profiles.credentials(ModelProfile(name="fallback", model=model), llm_profiles.KEYLESS, origin)[0]
             == llm_profiles.KEYLESS
         )
+
+
+@pytest.mark.asyncio
+async def test_role_change_confirms_new_inherited_origin(profile_store, monkeypatch):
+    base = "https://alternate.test/v1"
+    monkeypatch.setattr(config.settings, "llm_trusted_endpoints", base)
+    candidate = ModelProfile(name="inactive", model="gpt-5-nano", api_base=base)
+    profile_store[0].llm_profiles.append(candidate)
+    path = "/api/llm/profiles/inactive"
+    draft = {"status": "fallback"}
+    async with security_client() as (client, _, _):
+        assert (await client.post(path + "/test", json=draft)).status_code == 409
+        assert (await client.put(path, json=draft)).status_code == 409
+        profile_store[1].assert_not_called()
+        profile_store[2].assert_not_called()
+
+        draft["reuse_from"] = llm_profiles.destination("gpt-5-nano", "https://provider.test/v1")
+        assert (await client.put(path, json=draft)).status_code == 200

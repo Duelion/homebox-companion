@@ -125,3 +125,23 @@ test('approved endpoint reuse is explicit and clear stays in the draft', async (
 	await expect(dialog.getByRole('checkbox', { name: /Clear API key/ })).toBeChecked();
 	expect(api.requests.some((r) => r.method() === 'PUT')).toBe(false);
 });
+
+test('a new draft displays inherited origin and confirms before testing', async ({ page, api }) => {
+	const from = 'openai|https://previous.test:443/v1';
+	api.on('GET', '/api/llm/profiles', () => json({ profiles: [primary] }));
+	api.on('POST', '/api/llm/test-draft', (r) =>
+		r.postDataJSON().reuse_from === from
+			? json({ success: true, message: 'Test succeeded' })
+			: json({ detail: 'Confirm reuse of the API key for the changed endpoint from ' + from }, 409)
+	);
+	await page.goto('/settings');
+	await page.getByRole('button', { name: 'Add', exact: true }).click();
+	const dialog = page.getByRole('dialog', { name: 'New Profile' });
+	await dialog.getByLabel('Name', { exact: true }).fill('New');
+	await dialog.getByLabel('Model', { exact: true }).fill('gpt-5-nano');
+	await dialog.getByLabel(/API Base/).fill('https://new.test/v1');
+	await dialog.getByRole('button', { name: 'Test', exact: true }).click();
+	await expect(dialog.getByRole('alert')).toContainText(from);
+	await dialog.getByRole('button', { name: 'Continue' }).click();
+	await expect(dialog.getByText('Test succeeded')).toBeVisible();
+});

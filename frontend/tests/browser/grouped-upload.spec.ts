@@ -207,3 +207,51 @@ test('Back to Capture regroups independent views before editing and reanalysis',
 	await page.getByRole('button', { name: 'Resume Session' }).click();
 	await expect(page.getByText('Image Count: 2')).toBeVisible();
 });
+
+test('thumbnail selection survives recovery through correction and final attachments', async ({
+	page,
+	api,
+}) => {
+	api.allowPageError(/navigation aborted/);
+	api.on('POST', '/api/tools/vision/detect', () => json(detectedItems(['Desk'])));
+	let correction = '';
+	const attachments: string[] = [];
+	api.on('POST', '/api/tools/vision/correct', (r) => {
+		correction = r.postDataBuffer()!.toString('latin1');
+		return json(detectedItems(['Lamp']));
+	});
+	api.on('POST', '/api/items', () => json(createdItem('lamp', 'Lamp')));
+	api.on('POST', '/api/items/lamp/attachments', (r) => {
+		attachments.push(
+			r
+				.postDataBuffer()!
+				.toString('latin1')
+				.match(/filename="([^"]+)"/)?.[1] ?? ''
+		);
+		return json({});
+	});
+	await selectLocation(page);
+	await choose(page, 'Upload');
+	await analyzePhotos(page);
+	await page.getByRole('button', { name: 'Edit thumbnail image' }).click();
+	await page
+		.getByRole('dialog')
+		.getByRole('button', { name: /Image 2/ })
+		.click();
+	await page.getByRole('button', { name: 'Save Thumbnail' }).click();
+	await expect(page.getByRole('status').filter({ hasText: /^Saved$/ })).toBeVisible();
+	await page.reload();
+	await page.getByRole('button', { name: 'Resume Session' }).click();
+	await page.getByRole('button', { name: 'AI Correction', exact: true }).click();
+	await page.getByPlaceholder(/The brand is Sony/).fill('Update name');
+	await page.getByRole('button', { name: 'Correct with AI' }).click();
+	await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Lamp');
+	expect(correction).toContain('name="image"; filename="single_item_multi_image_2.jpg"');
+	expect(correction).toContain(
+		'name="additional_images"; filename="single_item_multi_image_1.jpg"'
+	);
+	await confirmItems(page, 1);
+	await submitItems(page);
+	await expect(page).toHaveURL(/\/success$/);
+	expect(attachments).toEqual(['thumbnail_Lamp.jpg', 'single_item_multi_image_1.jpg']);
+});

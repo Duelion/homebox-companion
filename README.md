@@ -574,7 +574,7 @@ This project is licensed under the GNU General Public License v3.0 - see the [LI
 
 ### Shared LLM profile credentials
 
-Active profiles apply to all connected users. A saved or inherited key stays with its provider and API root. To approve additional roots for that provider, set `HBC_LLM_TRUSTED_ENDPOINTS` to a comma-separated list of full API roots including the path, then restart. Approved changes still require confirmation in the editor. For other destinations, supply a fresh key or choose **Clear API key and disable inheritance**. Clearing survives restart and sends a non-secret placeholder to OpenAI-compatible services to prevent SDK key discovery. Check legacy profiles that inherited a key across different endpoints before upgrading. Connection tests use the draft and do not save changes.
+Active profiles apply to all connected users. A saved or inherited key stays with its provider and API root. To approve additional roots for that provider, set `HBC_LLM_TRUSTED_ENDPOINTS` to a comma-separated list of full API roots including the path, then restart. Approved changes still require confirmation in the editor. For other destinations, supply a fresh key or choose **Clear API key and disable inheritance**. Clearing survives restart and sends a non-secret placeholder to OpenAI-compatible services to prevent SDK key discovery. Use **Use inherited API key** to restore inheritance. When the API root would implicitly switch providers or select an SDK environment key, Companion rejects the profile. Specify the intended provider prefix explicitly. Check legacy profiles that inherited a key across different endpoints before upgrading. Connection tests use the draft and do not save changes.
 
 ### Inventory statistics in chat
 
