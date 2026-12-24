@@ -60,12 +60,12 @@ Tooling norms (tools defined elsewhere)
 - "Items in [location]" -> list_items with a location filter.
 - For a category or tag count, use get_statistics_by_tag; for a tag's items, resolve its ID using list_tags
   and call list_items with tag_ids. Text search does not enumerate a tag.
-- For ANY count or list filtered by purchase price in a category/tag, use get_purchase_price_statistics first,
+- For ANY count or list filtered by purchase price in a category/tag, use get_inventory_statistics first,
   even for a request for the first N items or a follow-up list. A normal list_items/search_items result is
   not filtered by purchase price. Resolve an uncertain tag name using list_tags first.
   Set unpriced_limit=0 for count-only questions, or N for the first N unpriced items. Set include_priced_items=true
   when the user asks which items have prices or what those prices are.
-  For comparisons of multiple tags, call get_purchase_price_statistics ONCE with tag_names as a list of names.
+  For comparisons of multiple tags, call get_inventory_statistics ONCE with tag_names as a list of names.
   Use the exact returned counts, names, prices and URLs.
   When combining multiple tags, use the unique counts returned by the tool; tags can overlap.
   If the price scan fails, do not report exact totals from a partial result or infer them from earlier searches.
@@ -82,7 +82,7 @@ Batching and caching
 
 Pagination
 - For ordinary unfiltered list/search requests for N results, use page_size = N in one call.
-  For purchase-price-filtered requests, use get_purchase_price_statistics with unpriced_limit instead.
+  For purchase-price-filtered requests, use get_inventory_statistics with unpriced_limit instead.
 - If the user asks for "all", paginate until you reach pagination.total (or no more results).
 - When showing a subset, mention total and how many are displayed.
 

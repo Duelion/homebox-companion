@@ -14,9 +14,9 @@ from pydantic import ValidationError
 
 from homebox_companion import HomeboxClient, ItemCreate
 from homebox_companion.mcp.tools import (
+    GetInventoryStatisticsTool,
     GetItemTool,
     GetLocationTool,
-    GetPurchasePriceStatisticsTool,
     ListItemsTool,
     ListLocationsTool,
     ListTagsTool,
@@ -577,8 +577,8 @@ class TestGetPurchasePriceStatistics:
             **entries[int(item_id)],
             "purchasePrice": 0 if int(item_id) < 49 else 100,
         }
-        result = await GetPurchasePriceStatisticsTool().execute(
-            mock_client, "token", GetPurchasePriceStatisticsTool.Params(tag_name="records")
+        result = await GetInventoryStatisticsTool().execute(
+            mock_client, "token", GetInventoryStatisticsTool.Params(tag_name="records")
         )
         assert result.success
         assert result.data["total"] == 97
@@ -594,8 +594,8 @@ class TestGetPurchasePriceStatistics:
         mock_client.list_tags.return_value = [{"id": "tag-1", "name": "Records"}]
         mock_client.list_items.return_value = {"items": [{"id": "1", "name": "Record"}], "total": 2}
         mock_client.get_item.return_value = {"id": "1", "name": "Record", "purchasePrice": 0}
-        result = await GetPurchasePriceStatisticsTool().execute(
-            mock_client, "token", GetPurchasePriceStatisticsTool.Params(tag_name="Records")
+        result = await GetInventoryStatisticsTool().execute(
+            mock_client, "token", GetInventoryStatisticsTool.Params(tag_name="Records")
         )
         assert not result.success
         assert mock_client.list_items.await_count == 2
@@ -610,10 +610,10 @@ class TestGetPurchasePriceStatistics:
         ]
         mock_client.list_items.return_value = {"items": entries, "total": 3}
         mock_client.get_item.side_effect = lambda token, item_id: next(i for i in entries if i["id"] == item_id)
-        result = await GetPurchasePriceStatisticsTool().execute(
+        result = await GetInventoryStatisticsTool().execute(
             mock_client,
             "token",
-            GetPurchasePriceStatisticsTool.Params(tag_name="Records", unpriced_limit=1, include_priced_items=True),
+            GetInventoryStatisticsTool.Params(tag_name="Records", unpriced_limit=1, include_priced_items=True),
         )
         assert result.success
         assert result.data["total"] == 3
@@ -634,10 +634,10 @@ class TestGetPurchasePriceStatistics:
             {"id": "1", "name": "Record", "purchasePrice": 0},
             {"id": "2", "name": "Game", "purchasePrice": 99},
         ]
-        result = await GetPurchasePriceStatisticsTool().execute(
+        result = await GetInventoryStatisticsTool().execute(
             mock_client,
             "token",
-            GetPurchasePriceStatisticsTool.Params(tag_names=["Records", "games"], unpriced_limit=0),
+            GetInventoryStatisticsTool.Params(tag_names=["Records", "games"], unpriced_limit=0),
         )
         assert result.success
         assert [tag["without_purchase_price"] for tag in result.data["tags"]] == [1, 0]
@@ -652,8 +652,31 @@ async def test_summary_prices_without_detail_calls(mock_client, size, missing):
     mock_client.list_tags.return_value = [{"id": "tag", "name": "Records"}]
     rows = [{"name": str(i), "id": str(i), "purchasePrice": 0 if i < missing else 20} for i in range(size)]
     mock_client.list_items.side_effect = [{"items": rows[:50], "total": size}, {"items": rows[50:], "total": size}]
-    tool = GetPurchasePriceStatisticsTool()
+    tool = GetInventoryStatisticsTool()
     result = await tool.execute(mock_client, "token", tool.Params(tag_name="Records", unpriced_limit=3))
     assert result.success and result.data["without_purchase_price"] == missing
     assert len(result.data["unpriced_items"]) == 3
     mock_client.get_item.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_inventory_arithmetic_and_blank_fields(mock_client):
+    rows = [
+        {"id": str(i), "name": str(i), "purchasePrice": i, "manufacturer": "  " if not i else "A", "quantity": 1.5}
+        for i in (-1, 0, 1)
+    ]
+    mock_client.list_items.return_value = {"items": rows, "total": 3}
+    tool = GetInventoryStatisticsTool()
+    for field, operation, key, expected in [
+        ("purchasePrice", "average", "negative", 1),
+        ("purchasePrice", "sum", "value", 0),
+        ("manufacturer", "completeness", "missing", 1),
+        ("quantity", "sum", "value", 4.5),
+    ]:
+        result = await tool.execute(
+            mock_client, "token", tool.Params.model_validate({"field": field, "operation": operation})
+        )
+        assert result.success and result.data[key] == expected
+    with pytest.raises(ValueError):
+        tool.Params(field="manufacturer", operation="sum")
+    mock_client.get_item.assert_not_called()

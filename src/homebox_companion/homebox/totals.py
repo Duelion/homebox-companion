@@ -63,7 +63,7 @@ async def _inventory(gateway: HomeboxGateway) -> list[Row]:
     raise ValueError("Incomplete inventory")
 
 
-async def location_totals(gateway: HomeboxGateway) -> list[Row]:
+async def location_totals(gateway: HomeboxGateway, *, placement_map: dict[str, str | None] | None = None) -> list[Row]:
     locations = await gateway.list_locations(include_archived=True)
     items = await _inventory(gateway)
     parents = {row["id"]: _parent(row) for row in locations + items}
@@ -101,7 +101,7 @@ async def location_totals(gateway: HomeboxGateway) -> list[Row]:
     )
     remaining = 20
     for item in items:
-        if item.get("archived"):
+        if placement_map is None and item.get("archived"):
             continue
         key = item["id"]
         if key not in placement:
@@ -114,7 +114,9 @@ async def location_totals(gateway: HomeboxGateway) -> list[Row]:
             placement[key] = detail.get("locationId") or parents[key]
         # Only the item's own immediate parent may reflect an override.
         target = structural[placement[key]]
-        if target is not None:
+        if placement_map is not None:
+            placement_map[key] = target
+        if target is not None and not item.get("archived"):
             nodes[target]["totalItemCount"] += 1
             nodes[target]["totalItemQuantity"] += Decimal(str(item["quantity"]))
     for key in reversed(order):

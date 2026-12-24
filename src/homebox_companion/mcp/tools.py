@@ -18,7 +18,9 @@ import asyncio
 import base64
 import binascii
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from decimal import Decimal
+from functools import partial
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from loguru import logger
 from pydantic import Field, field_validator, model_validator
@@ -612,158 +614,213 @@ class GetStatisticsByTagTool:
         return ToolResult(success=True, data=stats)
 
 
+async def physical_scope(client: HomeboxClient, token: str, location_id: str, recursive: bool) -> set[str]:
+    from ..homebox.client import HomeboxGateway
+    from ..homebox.totals import location_totals
+
+    # The MCP transport is already group-scoped. Bind just the caller's credential.
+    class Bound:
+        def __getattr__(self, name: str) -> Any:
+            return partial(getattr(client, name), token)
+
+    placements: dict[str, str | None] = {}
+    stack = await location_totals(cast(HomeboxGateway, Bound()), placement_map=placements)
+    while stack:
+        row = stack.pop()
+        if row["id"] == location_id:
+            selected = {location_id}
+            children = list(row["children"]) if recursive else []
+            while children:
+                child = children.pop()
+                selected.add(child["id"])
+                children.extend(child["children"])
+            return {key for key, target in placements.items() if target in selected}
+        stack.extend(row["children"])
+    raise ValueError("Unknown location")
+
+
 @register_tool
 @dataclass(frozen=True)
-class GetPurchasePriceStatisticsTool:
-    """Count items with and without purchase prices for a tag."""
-
-    name: str = "get_purchase_price_statistics"
+class GetInventoryStatisticsTool:
+    name: str = "get_inventory_statistics"
     description: str = (
-        "Count all items in one or several named tags with and without a purchase price, and list the unpriced items. "
-        "Use whenever filtering a tag by purchase price, including counting, listing the first N unpriced items, "
-        "or identifying priced items. Use tag_names for a comparison of multiple tags in a single call. "
-        "Reads all pages and authoritative item prices automatically."
+        "Exact inventory aggregates by exact tags or location including sublocations. "
+        "Counts records. Quantity sums units. Price sums and averages are per record, not quantity-weighted. "
+        "Price zero or null means unpriced. Negative values are reported separately. "
+        "Use unpriced_limit for unpriced lists, include_priced_items for priced lists and list_limit for other fields."
     )
     permission: ToolPermission = ToolPermission.READ
 
     class Params(ToolParams):
-        tag_name: str | None = Field(default=None, description="One exact inventory tag name (case-insensitive)")
-        tag_names: list[str] | None = Field(
-            default=None, min_length=1, description="Exact inventory tag names to compare in a single call"
-        )
-        unpriced_limit: int | None = Field(
-            default=None,
-            ge=0,
-            description="Maximum unpriced items to list alphabetically; counts always cover all items",
-        )
-        include_priced_items: bool = Field(
-            default=False, description="Include names, links and purchase prices of priced items when requested"
-        )
+        tag_name: str | None = None
+        tag_names: list[str] | None = Field(default=None, min_length=1, max_length=50)
+        location_id: str | None = None
+        recursive: bool = True
+        archive: Literal["active", "archived", "all"] = "active"
+        field: Literal["purchasePrice", "quantity", "manufacturer", "modelNumber", "serialNumber"] = "purchasePrice"
+        operation: Literal["count", "sum", "average", "completeness"] = "completeness"
+        unpriced_limit: int | None = Field(default=None, ge=0)
+        include_priced_items: bool = False
+        list_limit: int = Field(default=0, ge=0)
 
         @model_validator(mode="after")
-        def validate_tag_scope(self):
-            if (self.tag_name is None) == (self.tag_names is None):
-                raise ValueError("Provide either tag_name or tag_names")
+        def validate_scope(self):
+            if self.tag_name is not None and self.tag_names is not None:
+                raise ValueError("Choose tag_name or tag_names")
+            if self.operation in {"sum", "average"} and self.field not in {"purchasePrice", "quantity"}:
+                raise ValueError("Only numeric fields support arithmetic")
+            if self.field != "purchasePrice" and (self.include_priced_items or self.unpriced_limit is not None):
+                raise ValueError("Price lists require purchasePrice")
             return self
 
-    async def execute(
-        self,
-        client: HomeboxClient,
-        token: str,
-        params: Params,
-    ) -> ToolResult:
-        tags = await client.list_tags(token)
-        names = params.tag_names if params.tag_names is not None else [params.tag_name or ""]
-        selected = []
-        for name in dict.fromkeys(name.casefold() for name in names):
-            matches = [tag for tag in tags if (tag.get("name") or "").casefold() == name]
-            if len(matches) != 1:
-                return ToolResult(success=False, error=f"Expected one tag named '{name}', found {len(matches)}")
-            selected.append(matches[0])
-
-        # Cache only the fields needed for price statistics, within this tool call.
-        # An item belonging to multiple tags is fetched once but counted in each tag.
-        item_details: dict[str, dict[str, Any]] = {}
-        results = []
-        for tag in selected:
-            result = await self._read_tag_statistics(client, token, params, tag, item_details)
-            if not result.success:
-                return result
-            results.append(result.data)
-        if params.tag_names is None:
-            return ToolResult(success=True, data=results[0])
-        unique_unpriced = sum(item["purchasePrice"] in (None, 0) for item in item_details.values())
-        return ToolResult(
-            success=True,
-            data={
-                "tags": results,
-                "unique_total": len(item_details),
-                "unique_with_purchase_price": len(item_details) - unique_unpriced,
-                "unique_without_purchase_price": unique_unpriced,
-            },
-        )
-
-    async def _read_tag_statistics(
-        self,
-        client: HomeboxClient,
-        token: str,
-        params: Params,
-        tag: dict[str, Any],
-        item_details: dict[str, dict[str, Any]],
-    ) -> ToolResult:
+    async def execute(self, client: HomeboxClient, token: str, params: Params) -> ToolResult:
         from ..core.config import settings
 
-        page = 1
+        names = params.tag_names or ([params.tag_name] if params.tag_name is not None else [])
+        tags = await client.list_tags(token) if names else []
+        selected = []
+        for name in dict.fromkeys(n.strip().casefold() for n in names):
+            matches = [t for t in tags if t["name"].strip().casefold() == name]
+            if len(matches) != 1:
+                return ToolResult(success=False, error="Expected a unique tag. Ask which tag to use.")
+            selected.append(matches[0])
+        try:
+            scope = (
+                await physical_scope(client, token, params.location_id, params.recursive)
+                if params.location_id
+                else None
+            )
+            # Cache only the requested fields for this authenticated tool call.
+            cache: dict[str, dict[str, Any]] = {}
+            results = []
+            for tag in selected or [None]:
+                rows = await self._read(client, token, params, tag, scope, cache)
+                data = self._summary(rows, params)
+                if tag:
+                    data.update(tag=tag["name"], tag_url=f"{settings.effective_link_base_url}/items?tags={tag['id']}")
+                results.append(data)
+            if params.tag_names is None:
+                return ToolResult(success=True, data=results[0])
+            union = self._summary(list(cache.values()), params)
+            return ToolResult(
+                success=True,
+                data={
+                    "tags": results,
+                    "union": union,
+                    "unique_total": len(cache),
+                    **{
+                        "unique_" + k: union[k] for k in ("with_purchase_price", "without_purchase_price") if k in union
+                    },
+                },
+            )
+        except ValueError, KeyError, TypeError, ArithmeticError:
+            return ToolResult(success=False, error="Inventory data incomplete or changed. Exact totals unavailable.")
+
+    async def _read(
+        self,
+        client: HomeboxClient,
+        token: str,
+        params: Params,
+        tag: dict[str, Any] | None,
+        scope: set[str] | None,
+        cache: dict[str, dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        from ..core.config import settings
+
         seen: set[str] = set()
-        unpriced: list[dict[str, Any]] = []
-        priced_items: list[dict[str, Any]] = []
-        priced = 0
-        expected_total: int | None = None
-        while True:
-            response = await client.list_items(token, tag_ids=[tag["id"]], page=page, page_size=50)
-            items = response["items"]
-            total = response["total"]
-            if expected_total is not None and total != expected_total:
-                return ToolResult(success=False, error="Item count changed during the scan")
-            expected_total = total
-            ids = [item["id"] for item in items]
-            if len(set(ids)) != len(ids) or seen.intersection(ids) or (not items and len(seen) < total):
-                return ToolResult(success=False, error="Item pagination was incomplete or changed during the scan")
-            seen.update(ids)
-
-            # List responses may omit purchasePrice. Read uncached details in bounded batches.
-            for row in items:
-                if row["id"] not in item_details and "purchasePrice" in row and "name" in row:
-                    item_details[row["id"]] = {
-                        "id": row["id"],
+        rows = []
+        expected = None
+        field = params.field
+        for page in range(1, 2001):
+            options: dict[str, Any] = {"tag_ids": [tag["id"]] if tag else None, "page": page, "page_size": 50}
+            if params.archive != "active":
+                options["include_archived"] = True
+            response = await client.list_items(token, **options)
+            if expected is None:
+                expected = response["total"]
+            if response["total"] != expected or expected > 100000:
+                raise ValueError
+            batch = []
+            for item in response["items"]:
+                key = item["id"]
+                if key in seen:
+                    raise ValueError
+                seen.add(key)
+                if scope is not None and key not in scope:
+                    continue
+                if params.archive != "all" and bool(item.get("archived")) != (params.archive == "archived"):
+                    continue
+                batch.append(item)
+            missing = [r["id"] for r in batch if r["id"] not in cache and (field not in r or "name" not in r)]
+            details = {}
+            for start in range(0, len(missing), 10):
+                ids = missing[start : start + 10]
+                answers = await asyncio.gather(*(client.get_item(token, k) for k in ids))
+                for key, answer in zip(ids, answers, strict=True):
+                    if answer["id"] != key:
+                        raise ValueError
+                    details[key] = answer
+            for item in batch:
+                key = item["id"]
+                if key not in cache:
+                    row = {**item, **details.get(key, {})}
+                    cache[key] = {
+                        "id": key,
                         "name": row["name"],
-                        "purchasePrice": row["purchasePrice"],
-                        "url": f"{settings.effective_link_base_url}/item/{row['id']}",
+                        "url": f"{settings.effective_link_base_url}/item/{key}",
+                        field: row[field],
                     }
-            missing_ids = [item_id for item_id in ids if item_id not in item_details]
-            for start in range(0, len(missing_ids), 10):
-                batch_ids = missing_ids[start : start + 10]
-                details = await asyncio.gather(*(client.get_item(token, item_id) for item_id in batch_ids))
-                for item_id, item in zip(batch_ids, details, strict=True):
-                    if item.get("id") != item_id:
-                        return ToolResult(success=False, error="Item detail response did not match the requested ID")
-                    if "purchasePrice" not in item:
-                        return ToolResult(success=False, error="Item detail response did not include purchasePrice")
-                    item_details[item_id] = {
-                        "id": item_id,
-                        "name": item["name"],
-                        "url": f"{settings.effective_link_base_url}/item/{item_id}",
-                        "purchasePrice": item["purchasePrice"],
-                    }
-
-            for item_id in ids:
-                entry = item_details[item_id]
-                if entry["purchasePrice"] in (None, 0):
-                    unpriced.append(entry)
-                else:
-                    priced += 1
-                    if params.include_priced_items:
-                        priced_items.append(entry)
-
-            if len(seen) >= total:
+                rows.append(cache[key])
+            if len(seen) == expected:
+                return rows
+            if len(seen) > expected or not response["items"]:
                 break
-            page += 1
+        raise ValueError
 
-        if len(seen) != total:
-            return ToolResult(success=False, error="Item count changed during the scan")
-        unpriced_items = sorted(unpriced, key=lambda item: item["name"].casefold())[: params.unpriced_limit]
-        data = {
-            "tag": tag["name"],
-            "tag_url": f"{settings.effective_link_base_url}/items?tags={tag['id']}",
-            "total": total,
-            "with_purchase_price": priced,
-            "without_purchase_price": len(unpriced),
-            "unpriced_items_returned": len(unpriced_items),
-            "unpriced_items": unpriced_items,
+    @staticmethod
+    def _summary(rows: list[dict[str, Any]], params: Params) -> dict[str, Any]:
+        field = params.field
+        ordered = sorted(rows, key=lambda row: (row["name"].casefold(), row["id"]))
+        present = [r for r in ordered if r[field] is not None and str(r[field]).strip()]
+        data: dict[str, Any] = {
+            "field": field,
+            "total": len(rows),
+            "archive": params.archive,
+            "operation": params.operation,
         }
-        if params.include_priced_items:
-            data["priced_items"] = sorted(priced_items, key=lambda item: item["name"].casefold())
-        return ToolResult(success=True, data=data)
+        if params.location_id:
+            data.update(location_id=params.location_id, recursive=params.recursive)
+        if field in {"purchasePrice", "quantity"}:
+            values = [Decimal(str(r[field])) for r in present]
+            if any(not v.is_finite() for v in values):
+                raise ValueError
+            if field == "purchasePrice":
+                missing = [r for r in ordered if r[field] is None or Decimal(str(r[field])) == 0]
+                present = [r for r in present if Decimal(str(r[field])) != 0]
+                shown = missing[: params.unpriced_limit]
+                data.update(
+                    with_purchase_price=len(present),
+                    without_purchase_price=len(missing),
+                    positive=sum(v > 0 for v in values),
+                    negative=sum(v < 0 for v in values),
+                    zero=sum(v == 0 for v in values),
+                    unpriced_items=shown,
+                    unpriced_items_returned=len(shown),
+                    note="Homebox may report missing prices as zero. Zero and null count as unpriced.",
+                )
+                if params.include_priced_items:
+                    data["priced_items"] = present[: params.list_limit or None]
+            if params.operation in {"sum", "average"}:
+                total = sum(values, Decimal(0))
+                data.update(
+                    denominator=len(values),
+                    quantity_weighted=False,
+                    value=float(total) if params.operation == "sum" else float(total / len(values)) if values else None,
+                )
+        data.update(present=len(present), missing=len(rows) - len(present))
+        if params.list_limit:
+            data["items"] = ordered[: params.list_limit]
+        return data
 
 
 @register_tool

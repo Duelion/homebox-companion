@@ -38,7 +38,7 @@ MAX_TOOL_RECURSION_DEPTH = 25
 # Per-call deadlines (seconds). Purchase-price statistics reads every item
 # in the selected tags; larger inventories need more time than ordinary reads.
 TOOL_EXECUTION_TIMEOUT = 60.0
-TOOL_EXECUTION_TIMEOUT_OVERRIDES = {"get_purchase_price_statistics": 300.0}
+TOOL_EXECUTION_TIMEOUT_OVERRIDES = {"get_inventory_statistics": 300.0}
 
 
 # =============================================================================

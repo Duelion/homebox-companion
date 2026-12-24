@@ -290,7 +290,7 @@ async def test_long_purchase_price_scan_has_own_deadline(monkeypatch: pytest.Mon
     from homebox_companion.chat import orchestrator as orchestration
 
     monkeypatch.setattr(orchestration, "TOOL_EXECUTION_TIMEOUT", 0.05)
-    monkeypatch.setattr(orchestration, "TOOL_EXECUTION_TIMEOUT_OVERRIDES", {"get_purchase_price_statistics": 4.0})
+    monkeypatch.setattr(orchestration, "TOOL_EXECUTION_TIMEOUT_OVERRIDES", {"get_inventory_statistics": 4.0})
     client = MagicMock()
     client.list_tags = AsyncMock(return_value=[{"id": "records", "name": "Records"}])
     entries = [{"id": str(i), "name": f"Record {i}"} for i in range(1000)]
@@ -313,9 +313,7 @@ async def test_long_purchase_price_scan_has_own_deadline(monkeypatch: pytest.Mon
     orchestrator = ChatOrchestrator(session=session, executor=ToolExecutor(client))
     calls = [
         ToolCall(id="regular", name="get_statistics", arguments={}),
-        ToolCall(
-            id="scan", name="get_purchase_price_statistics", arguments={"tag_name": "Records", "unpriced_limit": 0}
-        ),
+        ToolCall(id="scan", name="get_inventory_statistics", arguments={"tag_name": "Records", "unpriced_limit": 0}),
     ]
     events = [event async for event in orchestrator._execute_tools_parallel(calls, "token")]
     results = [event.data["result"] for event in events if event.type == ChatEventType.TOOL_RESULT]
@@ -337,7 +335,7 @@ async def test_chat_price_scan_of_overlapping_tags(monkeypatch: pytest.MonkeyPat
 
     monkeypatch.setattr(orchestration, "TOOL_EXECUTION_TIMEOUT", 0.05)
     monkeypatch.setattr(
-        orchestration, "TOOL_EXECUTION_TIMEOUT_OVERRIDES", {"get_purchase_price_statistics": 1.0 if failure else 4.0}
+        orchestration, "TOOL_EXECUTION_TIMEOUT_OVERRIDES", {"get_inventory_statistics": 1.0 if failure else 4.0}
     )
     client = MagicMock()
     client.list_tags = AsyncMock(return_value=[{"id": "a", "name": "Records"}, {"id": "b", "name": "Collection"}])
@@ -368,7 +366,7 @@ async def test_chat_price_scan_of_overlapping_tags(monkeypatch: pytest.MonkeyPat
                 index=0,
                 id="price-scan",
                 function=SimpleNamespace(
-                    name="get_purchase_price_statistics",
+                    name="get_inventory_statistics",
                     arguments=json.dumps({"tag_names": ["Records", "Collection"], "unpriced_limit": 0}),
                 ),
             )
