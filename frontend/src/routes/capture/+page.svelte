@@ -58,6 +58,7 @@
 		if (!disposed) emptyCard?.focus();
 	}
 	let pendingBatches = $state(0);
+	let pickerTarget: string | null = null;
 	let fileInput = $state<HTMLInputElement>();
 	let cameraInput = $state<HTMLInputElement>();
 
@@ -224,7 +225,6 @@
 	// ==========================================================================
 
 	type FileOptions = {
-		targetFile?: File;
 		cameraSignal?: AbortSignal;
 		cardId?: string;
 	};
@@ -244,7 +244,7 @@
 	 */
 	async function processFiles(
 		files: File[],
-		{ targetFile, cameraSignal, cardId }: FileOptions
+		{ cameraSignal, cardId }: FileOptions
 	): Promise<string | undefined> {
 		let rejection: string | undefined;
 		const scope = JSON.stringify(captureSessionScope());
@@ -258,10 +258,8 @@
 			workflow.state.locationId === locationId &&
 			workflow.analysisAttemptId === attemptId &&
 			['idle', 'capturing'].includes(workflow.state.status) &&
-			(targetFile
-				? workflow.state.images.some((image) => image.file === targetFile)
-				: !!cardId &&
-					(cardId === emptyId || workflow.state.images.some((image) => image.cardId === cardId)));
+			!!cardId &&
+			(cardId === emptyId || workflow.state.images.some((image) => image.cardId === cardId));
 		for (const file of files) {
 			let validated: File;
 			try {
@@ -284,9 +282,7 @@
 			}
 			if (cameraSignal) acceptedPhotos.set(file, validated);
 			const previewUrl = createTrackedObjectUrl(validated);
-			const currentIndex = current.findIndex((image) =>
-				targetFile ? image.file === targetFile : image.cardId === cardId
-			);
+			const currentIndex = current.findIndex((image) => image.cardId === cardId);
 			if (currentIndex >= 0) {
 				workflow.addAdditionalImages(currentIndex, [validated], [previewUrl]);
 			} else {
@@ -308,15 +304,17 @@
 		const input = e.target as HTMLInputElement;
 		const files = Array.from(input.files ?? []);
 		input.value = '';
-		if (emptyId) void acceptFiles(files, { cardId: emptyId });
+		const id = input === fileInput ? (pickerTarget ?? emptyId) : emptyId;
+		pickerTarget = null;
+		if (id) void acceptFiles(files, { cardId: id });
 	}
 
 	function handleAdditionalImageSelect(imageIndex: number, e: Event) {
 		const input = e.target as HTMLInputElement;
 		const files = Array.from(input.files ?? []);
 		input.value = '';
-		const targetFile = images[imageIndex]?.file;
-		if (targetFile) void acceptFiles(files, { targetFile });
+		const cardId = images[imageIndex]?.cardId;
+		if (cardId) void acceptFiles(files, { cardId });
 	}
 
 	/** Keep ordinary text paste intact; validate clipboard photos through the same path. */
@@ -327,8 +325,8 @@
 			.filter((file): file is File => file !== null);
 		if (!files.length) return;
 		e.preventDefault();
-		const targetFile = images[imageIndex]?.file;
-		if (targetFile) void acceptFiles(files, { targetFile });
+		const cardId = images[imageIndex]?.cardId;
+		if (cardId) void acceptFiles(files, { cardId });
 	}
 
 	// ==========================================================================
@@ -339,14 +337,14 @@
 	 * The photo list the open in-page camera adds to: the main list, or the additional photos of
 	 * one image. Mobile browsers open their camera app from the capture inputs instead.
 	 */
-	let cameraTarget = $state<{ file?: File; cardId?: string } | null>(null);
+	let cameraTarget = $state<{ cardId: string } | null>(null);
 
 	function openCamera(imageIndex?: number) {
 		if (shouldUseInPageCamera()) {
-			const file = imageIndex === undefined ? undefined : images[imageIndex]?.file;
-			if (imageIndex !== undefined && !file) return;
+			const cardId = imageIndex === undefined ? emptyId : images[imageIndex]?.cardId;
+			if (!cardId) return;
 			if (totalImageCount >= maxImages) showToast(`Maximum ${maxImages} images allowed`, 'warning');
-			else cameraTarget = { file, cardId: file ? undefined : (emptyId ?? undefined) };
+			else cameraTarget = { cardId };
 		} else if (imageIndex === undefined) {
 			cameraInput?.click();
 		} else {
@@ -383,10 +381,11 @@
 	}
 
 	function chooseFileInsteadOfCamera() {
-		const file = cameraTarget?.file;
+		const id = cameraTarget?.cardId;
 		cameraTarget = null;
-		if (!file) fileInput?.click();
-		else additionalImageInputs[images.findIndex((image) => image.file === file)]?.click();
+		if (!id) return;
+		pickerTarget = id;
+		fileInput?.click();
 	}
 
 	// ==========================================================================
@@ -720,8 +719,12 @@
 						<Button variant="secondary" onclick={() => openCamera()}
 							><Camera size={20} />Camera</Button
 						>
-						<Button variant="secondary" onclick={() => fileInput?.click()}
-							><Upload size={20} />Upload</Button
+						<Button
+							variant="secondary"
+							onclick={() => {
+								pickerTarget = emptyId;
+								fileInput?.click();
+							}}><Upload size={20} />Upload</Button
 						>
 					</div>
 					<p class="mt-3 text-caption text-neutral-400">Add one or more photos of this item.</p>
@@ -899,6 +902,7 @@
 
 								<button
 									type="button"
+									disabled={isAnalyzing || status === 'partial_analysis'}
 									class="min-h-touch text-caption text-neutral-400 hover:text-error-400"
 									onclick={() => {
 										if (image.additionalFiles?.length) {
@@ -1027,7 +1031,10 @@
 			<Button
 				variant="primary"
 				full
-				disabled={images.length === 0 || isStartingAnalysis || pendingBatches > 0}
+				disabled={status === 'partial_analysis' ||
+					images.length === 0 ||
+					isStartingAnalysis ||
+					pendingBatches > 0}
 				onclick={startAnalysis}
 			>
 				{#if isStartingAnalysis}
@@ -1051,7 +1058,6 @@
 		remaining={maxImages - totalImageCount}
 		onCapture={(file, signal) =>
 			acceptFiles([file], {
-				targetFile: cameraTarget?.file,
 				cardId: cameraTarget?.cardId,
 				cameraSignal: signal,
 			})}

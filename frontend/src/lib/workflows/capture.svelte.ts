@@ -121,8 +121,16 @@ export class CaptureService {
 		for (const image of this.images) {
 			const last = cards.at(-1);
 			if (last && image.cardId && last.cardId === image.cardId) {
-				last.additionalFiles = [...(last.additionalFiles ?? []), image.file];
-				last.additionalDataUrls = [...(last.additionalDataUrls ?? []), image.dataUrl];
+				last.additionalFiles = [
+					...(last.additionalFiles ?? []),
+					image.file,
+					...(image.additionalFiles ?? []),
+				];
+				last.additionalDataUrls = [
+					...(last.additionalDataUrls ?? []),
+					image.dataUrl,
+					...(image.additionalDataUrls ?? []),
+				];
 			} else cards.push({ ...image });
 		}
 		this.images = cards;

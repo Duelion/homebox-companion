@@ -101,6 +101,7 @@ test('separate mode retries just the failed view and keeps the description', asy
 	await page.getByText('Separate into multiple items', { exact: true }).click();
 	await page.getByPlaceholder(/Optional: describe/).fill('garage tools');
 	await page.getByRole('button', { name: 'Analyze with AI' }).click();
+	await expect(page.getByRole('button', { name: 'Analyze with AI' })).toBeDisabled();
 	await page.getByRole('button', { name: 'Retry Failed Images' }).click();
 	await expect(page).toHaveURL(/\/review$/);
 	expect(names.filter((n) => n.endsWith('1.jpg'))).toHaveLength(1);
@@ -159,7 +160,13 @@ test('independent source after removing the middle failure and reloading', async
 		.locator('input[type=file]')
 		.first()
 		.setInputFiles(
-			['a', 'b', 'c'].map((name) => ({ name: name + '.jpg', mimeType: 'image/jpeg', buffer }))
+			await Promise.all(
+				['a', 'b', 'c'].map(async (name) => ({
+					name: name + '.jpg',
+					mimeType: 'image/jpeg',
+					buffer: name === 'c' ? await readFile(photos[1]) : buffer,
+				}))
+			)
 		);
 	await expect(page.getByText('Image Count: 3')).toBeVisible();
 	await page.getByRole('button', { name: 'Expand options' }).click();
@@ -168,7 +175,8 @@ test('independent source after removing the middle failure and reloading', async
 	await page.getByRole('button', { name: 'Remove Failed', exact: true }).click();
 	await page.getByRole('button', { name: 'Confirm', exact: true }).click();
 	const item = page.getByLabel('Name', { exact: true });
-	const expected = await item.inputValue();
+	const expected = 'c';
+	await expect(item).toHaveValue(expected);
 	await item.fill('Edited');
 	await expect(page.getByRole('status').filter({ hasText: /^Saved$/ })).toBeVisible();
 	await page.reload();
@@ -180,4 +188,22 @@ test('independent source after removing the middle failure and reloading', async
 	await expect(item).toHaveValue('Corrected');
 	expect(corrected).toContain('filename="' + expected + '.jpg"');
 	expect(corrected).not.toContain('additional_images');
+});
+
+test('Back to Capture regroups independent views before editing and reanalysis', async ({
+	page,
+	api,
+}) => {
+	api.on('POST', '/api/tools/vision/detect', () => json(detectedItems(['Desk'])));
+	await selectLocation(page);
+	await choose(page, 'Upload');
+	await page.getByRole('button', { name: 'Expand options' }).click();
+	await page.getByText('Separate into multiple items', { exact: true }).click();
+	await analyzePhotos(page);
+	await page.getByRole('link', { name: 'Back to Capture' }).click();
+	await expect(page.getByText('Image Count: 2')).toBeVisible();
+	await expect(page.getByAltText('Captured 2', { exact: true })).toHaveCount(0);
+	await page.reload();
+	await page.getByRole('button', { name: 'Resume Session' }).click();
+	await expect(page.getByText('Image Count: 2')).toBeVisible();
 });

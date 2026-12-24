@@ -265,12 +265,20 @@
 	async function handleAiCorrection(correctionPrompt: string) {
 		if (!editedItem) return;
 		const reviewedItemId = currentItem?.reviewId;
+		const sources = [...allImages];
 		const corrected = await editor.correct(
 			editedItem,
 			editedItem.originalFile,
 			correctionPrompt,
-			() => workflow.currentItem?.reviewId === reviewedItemId,
+			() =>
+				workflow.currentItem?.reviewId === reviewedItemId &&
+				sources.length === allImages.length &&
+				sources.every((file, i) => allImages[i] === file),
 			(updates, siblings) => {
+				if (workflow.isEditingFailedItem && siblings.length)
+					throw new Error(
+						'A failed submission can only be corrected to one item. Please request a single item.'
+					);
 				workflow.applyCorrection(updates, siblings, reviewedItemId);
 			},
 			() => editedItem?.tag_ids

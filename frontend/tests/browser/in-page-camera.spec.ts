@@ -278,3 +278,25 @@ test('mobile browsers keep opening the device camera from the capture input @mob
 	await expect(cameraDialog(page)).toHaveCount(0);
 	expect(await page.evaluate(() => (window as unknown as CameraWindow).cameraRequests)).toEqual([]);
 });
+
+test('camera fallback after a successful shot keeps the same card', async ({ page }) => {
+	await fakeCamera(page, { cameras: 2 });
+	await selectLocation(page);
+	await cameraButton(page).click();
+	const dialog = cameraDialog(page);
+	await dialog.getByRole('button', { name: 'Take photo' }).click();
+	await expect(dialog.getByRole('img', { name: 'Photo taken 1', exact: true })).toBeVisible();
+	await page.evaluate(() => {
+		Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+			configurable: true,
+			value: async () => {
+				throw new DOMException('Denied', 'NotAllowedError');
+			},
+		});
+	});
+	await dialog.getByRole('button', { name: 'Switch camera' }).click();
+	const chooser = page.waitForEvent('filechooser');
+	await dialog.getByRole('button', { name: 'Choose a photo instead' }).click();
+	await (await chooser).setFiles('../tests/assets/single_item_multi_image_2.jpg');
+	await expect(page.getByText('Image Count: 2')).toBeVisible();
+});

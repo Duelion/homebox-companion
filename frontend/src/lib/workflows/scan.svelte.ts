@@ -374,6 +374,7 @@ class ScanWorkflow {
 	/** Start image analysis - coordinates with AnalysisService */
 	async startAnalysis(): Promise<void> {
 		log.info('ScanWorkflow.startAnalysis() called');
+		if (this._status === 'partial_analysis') return;
 
 		// Prevent starting a new analysis if one is already in progress
 		if (this._status === 'analyzing') {
@@ -526,6 +527,7 @@ class ScanWorkflow {
 		if (itemCount === 0) {
 			log.warn('No items to review, returning to capture');
 			this._error = 'No items were successfully detected';
+			this.captureService.restoreCards();
 			this._status = 'capturing';
 			return;
 		}
@@ -605,7 +607,7 @@ class ScanWorkflow {
 			this.retryStartStatuses = null;
 			// If we had some successful items before cancellation, go to partial_analysis
 			// Otherwise go back to capturing
-			if (this.reviewService.detectedItems.length > 0) {
+			if (wasRetry) {
 				this._status = 'partial_analysis';
 			} else {
 				this._status = 'capturing';
@@ -750,6 +752,7 @@ class ScanWorkflow {
 
 	/** Return to capture mode from review */
 	async backToCapture(): Promise<void> {
+		this.captureService.restoreCards();
 		this._status = 'capturing';
 		this.reviewService.reset();
 		this._error = null;
@@ -766,7 +769,7 @@ class ScanWorkflow {
 	async removeConfirmedItem(index: number): Promise<void> {
 		this.reviewService.removeConfirmedItem(index);
 		if (!this.reviewService.hasConfirmedItems) {
-			this._status = 'capturing';
+			return this.backToCapture();
 		}
 
 		// Persist after removal
@@ -1075,7 +1078,7 @@ class ScanWorkflow {
 			if (session.submission) this.submissionService.restore(session.submission);
 
 			if (session.status === 'analyzing') {
-				// If crashed during analysis, go back to capturing
+				this.captureService.restoreCards();
 				this._status = 'capturing';
 			} else if (session.status === 'submitting') {
 				// No request is running after recovery. Show the saved row outcomes.
