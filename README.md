@@ -514,7 +514,7 @@ Customize how AI formats detected item fields. Set via environment variables or 
 
 ## Security
 
-[Report a vulnerability privately](https://github.com/Duelion/homebox-companion/security/advisories/new). Please keep security details out of public issues and discussions. See our [security policy](SECURITY.md) for supported versions and what to include.
+[Report a vulnerability privately](https://github.com/Duelion/homebox-companion/security/advisories/new). Please keep security details out of public issues and discussions.
 
 ## Development
 
