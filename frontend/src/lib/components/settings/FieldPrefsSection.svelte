@@ -48,7 +48,7 @@
 	);
 </script>
 
-<section class="card space-y-4">
+<section class="space-y-4 card">
 	<h2 class="flex items-center gap-2 text-body-lg font-semibold text-neutral-100">
 		<SlidersHorizontal class="text-primary-400" size={20} strokeWidth={1.5} />
 		Configure AI Output
@@ -61,7 +61,7 @@
 	{#if service.isLoading.fieldPrefs}
 		<div class="flex items-center gap-2 px-4 py-3 text-neutral-400">
 			<div
-				class="animate-spin rounded-full border-2 border-current border-t-transparent size-5"
+				class="size-5 animate-spin rounded-full border-2 border-current border-t-transparent"
 			></div>
 			<span>Loading preferences...</span>
 		</div>
@@ -103,9 +103,9 @@
 						<div class="flex items-center justify-between">
 							<div class="flex items-center gap-2">
 								<Languages class="text-primary-400" size={20} strokeWidth={1.5} />
-								<label for="output_language" class="font-semibold text-neutral-100"
-									>Output Language</label
-								>
+								<label for="output_language" class="font-semibold text-neutral-100">
+									Output Language
+								</label>
 							</div>
 							{#if service.fieldPrefs.output_language}
 								<button
@@ -188,9 +188,9 @@
 						<div class="flex items-center justify-between">
 							<div class="flex items-center gap-2">
 								<FileText class="text-primary-400" size={20} strokeWidth={1.5} />
-								<label for="naming_examples" class="font-semibold text-neutral-100"
-									>Naming Examples</label
-								>
+								<label for="naming_examples" class="font-semibold text-neutral-100">
+									Naming Examples
+								</label>
 							</div>
 							{#if service.fieldPrefs.naming_examples}
 								<button
@@ -373,7 +373,7 @@
 												</button>
 												<button
 													type="button"
-													class="btn-icon-touch hover:text-error-400 text-neutral-400"
+													class="btn-icon-touch text-neutral-400 hover:text-error-400"
 													title="Remove field"
 													onclick={() => {
 														service.removeCustomField(i);
@@ -431,7 +431,7 @@
 			>
 				{#if service.isLoading.promptPreview}
 					<div
-						class="animate-spin rounded-full border-2 border-current border-t-transparent size-5"
+						class="size-5 animate-spin rounded-full border-2 border-current border-t-transparent"
 					></div>
 					<span>Generating preview...</span>
 				{:else}
@@ -460,7 +460,7 @@
 					</div>
 					<div class="overflow-hidden rounded-xl border border-neutral-700 bg-neutral-950">
 						<pre
-							class="max-h-80 whitespace-pre-wrap wrap-break-word p-4 font-mono text-caption text-neutral-400 overflow-auto">{service.promptPreview}</pre>
+							class="max-h-80 overflow-auto p-4 font-mono text-caption wrap-break-word whitespace-pre-wrap text-neutral-400">{service.promptPreview}</pre>
 					</div>
 					<p class="text-caption text-neutral-500">
 						This is what the AI will see when analyzing your images. Tags shown are examples; actual
@@ -482,11 +482,11 @@
 			>
 				{#if service.saveState === 'saving'}
 					<div
-						class="animate-spin rounded-full border-2 border-neutral-100/30 border-t-neutral-100 size-5"
+						class="size-5 animate-spin rounded-full border-2 border-neutral-100/30 border-t-neutral-100"
 					></div>
 					<span>Saving...</span>
 				{:else if service.saveState === 'success'}
-					<div class="flex items-center justify-center rounded-full bg-success-500/20 size-8">
+					<div class="flex size-8 items-center justify-center rounded-full bg-success-500/20">
 						<Check class="text-success-500" size={20} strokeWidth={2.5} />
 					</div>
 					<span>Saved!</span>
@@ -511,5 +511,5 @@
 	{/snippet}
 
 	<pre
-		class="whitespace-pre-wrap wrap-break-word font-mono text-body-sm leading-relaxed text-neutral-400">{service.promptPreview}</pre>
+		class="font-mono text-body-sm leading-relaxed wrap-break-word whitespace-pre-wrap text-neutral-400">{service.promptPreview}</pre>
 </FullscreenPanel>

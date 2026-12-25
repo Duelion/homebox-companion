@@ -271,7 +271,7 @@
 	}
 </script>
 
-<section class="card space-y-4">
+<section class="space-y-4 card">
 	<div class="flex items-center justify-between">
 		<h2 class="flex items-center gap-2 text-body-lg font-semibold text-neutral-100">
 			<FlaskConical class="text-primary-400" size={20} strokeWidth={1.5} />
@@ -286,7 +286,7 @@
 	{#if sectionError}
 		<div
 			role="alert"
-			class="text-error-400 rounded-lg border border-error-500/30 bg-error-500/10 p-3 text-body-sm"
+			class="rounded-lg border border-error-500/30 bg-error-500/10 p-3 text-body-sm text-error-400"
 		>
 			{sectionError}
 		</div>
@@ -295,8 +295,8 @@
 	{#if testResult}
 		<div
 			class="rounded-lg border p-3 text-body-sm {testResult.success
-				? 'text-success-400 border-success-500/30 bg-success-500/10'
-				: 'text-error-400 border-error-500/30 bg-error-500/10'}"
+				? 'border-success-500/30 bg-success-500/10 text-success-400'
+				: 'border-error-500/30 bg-error-500/10 text-error-400'}"
 		>
 			{testResult.message}
 		</div>
@@ -305,7 +305,7 @@
 	{#if loading}
 		<div class="flex items-center justify-center py-8">
 			<div
-				class="animate-spin rounded-full border-2 border-primary-500 border-t-transparent size-6"
+				class="size-6 animate-spin rounded-full border-2 border-primary-500 border-t-transparent"
 			></div>
 		</div>
 	{:else if profiles.length === 0}
@@ -362,7 +362,7 @@
 						>
 							{#if testingProfile === profile.name}
 								<div
-									class="animate-spin rounded-full border-2 border-primary-500 border-t-transparent size-4"
+									class="size-4 animate-spin rounded-full border-2 border-primary-500 border-t-transparent"
 								></div>
 							{:else}
 								<Zap size={16} strokeWidth={2} />
@@ -418,7 +418,7 @@
 				bind:this={formErrorElement}
 				role="alert"
 				tabindex="-1"
-				class="text-error-400 rounded-lg border border-error-500/30 bg-error-500/10 p-3 text-body-sm"
+				class="rounded-lg border border-error-500/30 bg-error-500/10 p-3 text-body-sm text-error-400"
 			>
 				{formError}
 			</div>
@@ -470,27 +470,27 @@
 				class="input-sm"
 			/>
 
-			<label class="flex min-h-touch items-center gap-2 text-body-sm text-neutral-300"
-				><input
+			<label class="flex min-h-touch items-center gap-2 text-body-sm text-neutral-300">
+				<input
 					type="checkbox"
 					bind:checked={clearKey}
 					onchange={() => {
 						formApiKey = '';
 						inheritKey = false;
 					}}
-				/> Clear API key and disable inheritance</label
-			>
+				/> Clear API key and disable inheritance
+			</label>
 			{#if editingProfile?.key_cleared || editingProfile?.has_api_key}
-				<label class="flex min-h-touch items-center gap-2 text-body-sm"
-					><input
+				<label class="flex min-h-touch items-center gap-2 text-body-sm">
+					<input
 						type="checkbox"
 						bind:checked={inheritKey}
 						onchange={() => {
 							clearKey = false;
 							formApiKey = '';
 						}}
-					/> Use inherited API key</label
-				>
+					/> Use inherited API key
+				</label>
 			{/if}
 			{#if editingProfile && !clearKey && !inheritKey}<p class="text-caption text-neutral-400">
 					{editingProfile.key_cleared
@@ -536,8 +536,10 @@
 					onclick={() => {
 						keepLegacy = false;
 						resetResult();
-					}}>Remove legacy setting</button
+					}}
 				>
+					Remove legacy setting
+				</button>
 			</p>{/if}
 		<InferenceOptions
 			{legacy}
@@ -584,8 +586,9 @@
 						editingProfile?.model} at {confirmation.to || confirmation.model}?
 				</p>
 				<div class="flex flex-wrap gap-2">
-					<Button type="button" variant="ghost" onclick={() => (confirmation = null)}>Cancel</Button
-					>
+					<Button type="button" variant="ghost" onclick={() => (confirmation = null)}>
+						Cancel
+					</Button>
 					<Button
 						type="button"
 						variant="secondary"
@@ -594,11 +597,13 @@
 							inheritKey = false;
 							formApiKey = '';
 							confirmation = null;
-						}}>Clear API key</Button
+						}}
 					>
-					<Button type="button" onclick={() => handleSave(confirmation?.test, true)}
-						>Continue</Button
-					>
+						Clear API key
+					</Button>
+					<Button type="button" onclick={() => handleSave(confirmation?.test, true)}>
+						Continue
+					</Button>
 				</div>
 			</div>
 		{:else}
@@ -607,8 +612,10 @@
 					variant="secondary"
 					type="button"
 					disabled={saving || !valid || !formModel.trim()}
-					onclick={() => handleSave(true)}>{saving && testingDraft ? 'Testing…' : 'Test'}</Button
+					onclick={() => handleSave(true)}
 				>
+					{saving && testingDraft ? 'Testing…' : 'Test'}
+				</Button>
 				<Button variant="ghost" full onclick={closeModal} type="button">Cancel</Button>
 				<Button variant="primary" full type="submit" disabled={saving || !valid}>
 					{saving && !testingDraft ? 'Saving...' : 'Save'}

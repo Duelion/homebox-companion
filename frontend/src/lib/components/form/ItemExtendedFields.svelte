@@ -64,9 +64,9 @@
 		<ChevronDown class="transition-transform {expanded ? 'rotate-180' : ''}" size={16} />
 		<span>Extended Fields</span>
 		{#if hasData}
-			<span class="rounded bg-primary-500/20 px-1.5 py-0.5 text-caption text-primary-300"
-				>Has data</span
-			>
+			<span class="rounded bg-primary-500/20 px-1.5 py-0.5 text-caption text-primary-300">
+				Has data
+			</span>
 		{/if}
 	</button>
 

@@ -25,7 +25,7 @@
 		{/if}
 		<!-- Step circle -->
 		<span
-			class="flex items-center justify-center rounded-full text-body-sm font-semibold shadow-sm transition-all duration-300 size-10 {step ===
+			class="flex size-10 items-center justify-center rounded-full text-body-sm font-semibold shadow-sm transition-all duration-300 {step ===
 			currentStep
 				? 'bg-primary-600 text-neutral-100 ring-4 ring-primary-500/20'
 				: step < currentStep

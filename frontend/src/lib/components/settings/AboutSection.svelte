@@ -17,7 +17,7 @@
 	const detailsId = $props.id();
 </script>
 
-<section class="card space-y-4">
+<section class="space-y-4 card">
 	<h2 class="flex items-center gap-2 text-body-lg font-semibold text-neutral-100">
 		<Info class="text-primary-400" size={20} strokeWidth={1.5} />
 		About
@@ -56,7 +56,7 @@
 			>
 				{#if service.isLoading.updateCheck}
 					<div
-						class="animate-spin rounded-full border-2 border-current border-t-transparent size-3"
+						class="size-3 animate-spin rounded-full border-2 border-current border-t-transparent"
 					></div>
 				{:else}
 					<RefreshCw size={12} strokeWidth={2} />
@@ -148,14 +148,14 @@
 				<!-- Image Quality -->
 				<div class="flex items-center justify-between border-t border-neutral-800 py-2">
 					<span class="text-neutral-400">Image Quality</span>
-					<span class="font-mono text-body-sm capitalize text-neutral-100"
-						>{service.config.image_quality}</span
-					>
+					<span class="font-mono text-body-sm text-neutral-100 capitalize">
+						{service.config.image_quality}
+					</span>
 				</div>
 			{:else if service.isLoading.config}
 				<div class="flex items-center justify-center py-4">
 					<div
-						class="animate-spin rounded-full border-2 border-primary-500 border-t-transparent size-5"
+						class="size-5 animate-spin rounded-full border-2 border-primary-500 border-t-transparent"
 					></div>
 				</div>
 			{/if}

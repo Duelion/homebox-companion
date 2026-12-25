@@ -53,7 +53,7 @@
 	<FileText class={className} strokeWidth={1.5} />
 {/snippet}
 
-<section class="card space-y-4">
+<section class="space-y-4 card">
 	<h2 class="flex items-center gap-2 text-body-lg font-semibold text-neutral-100">
 		{@render logsIcon('h-5 w-5 text-primary-400')}
 		Logs & Debugging
@@ -131,7 +131,7 @@
 				hasFullscreen={true}
 			>
 				{#snippet icon()}
-					<Monitor class="text-neutral-400 size-4" size={16} strokeWidth={1.5} />
+					<Monitor class="size-4 text-neutral-400" size={16} strokeWidth={1.5} />
 				{/snippet}
 				<LogViewer source={{ type: 'frontend', entries: service.frontendLogs }} />
 				{#snippet fullscreenContent()}
@@ -156,7 +156,7 @@
 				hasFullscreen={true}
 			>
 				{#snippet icon()}
-					<MessageSquare class="text-neutral-400 size-4" size={16} strokeWidth={1.5} />
+					<MessageSquare class="size-4 text-neutral-400" size={16} strokeWidth={1.5} />
 				{/snippet}
 				<LogViewer source={{ type: 'json', data: chatStore.messages }} />
 				{#snippet fullscreenContent()}
@@ -186,7 +186,7 @@
 				hasFullscreen={true}
 			>
 				{#snippet icon()}
-					<Code class="text-neutral-400 size-4" size={16} strokeWidth={1.5} />
+					<Code class="size-4 text-neutral-400" size={16} strokeWidth={1.5} />
 				{/snippet}
 				{#if service.llmDebugLog}
 					<LogViewer source={{ type: 'backend', logs: service.llmDebugLog.logs }} />

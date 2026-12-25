@@ -27,7 +27,7 @@
 
 <!-- Mobile only - hidden on tablet/desktop -->
 <nav
-	class="glass pb-safe fixed bottom-0 z-50 border-t border-neutral-700 md:hidden inset-x-0"
+	class="fixed inset-x-0 bottom-0 z-50 border-t border-neutral-700 glass pb-safe md:hidden"
 	style="view-transition-name: bottom-nav; transform: translateZ(0); -webkit-transform: translateZ(0);"
 	aria-label="Main navigation"
 >
@@ -47,7 +47,7 @@
 							onclick={() => handleDisabledNavClick(item)}
 							class="relative flex w-full cursor-not-allowed flex-col items-center justify-center gap-1 rounded-xl px-3 py-2 text-neutral-600"
 						>
-							<span class="flex items-center justify-center size-6">
+							<span class="flex size-6 items-center justify-center">
 								<NavIcon icon={item.icon} />
 							</span>
 							<span class="text-caption font-medium">{item.label}</span>
@@ -63,7 +63,7 @@
 								? 'bg-primary-500/10 text-primary-500'
 								: 'text-neutral-400 hover:bg-neutral-700/50 hover:text-neutral-200'}"
 						>
-							<span class="flex items-center justify-center size-6">
+							<span class="flex size-6 items-center justify-center">
 								<NavIcon icon={item.icon} />
 							</span>
 							<span class="text-caption font-medium">{item.label}</span>

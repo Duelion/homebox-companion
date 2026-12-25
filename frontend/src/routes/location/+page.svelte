@@ -572,8 +572,8 @@
 			<!-- SELECTION STATE -->
 
 			<div class="mb-1 flex flex-wrap items-center justify-between gap-x-2 text-caption">
-				<span role="status" class="text-neutral-400"
-					>{failed
+				<span role="status" class="text-neutral-400">
+					{failed
 						? 'Recursive totals unavailable'
 						: ready
 							? 'Recursive totals'
@@ -581,19 +581,20 @@
 								? 'Direct quantities unavailable'
 								: loadingDirect
 									? 'Loading counts…'
-									: 'Direct quantities'}</span
-				>
+									: 'Direct quantities'}
+				</span>
 				<button
 					type="button"
 					class="min-h-touch font-medium text-primary-400 hover:underline"
 					disabled={calculating}
 					onclick={calculate}
-					>{calculating
+				>
+					{calculating
 						? 'Calculating…'
 						: ready
 							? 'Show direct quantities'
-							: 'Calculate recursive totals'}</button
-				>
+							: 'Calculate recursive totals'}
+				</button>
 			</div>
 			<!-- Search box with elevated style and QR scan button -->
 			<div class="mb-4 flex gap-2">
@@ -605,7 +606,7 @@
 						type="text"
 						placeholder="Search all locations..."
 						bind:value={searchQuery}
-						class="h-12 w-full rounded-xl border border-neutral-600 bg-neutral-800 pl-11 pr-10 text-neutral-100 transition-all placeholder:text-neutral-500 focus:border-primary-500 focus:outline-hidden focus:ring-2 focus:ring-primary-500/50"
+						class="h-12 w-full rounded-xl border border-neutral-600 bg-neutral-800 pr-10 pl-11 text-neutral-100 transition-all placeholder:text-neutral-500 focus:border-primary-500 focus:ring-2 focus:ring-primary-500/50 focus:outline-hidden"
 					/>
 					{#if searchQuery}
 						<button
@@ -624,12 +625,12 @@
 					type="button"
 					onclick={openQrScanner}
 					disabled={isProcessingQr}
-					class="flex items-center justify-center rounded-xl border border-neutral-600 bg-neutral-800 text-neutral-400 transition-all hover:border-primary-500/50 hover:bg-primary-500/5 hover:text-primary-400 disabled:opacity-50 size-12"
+					class="flex size-12 items-center justify-center rounded-xl border border-neutral-600 bg-neutral-800 text-neutral-400 transition-all hover:border-primary-500/50 hover:bg-primary-500/5 hover:text-primary-400 disabled:opacity-50"
 					title="Scan QR Code"
 				>
 					{#if isProcessingQr}
 						<div
-							class="animate-spin rounded-full border-2 border-current border-t-transparent size-5"
+							class="size-5 animate-spin rounded-full border-2 border-current border-t-transparent"
 						></div>
 					{:else}
 						<QrCode size={20} strokeWidth={1.5} />
@@ -674,10 +675,10 @@
 										</p>
 									{/if}
 								</div>
-								<span class="text-right text-body-sm text-neutral-400"
-									>{quantityLabel(item.location.id)}</span
-								></button
-							>
+								<span class="text-right text-body-sm text-neutral-400">
+									{quantityLabel(item.location.id)}
+								</span>
+							</button>
 						{/each}
 					{/if}
 				</div>
@@ -688,7 +689,7 @@
 					<div class="mb-4 flex items-center gap-1 overflow-x-auto pb-2 text-body-sm">
 						<button
 							type="button"
-							class="flex items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-200"
+							class="flex items-center gap-1 rounded-lg px-2 py-1 whitespace-nowrap text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-200"
 							onclick={() => locationNavigator.navigateToPath(-1)}
 						>
 							<Home size={16} strokeWidth={1.5} />
@@ -700,7 +701,7 @@
 							<ChevronRight class="shrink-0 text-neutral-600" size={16} strokeWidth={1.5} />
 							<button
 								type="button"
-								class="whitespace-nowrap rounded-lg px-2 py-1 text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-200"
+								class="rounded-lg px-2 py-1 whitespace-nowrap text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-200"
 								onclick={() => locationNavigator.navigateToPath(index)}
 							>
 								{pathItem.name}
@@ -743,12 +744,12 @@
 
 				<!-- Sublocations section -->
 				{#if locationStore.currentLevel.length > 0 && locationStore.path.length > 0}
-					<div class="flex items-center gap-2 my-2">
+					<div class="my-2 flex items-center gap-2">
 						<div class="flex items-center gap-1.5 text-neutral-500">
 							<FolderOpen size={16} strokeWidth={1.5} />
-							<span class="text-body-sm font-medium"
-								>Inside {locationStore.path[locationStore.path.length - 1].name}</span
-							>
+							<span class="text-body-sm font-medium">
+								Inside {locationStore.path[locationStore.path.length - 1].name}
+							</span>
 						</div>
 						<div class="h-px flex-1 bg-neutral-800"></div>
 					</div>
@@ -784,13 +785,13 @@
 									</p>
 								{/if}
 							</div>
-							<span class="text-right text-body-sm text-neutral-400"
-								>{quantityLabel(location.id)}</span
-							>{#if location.children?.length}<ChevronRight
+							<span class="text-right text-body-sm text-neutral-400">
+								{quantityLabel(location.id)}
+							</span>{#if location.children?.length}<ChevronRight
 									size={16}
 									class="text-neutral-400"
-								/>{/if}</button
-						>
+								/>{/if}
+						</button>
 					{/each}
 
 					<!-- Create new location button (secondary style) -->

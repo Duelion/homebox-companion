@@ -467,7 +467,7 @@
 		event.preventDefault();
 		onClose();
 	}}
-	class="m-0 max-h-none max-w-none size-full backdrop:bg-transparent fixed inset-0 z-modal flex items-start justify-center overflow-y-auto bg-neutral-950/80 p-4 sm:p-8"
+	class="fixed inset-0 z-modal m-0 flex size-full max-h-none max-w-none items-start justify-center overflow-y-auto bg-neutral-950/80 p-4 backdrop:bg-transparent sm:p-8"
 >
 	<div
 		class="my-auto w-full max-w-lg rounded-2xl border border-neutral-700 bg-neutral-900 shadow-xl sm:my-8"
@@ -499,9 +499,9 @@
 		<!-- Image selector with larger thumbnails and labels -->
 		{#if images.length > 1}
 			<div class="border-b border-neutral-700/50 px-4 py-3">
-				<span class="mb-2 block text-caption font-medium text-neutral-400"
-					>Select source image:</span
-				>
+				<span class="mb-2 block text-caption font-medium text-neutral-400">
+					Select source image:
+				</span>
 				<div class="flex gap-3 overflow-x-auto pb-2">
 					{#each images as img, index (`${img.file.name}-${img.file.size}-${index}`)}
 						<button
@@ -510,12 +510,12 @@
 							onclick={() => loadImage(index)}
 						>
 							<div
-								class="overflow-hidden rounded-lg border-2 transition-all size-16 {selectedImageIndex ===
+								class="size-16 overflow-hidden rounded-lg border-2 transition-all {selectedImageIndex ===
 								index
 									? 'border-primary-500 ring-2 ring-primary-500/30'
 									: 'border-neutral-700 hover:border-neutral-600'}"
 							>
-								<img src={img.dataUrl} alt="Image {index + 1}" class="object-cover size-full" />
+								<img src={img.dataUrl} alt="Image {index + 1}" class="size-full object-cover" />
 							</div>
 							<span
 								class="text-caption {selectedImageIndex === index
@@ -538,9 +538,9 @@
 		{:else if imageError}
 			<div class="space-y-2 px-4 pt-4 text-center">
 				<p class="text-body-sm text-error-400" role="alert">{imageError}</p>
-				<Button variant="secondary" onclick={() => loadImage(selectedImageIndex)}
-					>Retry image</Button
-				>
+				<Button variant="secondary" onclick={() => loadImage(selectedImageIndex)}>
+					Retry image
+				</Button>
 			</div>
 		{/if}
 		<div class="flex touch-none items-center justify-center p-4">
@@ -548,7 +548,7 @@
 				bind:this={canvas}
 				width={canvasSize}
 				height={canvasSize}
-				class="max-w-full h-auto rounded-lg {isDragging ? 'cursor-grabbing' : 'cursor-grab'}"
+				class="h-auto max-w-full rounded-lg {isDragging ? 'cursor-grabbing' : 'cursor-grab'}"
 				onmousedown={handleMouseDown}
 				onmousemove={handleMouseMove}
 				onmouseup={handleMouseUp}

@@ -39,7 +39,7 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 <div
-	class="card-surface rounded-2xl transition-all duration-200 {variantClasses[
+	class="rounded-2xl card-surface transition-all duration-200 {variantClasses[
 		variant
 	]} {paddingClasses[padding]}"
 	{onclick}

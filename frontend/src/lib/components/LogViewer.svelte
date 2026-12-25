@@ -53,7 +53,7 @@
 	{#if source.type === 'json'}
 		<pre
 			bind:this={containerRef}
-			class="whitespace-pre-wrap break-all p-3 font-mono text-caption text-neutral-400 overflow-auto {maxHeight}">{JSON.stringify(
+			class="overflow-auto p-3 font-mono text-caption break-all whitespace-pre-wrap text-neutral-400 {maxHeight}">{JSON.stringify(
 				source.data,
 				null,
 				2
@@ -62,7 +62,7 @@
 		<!-- eslint-disable svelte/no-at-html-tags -- Colorized log output with escaped content -->
 		<pre
 			bind:this={containerRef}
-			class="whitespace-pre-wrap break-all p-3 font-mono text-caption text-neutral-400 overflow-auto {maxHeight}">{@html colorizedContent}</pre>
+			class="overflow-auto p-3 font-mono text-caption break-all whitespace-pre-wrap text-neutral-400 {maxHeight}">{@html colorizedContent}</pre>
 		<!-- eslint-enable svelte/no-at-html-tags -->
 	{/if}
 </div>

@@ -219,23 +219,26 @@
 					? 'bg-primary-500/20 text-primary-400'
 					: 'text-neutral-400 hover:bg-neutral-800'}"
 				aria-pressed={filter === choice}
-				onclick={() => changeFilter(choice)}>{choice}</button
+				onclick={() => changeFilter(choice)}
 			>
+				{choice}
+			</button>
 		{/each}
 	</div>
 	<div class="max-h-64 space-y-2 overflow-y-auto" bind:this={results}>
 		{#each matching as row (row.id)}
 			<button type="button" class="selectable-item" onclick={() => onSelectLocation(row)}>
 				<span
-					class="flex shrink-0 items-center justify-center rounded-lg bg-primary-500/10 text-primary-400 size-14"
-					><Folder size={24} /></span
+					class="flex size-14 shrink-0 items-center justify-center rounded-lg bg-primary-500/10 text-primary-400"
 				>
-				<span class="min-w-0 flex-1"
-					><span class="block truncate font-medium text-neutral-100">{row.name}</span>
-					<span class="block truncate text-body-sm text-neutral-400"
-						>{quantityLabel(row.id) || row.description}</span
-					></span
-				>
+					<Folder size={24} />
+				</span>
+				<span class="min-w-0 flex-1">
+					<span class="block truncate font-medium text-neutral-100">{row.name}</span>
+					<span class="block truncate text-body-sm text-neutral-400">
+						{quantityLabel(row.id) || row.description}
+					</span>
+				</span>
 			</button>
 		{/each}
 		{#if includeItems && isLoading}
@@ -254,8 +257,10 @@
 				{#if filter !== 'All'}<button
 						type="button"
 						class="min-h-touch text-primary-400"
-						onclick={() => changeFilter('All')}>Show all</button
-					>{/if}
+						onclick={() => changeFilter('All')}
+					>
+						Show all
+					</button>{/if}
 			</div>
 		{:else if includeItems}
 			{#each filteredItems as item (item.id)}
@@ -266,11 +271,11 @@
 					onclick={() => selectItem(item)}
 				>
 					<!-- Thumbnail -->
-					<div class="shrink-0 overflow-hidden rounded-lg bg-neutral-700 size-14">
+					<div class="size-14 shrink-0 overflow-hidden rounded-lg bg-neutral-700">
 						{#if thumbnailUrl}
-							<img src={thumbnailUrl} alt="" class="object-cover size-full" />
+							<img src={thumbnailUrl} alt="" class="size-full object-cover" />
 						{:else}
-							<div class="flex items-center justify-center size-full">
+							<div class="flex size-full items-center justify-center">
 								<Package class="text-neutral-400" size={28} strokeWidth={1} />
 							</div>
 						{/if}
@@ -286,7 +291,7 @@
 					</div>
 
 					{#if selectedItemId === item.id}
-						<div class="flex items-center justify-center text-primary-400 size-6">
+						<div class="flex size-6 items-center justify-center text-primary-400">
 							<Check class="text-primary-400" size={20} strokeWidth={2.5} />
 						</div>
 					{/if}

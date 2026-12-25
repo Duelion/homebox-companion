@@ -335,7 +335,7 @@
 		event.preventDefault();
 		handleClose();
 	}}
-	class="fixed inset-0 z-overlay m-0 flex max-h-none max-w-none flex-col overflow-y-auto bg-neutral-950 p-0 size-full"
+	class="fixed inset-0 z-overlay m-0 flex size-full max-h-none max-w-none flex-col overflow-y-auto bg-neutral-950 p-0"
 >
 	<input
 		bind:this={fileInput}
@@ -364,7 +364,7 @@
 		{#if cameraFailed}
 			<div class="max-w-sm p-6 text-center">
 				<div
-					class="mx-auto mb-4 flex items-center justify-center rounded-full bg-warning-500/20 size-16"
+					class="mx-auto mb-4 flex size-16 items-center justify-center rounded-full bg-warning-500/20"
 				>
 					<TriangleAlert class="text-warning-400" size={32} />
 				</div>
@@ -384,7 +384,7 @@
 					>
 						{#if isProcessingFile}
 							<div
-								class="animate-spin rounded-full border-2 border-neutral-100 border-t-transparent size-5"
+								class="size-5 animate-spin rounded-full border-2 border-neutral-100 border-t-transparent"
 							></div>
 							<span>Processing...</span>
 						{:else}
@@ -427,7 +427,7 @@
 					>
 						<div class="text-center">
 							<div
-								class="mx-auto mb-2 animate-spin rounded-full border-2 border-neutral-100 border-t-transparent size-8"
+								class="mx-auto mb-2 size-8 animate-spin rounded-full border-2 border-neutral-100 border-t-transparent"
 							></div>
 							<p class="text-body-sm text-neutral-300">Starting camera...</p>
 						</div>

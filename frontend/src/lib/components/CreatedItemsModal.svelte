@@ -145,12 +145,12 @@
 								<img
 									src={item.thumbnail}
 									alt={item.name}
-									class="shrink-0 rounded-lg object-cover size-10"
+									class="size-10 shrink-0 rounded-lg object-cover"
 									onerror={() => handleImageError(item.id)}
 								/>
 							{:else}
 								<div
-									class="flex shrink-0 items-center justify-center rounded-lg bg-neutral-700 size-10"
+									class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-neutral-700"
 								>
 									<Package class="text-neutral-400" size={20} strokeWidth={1.5} />
 								</div>
@@ -158,9 +158,9 @@
 
 							<!-- Name -->
 							<div class="min-w-0 flex-1">
-								<span class="block truncate text-body-sm font-medium text-neutral-100"
-									>{item.name}</span
-								>
+								<span class="block truncate text-body-sm font-medium text-neutral-100">
+									{item.name}
+								</span>
 							</div>
 
 							<!-- Actions -->

@@ -405,7 +405,7 @@
 	<div class="flex items-start gap-3 px-5 py-4">
 		<!-- Action Icon -->
 		<div
-			class="flex shrink-0 items-center justify-center rounded-xl size-9 {actionType === 'delete'
+			class="flex size-9 shrink-0 items-center justify-center rounded-xl {actionType === 'delete'
 				? 'bg-error-500/15'
 				: actionType === 'create'
 					? 'bg-success-500/15'
@@ -424,7 +424,7 @@
 		<div class="min-w-0 flex-1">
 			<p class="text-body-sm font-medium text-neutral-200">
 				<span
-					class="mr-1.5 text-caption font-semibold uppercase tracking-wide {actionType === 'delete'
+					class="mr-1.5 text-caption font-semibold tracking-wide uppercase {actionType === 'delete'
 						? 'text-error-400'
 						: actionType === 'create'
 							? 'text-success-400'
@@ -468,7 +468,7 @@
 			>
 				{#if processingAction === 'reject'}
 					<div
-						class="animate-spin rounded-full border-2 border-current border-t-transparent size-4"
+						class="size-4 animate-spin rounded-full border-2 border-current border-t-transparent"
 					></div>
 				{:else}
 					<X size={16} strokeWidth={2} />
@@ -489,7 +489,7 @@
 			>
 				{#if processingAction === 'approve'}
 					<div
-						class="animate-spin rounded-full border-2 border-current border-t-transparent size-4"
+						class="size-4 animate-spin rounded-full border-2 border-current border-t-transparent"
 					></div>
 				{:else}
 					<Check size={16} strokeWidth={2} />
@@ -607,31 +607,31 @@
 					<div class="space-y-1 rounded-lg border border-error-500/20 bg-error-500/10 px-3 py-2">
 						{#if approval.display_info?.target_name || approval.display_info?.item_name}
 							<div>
-								<span class="text-caption capitalize text-neutral-500">{entityType}:</span>
-								<span class="text-error-300 ml-1 text-body-sm"
-									>{approval.display_info.target_name ?? approval.display_info.item_name}</span
-								>
+								<span class="text-caption text-neutral-500 capitalize">{entityType}:</span>
+								<span class="ml-1 text-body-sm text-error-300">
+									{approval.display_info.target_name ?? approval.display_info.item_name}
+								</span>
 							</div>
 						{/if}
 						{#if approval.display_info?.asset_id}
 							<div>
 								<span class="text-caption text-neutral-500">Asset ID:</span>
-								<span class="ml-1 text-body-sm text-neutral-300"
-									>{approval.display_info.asset_id}</span
-								>
+								<span class="ml-1 text-body-sm text-neutral-300">
+									{approval.display_info.asset_id}
+								</span>
 							</div>
 						{/if}
 						{#if approval.display_info?.location}
 							<div>
 								<span class="text-caption text-neutral-500">Location:</span>
-								<span class="ml-1 text-body-sm text-neutral-300"
-									>{approval.display_info.location}</span
-								>
+								<span class="ml-1 text-body-sm text-neutral-300">
+									{approval.display_info.location}
+								</span>
 							</div>
 						{/if}
 						{#if !approval.display_info?.target_name && !approval.display_info?.item_name}
 							<div>
-								<span class="text-caption capitalize text-neutral-500">{entityType} ID:</span>
+								<span class="text-caption text-neutral-500 capitalize">{entityType} ID:</span>
 								<span class="ml-1 text-body-sm text-neutral-300">{entityIdParam}</span>
 							</div>
 						{/if}

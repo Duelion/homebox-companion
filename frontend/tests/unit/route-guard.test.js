@@ -16,13 +16,13 @@ async function guards(status, authenticated = true) {
 		goto: (...args) => calls.push(args),
 		authStore: { isAuthenticated: authenticated, phase: 'signed_out' },
 		scanWorkflow: { state },
-		resolveNavHref: (path) => path,
+		resolve: (path) => `/companion${path}`,
 	};
 	const compiled = ts.transpile(source.replace(/^import[\s\S]*?;\s*$/gm, ''), {
 		module: ts.ModuleKind.ES2022,
 	});
 	const module = await import(
-		`data:text/javascript,${encodeURIComponent(`const { goto, authStore, scanWorkflow, resolveNavHref } = globalThis.${id};\n${compiled}`)}`
+		`data:text/javascript,${encodeURIComponent(`const { goto, authStore, scanWorkflow, resolve } = globalThis.${id};\n${compiled}`)}`
 	);
 	delete globalThis[id];
 	return { ...module, calls, state };
@@ -45,9 +45,13 @@ test('corrective route and authentication redirects replace the invalid history 
 		const h = await guards(status);
 		assert.equal(h.routeGuards[guard](), false);
 		assert.equal(h.calls.length, 1);
+		assert.equal(
+			h.calls[0][0],
+			status === 'reviewing' ? '/companion/review' : '/companion/capture'
+		);
 		assert.deepEqual(h.calls[0][1], { replaceState: true });
 	}
 	const h = await guards('reviewing', false);
 	assert.equal(h.applyRouteGuard({}), false);
-	assert.deepEqual(h.calls, [['/', { replaceState: true }]]);
+	assert.deepEqual(h.calls, [['/companion/', { replaceState: true }]]);
 });

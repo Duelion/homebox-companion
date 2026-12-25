@@ -82,7 +82,7 @@
 
 		{#if open}
 			<div
-				class="absolute left-0 top-full z-50 mt-1 min-w-48 rounded-xl border border-neutral-700 bg-neutral-900 py-1 shadow-xl"
+				class="absolute top-full left-0 z-50 mt-1 min-w-48 rounded-xl border border-neutral-700 bg-neutral-900 py-1 shadow-xl"
 				role="listbox"
 				aria-labelledby="collection-selector"
 			>

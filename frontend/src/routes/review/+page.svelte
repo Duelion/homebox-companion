@@ -386,11 +386,11 @@
 			<!-- Thumbnail section -->
 			{#if thumbnail}
 				<div class="group relative aspect-video bg-neutral-800">
-					<img src={thumbnail} alt={editedItem.name} class="object-contain size-full" />
+					<img src={thumbnail} alt={editedItem.name} class="size-full object-contain" />
 					<!-- Edit overlay - always visible on mobile, hover on desktop -->
 					<button
 						type="button"
-						class="absolute bottom-3 right-3 flex min-h-touch items-center gap-2 rounded-lg bg-neutral-950/70 px-3 py-2.5 text-body-sm text-neutral-100 transition-all hover:bg-neutral-950/90 focus:outline-hidden focus:ring-2 focus:ring-neutral-100/50 md:[@media(hover:hover)]:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100"
+						class="absolute right-3 bottom-3 flex min-h-touch items-center gap-2 rounded-lg bg-neutral-950/70 px-3 py-2.5 text-body-sm text-neutral-100 transition-all hover:bg-neutral-950/90 focus:ring-2 focus:ring-neutral-100/50 focus:outline-hidden focus-visible:opacity-100 md:group-hover:opacity-100 md:[@media(hover:hover)]:opacity-0"
 						onclick={openThumbnailEditor}
 						aria-label="Edit thumbnail image"
 					>
@@ -399,7 +399,7 @@
 					</button>
 					{#if editedItem.customThumbnail}
 						<span
-							class="absolute left-3 top-3 rounded bg-primary-600/90 px-2 py-1 text-caption font-medium text-neutral-100"
+							class="absolute top-3 left-3 rounded bg-primary-600/90 px-2 py-1 text-caption font-medium text-neutral-100"
 						>
 							Custom
 						</span>
@@ -546,7 +546,7 @@
 <!-- Sticky action footer -->
 {#if editedItem}
 	<div
-		class="bottom-nav-offset fixed z-40 border-t border-neutral-700 bg-neutral-900/95 backdrop-blur-lg inset-x-0"
+		class="fixed inset-x-0 bottom-nav-offset z-40 border-t border-neutral-700 bg-neutral-900/95 backdrop-blur-lg"
 	>
 		<AppContainer>
 			<!-- Item counter in footer for mobile - positioned above bottom nav -->

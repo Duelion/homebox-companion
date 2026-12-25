@@ -167,9 +167,9 @@
 			onclick={() => fileInput.click()}
 		>
 			<Upload class="text-neutral-400" size={16} strokeWidth={1.5} />
-			<span class="text-caption font-medium text-neutral-400"
-				>{importing ? 'Loading…' : 'Upload'}</span
-			>
+			<span class="text-caption font-medium text-neutral-400">
+				{importing ? 'Loading…' : 'Upload'}
+			</span>
 		</button>
 	</div>
 {/snippet}
@@ -205,9 +205,9 @@
 		/>
 		<span class="font-medium">Attached Photos</span>
 		{#if images.length > 0}
-			<span class="ml-auto rounded-full bg-neutral-800 px-2 py-0.5 text-caption"
-				>{images.length}</span
-			>
+			<span class="ml-auto rounded-full bg-neutral-800 px-2 py-0.5 text-caption">
+				{images.length}
+			</span>
 		{/if}
 	</button>
 
@@ -228,19 +228,19 @@
 				</div>
 
 				<!-- Thumbnail gallery -->
-				<div class="scrollbar-thin -mx-1 flex gap-2 overflow-x-auto px-1 pb-2">
+				<div class="-mx-1 flex scrollbar-thin gap-2 overflow-x-auto px-1 pb-2">
 					{#each images as img, index (`${img.name}-${img.size}-${index}`)}
 						<div
-							class="group relative shrink-0 overflow-hidden rounded-xl bg-neutral-700 ring-1 ring-neutral-100/10 size-20"
+							class="group relative size-20 shrink-0 overflow-hidden rounded-xl bg-neutral-700 ring-1 ring-neutral-100/10"
 						>
 							<img
 								src={getThumbnailUrl(img, index)}
 								alt="Photo {index + 1}"
-								class="object-cover size-full"
+								class="size-full object-cover"
 							/>
 							<button
 								type="button"
-								class="absolute right-1 top-1 flex items-center justify-center rounded-full bg-neutral-950/70 [@media(hover:hover)]:opacity-0 focus-visible:opacity-100 transition-all hover:bg-error-500 group-hover:opacity-100 size-6"
+								class="absolute top-1 right-1 flex size-6 items-center justify-center rounded-full bg-neutral-950/70 transition-all group-hover:opacity-100 hover:bg-error-500 focus-visible:opacity-100 [@media(hover:hover)]:opacity-0"
 								aria-label="Remove image"
 								onclick={() => removeImage(index)}
 							>

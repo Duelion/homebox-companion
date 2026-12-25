@@ -137,9 +137,9 @@
 	{#if displayInfo?.target_name || displayInfo?.item_name}
 		<div class="rounded-lg bg-neutral-800/50 px-2.5 py-1.5">
 			<span class="text-caption text-neutral-500">Updating:</span>
-			<span class="ml-1 text-body-sm text-neutral-300"
-				>{displayInfo.target_name ?? displayInfo.item_name}</span
-			>
+			<span class="ml-1 text-body-sm text-neutral-300">
+				{displayInfo.target_name ?? displayInfo.item_name}
+			</span>
 			{#if displayInfo.asset_id}
 				<span class="text-caption text-neutral-500">({displayInfo.asset_id})</span>
 			{/if}
@@ -230,8 +230,9 @@
 
 	{#if fieldsBeingChanged.includes('location_override_id')}
 		<div>
-			<label for="{idPrefix}-location-override" class={labelClass}>Physical location override</label
-			>
+			<label for="{idPrefix}-location-override" class={labelClass}>
+				Physical location override
+			</label>
 			<select
 				id="{idPrefix}-location-override"
 				bind:value={locationOverrideId}
@@ -257,8 +258,10 @@
 					type="button"
 					class="min-h-touch text-body-sm text-accent"
 					onclick={() => overrideLocationsAttempt++}
-					{disabled}>Retry loading locations</button
+					{disabled}
 				>
+					Retry loading locations
+				</button>
 			{/if}
 		</div>
 	{/if}

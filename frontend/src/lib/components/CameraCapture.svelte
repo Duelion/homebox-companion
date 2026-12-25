@@ -194,7 +194,7 @@
 		event.preventDefault();
 		closeCamera();
 	}}
-	class="fixed inset-0 z-overlay m-0 flex max-h-none max-w-none flex-col overflow-y-auto bg-neutral-950 p-0 size-full"
+	class="fixed inset-0 z-overlay m-0 flex size-full max-h-none max-w-none flex-col overflow-y-auto bg-neutral-950 p-0"
 >
 	<div class="flex items-center justify-between bg-neutral-950/80 p-4">
 		<h2 class="font-semibold text-neutral-100">{title}</h2>
@@ -212,7 +212,7 @@
 		{#if error}
 			<div class="max-w-sm p-6 text-center">
 				<div
-					class="mx-auto mb-4 flex items-center justify-center rounded-full bg-warning-500/20 size-16"
+					class="mx-auto mb-4 flex size-16 items-center justify-center rounded-full bg-warning-500/20"
 				>
 					<TriangleAlert class="text-warning-400" size={32} />
 				</div>
@@ -256,7 +256,7 @@
 						>
 							<div class="text-center">
 								<div
-									class="mx-auto mb-2 animate-spin rounded-full border-2 border-neutral-100 border-t-transparent size-8"
+									class="mx-auto mb-2 size-8 animate-spin rounded-full border-2 border-neutral-100 border-t-transparent"
 								></div>
 								<p class="text-body-sm text-neutral-300">Starting camera...</p>
 							</div>
@@ -268,22 +268,22 @@
 					{#if shots.length > 0}
 						<ul
 							bind:this={shotStrip}
-							class="scrollbar-thin flex max-w-full gap-2 overflow-x-auto"
+							class="flex max-w-full scrollbar-thin gap-2 overflow-x-auto"
 							aria-label="Photos taken"
 						>
 							{#each shots as shot, index (shot.url)}
 								<li
-									class="group relative shrink-0 overflow-hidden rounded-xl bg-neutral-800 ring-1 ring-neutral-700 size-20"
+									class="group relative size-20 shrink-0 overflow-hidden rounded-xl bg-neutral-800 ring-1 ring-neutral-700"
 								>
 									<img
 										src={shot.url}
 										alt="Photo taken {index + 1}"
-										class="object-cover size-full"
+										class="size-full object-cover"
 									/>
 									{#if onRemove}
 										<button
 											type="button"
-											class="absolute right-1 top-1 flex items-center justify-center rounded-full bg-neutral-950/70 transition-all size-6 hover:bg-error-600 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:hover)]:opacity-0"
+											class="absolute top-1 right-1 flex size-6 items-center justify-center rounded-full bg-neutral-950/70 transition-all group-hover:opacity-100 hover:bg-error-600 focus-visible:opacity-100 [@media(hover:hover)]:opacity-0"
 											aria-label="Delete photo {index + 1}"
 											onclick={() => removeShot(shot)}
 										>
@@ -333,7 +333,7 @@
 						if (event.key === 'Enter' && event.repeat) event.preventDefault();
 					}}
 					disabled={isStarting}
-					class="justify-self-center rounded-full border-4 border-neutral-100 bg-primary-600 transition-colors size-16 hover:bg-primary-500 disabled:opacity-50"
+					class="size-16 justify-self-center rounded-full border-4 border-neutral-100 bg-primary-600 transition-colors hover:bg-primary-500 disabled:opacity-50"
 					aria-label="Take photo"
 				></button>
 				<button

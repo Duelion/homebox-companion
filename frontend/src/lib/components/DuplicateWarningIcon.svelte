@@ -48,7 +48,7 @@
 			</div>
 			<!-- Tooltip arrow -->
 			<div
-				class="absolute -bottom-1.5 left-1/2 -translate-x-1/2 rotate-45 border-b border-r border-neutral-700 bg-neutral-800 size-3"
+				class="absolute -bottom-1.5 left-1/2 size-3 -translate-x-1/2 rotate-45 border-r border-b border-neutral-700 bg-neutral-800"
 			></div>
 		</div>
 	{/if}

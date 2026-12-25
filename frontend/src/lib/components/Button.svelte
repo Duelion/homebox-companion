@@ -107,13 +107,13 @@
 	onclick={handleClick}
 	ontouchend={handleTouchEnd}
 	disabled={disabled || loading}
-	class="inline-flex items-center justify-center rounded-xl font-medium transition-all duration-fast focus:outline-hidden focus:ring-2 focus:ring-offset-2 focus:ring-offset-neutral-950 active:scale-98 disabled:cursor-not-allowed {variantClasses[
+	class="inline-flex items-center justify-center rounded-xl font-medium transition-all duration-fast focus:ring-2 focus:ring-offset-2 focus:ring-offset-neutral-950 focus:outline-hidden active:scale-98 disabled:cursor-not-allowed {variantClasses[
 		variant
 	]} {sizeClasses[size]}"
 	class:w-full={full}
 >
 	{#if loading}
-		<div class="border-current/30 animate-spin rounded-full border-2 border-t-current size-5"></div>
+		<div class="size-5 animate-spin rounded-full border-2 border-current/30 border-t-current"></div>
 	{/if}
 	{@render children()}
 </button>

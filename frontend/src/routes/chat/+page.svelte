@@ -173,7 +173,7 @@
 		<div class="empty-state min-h-[60vh]">
 			{#if isDemoMode}
 				<!-- Demo mode specific disabled state -->
-				<div class="mb-5 flex items-center justify-center rounded-2xl bg-warning-500/10 size-16">
+				<div class="mb-5 flex size-16 items-center justify-center rounded-2xl bg-warning-500/10">
 					<CircleAlert class="text-warning-500" size={32} strokeWidth={1.5} />
 				</div>
 				<h2 class="mb-2 text-h3 text-neutral-100">Chat Unavailable</h2>
@@ -185,7 +185,7 @@
 				</p>
 			{:else}
 				<!-- Server disabled state -->
-				<div class="mb-5 flex items-center justify-center rounded-2xl bg-error-500/10 size-16">
+				<div class="mb-5 flex size-16 items-center justify-center rounded-2xl bg-error-500/10">
 					<Ban class="text-error-500" size={32} strokeWidth={1.5} />
 				</div>
 				<h2 class="mb-2 text-h3 text-neutral-100">Chat Disabled</h2>
@@ -195,8 +195,9 @@
 				<p class="mb-1 text-body-sm text-neutral-400">
 					Enable it by setting <code
 						class="mt-3 inline-block rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 font-mono text-sm-tight text-primary-300"
-						>HBC_CHAT_ENABLED=true</code
 					>
+						HBC_CHAT_ENABLED=true
+					</code>
 				</p>
 			{/if}
 		</div>
@@ -204,9 +205,9 @@
 		<!-- Messages area -->
 		<div class="min-h-[50vh]" bind:this={messagesContainer} onscroll={handleScroll}>
 			{#if chatStore.messages.length === 0}
-				<div class="flex flex-col items-center justify-center pb-16 pt-8">
+				<div class="flex flex-col items-center justify-center pt-8 pb-16">
 					<div
-						class="mb-6 flex items-center justify-center rounded-2xl bg-primary-600/20 shadow-lg size-20"
+						class="mb-6 flex size-20 items-center justify-center rounded-2xl bg-primary-600/20 shadow-lg"
 					>
 						<MessageSquare class="text-primary-400" size={56} strokeWidth={1.5} />
 					</div>

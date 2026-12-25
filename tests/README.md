@@ -143,7 +143,7 @@ $repo = (Get-Location).Path
 docker run --rm --init --ipc=host `
   -v "${repo}:/work" `
   -v homebox-browser-node-modules:/work/frontend/node_modules `
-  -w /work/frontend mcr.microsoft.com/playwright:v1.63.0-noble `
+  -w /work/frontend mcr.microsoft.com/playwright:v1.66.1-noble `
   bash -lc "npm ci && npm run build && npm run test:browser:run"
 ```
 

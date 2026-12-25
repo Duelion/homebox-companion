@@ -193,7 +193,7 @@
 	>
 		{#if isLoading}
 			<div
-				class="animate-spin rounded-full border-2 border-current border-t-transparent size-4"
+				class="size-4 animate-spin rounded-full border-2 border-current border-t-transparent"
 			></div>
 			<span>Loading...</span>
 		{:else}

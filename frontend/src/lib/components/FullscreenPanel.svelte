@@ -52,7 +52,7 @@
 	<dialog
 		use:modalDialog
 		aria-labelledby={titleId}
-		class="fixed inset-0 z-modal m-0 flex max-h-none max-w-none flex-col bg-neutral-950 p-0 backdrop:bg-transparent size-full"
+		class="fixed inset-0 z-modal m-0 flex size-full max-h-none max-w-none flex-col bg-neutral-950 p-0 backdrop:bg-transparent"
 		oncancel={handleCancel}
 	>
 		<!-- Header -->

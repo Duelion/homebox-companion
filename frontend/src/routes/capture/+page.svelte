@@ -569,7 +569,7 @@
 		{/if}
 		<div class="space-y-4">
 			{#each images as image, index (image.dataUrl)}
-				<div class="card space-y-3">
+				<div class="space-y-3 card">
 					<h3 class="text-body-sm font-semibold text-neutral-200">Item photo {index + 1}</h3>
 					<img
 						src={image.dataUrl}
@@ -582,7 +582,7 @@
 								<img
 									src={additionalUrl}
 									alt="Item {index + 1}, additional photo {additionalIndex + 1}"
-									class="rounded-lg object-contain size-20"
+									class="size-20 rounded-lg object-contain"
 								/>
 							{/each}
 						</div>
@@ -610,15 +610,15 @@
 					</div>
 				{/if}
 				{#if parentItemName}
-					<p class="pl-5 text-body-sm text-neutral-400 wrap-anywhere">
+					<p class="pl-5 text-body-sm wrap-anywhere text-neutral-400">
 						Inside: <span class="font-semibold text-primary-400">{parentItemName}</span>
 					</p>
 				{/if}
 			</div>
 			{#if !showAnalyzingUI && status !== 'partial_analysis'}
-				<span class="shrink-0 text-caption text-neutral-400"
-					>{totalImageCount} / {maxImages} photos</span
-				>
+				<span class="shrink-0 text-caption text-neutral-400">
+					{totalImageCount} / {maxImages} photos
+				</span>
 			{/if}
 		</div>
 
@@ -663,15 +663,15 @@
 						<!-- Stats -->
 						<div class="mb-4 flex gap-4 text-caption">
 							<div class="flex items-center gap-1.5">
-								<div class="bg-success-400 rounded-full size-2"></div>
+								<div class="size-2 rounded-full bg-success-400"></div>
 								<span class="text-neutral-300">{succeededImageCount} succeeded</span>
 							</div>
 							<div class="flex items-center gap-1.5">
-								<div class="bg-error-400 rounded-full size-2"></div>
+								<div class="size-2 rounded-full bg-error-400"></div>
 								<span class="text-neutral-300">{failedImageCount} failed</span>
 							</div>
 							<div class="flex items-center gap-1.5">
-								<div class="rounded-full bg-primary-400 size-2"></div>
+								<div class="size-2 rounded-full bg-primary-400"></div>
 								<span class="text-neutral-300">{detectedItemCount} items detected</span>
 							</div>
 						</div>
@@ -725,18 +725,20 @@
 					aria-label="New item"
 					tabindex="-1"
 					bind:this={emptyCard}
-					class="mb-3 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] max-[370px]:[&>button]:px-1 items-center gap-1 rounded-xl border border-dashed border-neutral-600 bg-neutral-900 py-2 pr-1 pl-2 focus-visible:ring-2 focus-visible:ring-primary-500 sm:gap-3 sm:py-3 sm:pl-3"
+					class="mb-3 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-1 rounded-xl border border-dashed border-neutral-600 bg-neutral-900 py-2 pr-1 pl-2 focus-visible:ring-2 focus-visible:ring-primary-500 sm:gap-3 sm:py-3 sm:pl-3 max-[370px]:[&>button]:px-1"
 				>
-					<Button variant="secondary" onclick={() => openCamera()}
-						><Camera size={20} />Camera</Button
-					>
+					<Button variant="secondary" onclick={() => openCamera()}>
+						<Camera size={20} />Camera
+					</Button>
 					<Button
 						variant="secondary"
 						onclick={() => {
 							pickerTarget = emptyId;
 							fileInput?.click();
-						}}><Upload size={20} />Upload</Button
+						}}
 					>
+						<Upload size={20} />Upload
+					</Button>
 					<button
 						type="button"
 						aria-label="Delete empty item"
@@ -744,8 +746,10 @@
 						onclick={() => {
 							cancelImports(emptyId);
 							emptyId = null;
-						}}><Trash2 size={18} /></button
+						}}
 					>
+						<Trash2 size={18} />
+					</button>
 				</div>
 			{:else}
 				<button
@@ -770,7 +774,7 @@
 						<div class="flex items-center gap-1 py-3 pr-1 pl-2 sm:gap-3 sm:pr-2 sm:pl-3">
 							<div
 								class="flex shrink-0 gap-1 sm:gap-1.5 {photoCount >= 3
-									? 'max-[370px]:-space-x-3 max-[370px]:gap-0'
+									? 'max-[370px]:gap-0 max-[370px]:-space-x-3'
 									: ''}"
 							>
 								{#each [image.dataUrl, ...(image.additionalDataUrls?.slice(0, 2) ?? [])] as url, i (url)}
@@ -788,8 +792,9 @@
 											<span
 												aria-hidden="true"
 												class="absolute inset-0 flex items-center justify-center bg-neutral-950/60 font-semibold text-neutral-100"
-												>+{photoCount - 3}</span
 											>
+												+{photoCount - 3}
+											</span>
 										{/if}
 									</div>
 								{/each}
@@ -814,8 +819,9 @@
 								{#if image.separateItems}
 									<span
 										class="inline-block rounded-md bg-primary-500/15 px-1.5 py-0.5 text-caption font-medium text-primary-300"
-										>Separate items</span
 									>
+										Separate items
+									</span>
 								{:else if image.assetId}
 									<p class="truncate text-caption text-neutral-400" title={image.assetId}>
 										ID {image.assetId}
@@ -846,7 +852,7 @@
 									</button>
 									<button
 										type="button"
-										class="hover:text-error-400 inline-flex min-h-touch min-w-touch items-center justify-center rounded-lg p-2 text-neutral-400 transition-colors hover:bg-error-500/10"
+										class="inline-flex min-h-touch min-w-touch items-center justify-center rounded-lg p-2 text-neutral-400 transition-colors hover:bg-error-500/10 hover:text-error-400"
 										aria-label="Remove capture card"
 										onclick={() => removeImage(index)}
 										disabled={isAnalyzing || status === 'partial_analysis'}
@@ -860,7 +866,7 @@
 						<!-- Expandable options -->
 						{#if expandedImages.has(index)}
 							<div
-								class="mt-0 space-y-3 border-t border-neutral-800 px-3 pb-3 pt-0"
+								class="mt-0 space-y-3 border-t border-neutral-800 px-3 pt-0 pb-3"
 								transition:slide={{ duration: prefersReducedMotion.current ? 0 : 200 }}
 							>
 								<!-- Separate into multiple items toggle -->
@@ -883,7 +889,7 @@
 												class="h-6 w-10 rounded-full bg-neutral-700 transition-colors peer-checked:bg-primary-600"
 											></div>
 											<div
-												class="absolute left-1 top-1 rounded-full bg-neutral-400 transition-all peer-checked:translate-x-4 peer-checked:bg-neutral-100 size-4"
+												class="absolute top-1 left-1 size-4 rounded-full bg-neutral-400 transition-all peer-checked:translate-x-4 peer-checked:bg-neutral-100"
 											></div>
 										</div>
 										<span class="text-body-sm text-neutral-200">Separate into multiple items</span>
@@ -966,8 +972,10 @@
 											removeImage(index);
 											emptyId ??= createUuidV4();
 										}
-									}}>Remove first photo</button
+									}}
 								>
+									Remove first photo
+								</button>
 								<!-- Additional photos section -->
 								<div class="border-t border-neutral-800/50 pt-3">
 									<div class="mb-2 flex items-center gap-0.5">
@@ -1010,20 +1018,20 @@
 													: ''}
 											</span>
 										</div>
-										<div class="scrollbar-thin -mx-1 flex gap-2 overflow-x-auto px-1 pb-2">
+										<div class="-mx-1 flex scrollbar-thin gap-2 overflow-x-auto px-1 pb-2">
 											{#each image.additionalDataUrls as additionalUrl (additionalUrl)}
 												{@const additionalIndex = image.additionalDataUrls.indexOf(additionalUrl)}
 												<div
-													class="group relative shrink-0 overflow-hidden rounded-xl bg-neutral-800 ring-1 ring-neutral-700 size-20"
+													class="group relative size-20 shrink-0 overflow-hidden rounded-xl bg-neutral-800 ring-1 ring-neutral-700"
 												>
 													<img
 														src={additionalUrl}
 														alt="Additional {additionalIndex + 1}"
-														class="object-cover size-full"
+														class="size-full object-cover"
 													/>
 													<button
 														type="button"
-														class="absolute right-1 top-1 flex items-center justify-center rounded-full bg-neutral-950/70 [@media(hover:hover)]:opacity-0 focus-visible:opacity-100 transition-all hover:bg-error-600 group-hover:opacity-100 size-6"
+														class="absolute top-1 right-1 flex size-6 items-center justify-center rounded-full bg-neutral-950/70 transition-all group-hover:opacity-100 hover:bg-error-600 focus-visible:opacity-100 [@media(hover:hover)]:opacity-0"
 														aria-label="Remove additional image"
 														onclick={() => removeAdditionalImage(index, additionalIndex)}
 														disabled={isAnalyzing || status === 'partial_analysis'}
@@ -1068,7 +1076,7 @@
 
 {#if reviewPreview || images.length > 0 || imports.size > 0}
 	<div
-		class="bottom-nav-offset fixed z-40 border-t border-neutral-800 bg-neutral-950/95 p-4 backdrop-blur-lg inset-x-0"
+		class="fixed inset-x-0 bottom-nav-offset z-40 border-t border-neutral-800 bg-neutral-950/95 p-4 backdrop-blur-lg"
 	>
 		<AppContainer>
 			{#if reviewPreview}

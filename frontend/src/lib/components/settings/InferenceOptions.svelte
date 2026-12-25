@@ -109,9 +109,9 @@
 <div class="space-y-3">
 	<div>
 		<div class="mb-1 flex items-center gap-1">
-			<label class="text-body-sm font-medium text-neutral-300" for="reasoning-effort"
-				>Reasoning effort</label
-			>
+			<label class="text-body-sm font-medium text-neutral-300" for="reasoning-effort">
+				Reasoning effort
+			</label>
 			<InfoTooltip
 				text={levels.length
 					? 'Provider default leaves effort unset. Custom endpoints may differ.'
@@ -127,20 +127,16 @@
 			disabled={!levels.length || override || pending}
 			onchange={(e) => (effort = e.currentTarget.value)}
 		>
-			<option value=""
-				>{override
-					? 'Configured in Advanced'
-					: levels.length
-						? 'Provider default'
-						: 'Unavailable'}</option
-			>
+			<option value="">
+				{override ? 'Configured in Advanced' : levels.length ? 'Provider default' : 'Unavailable'}
+			</option>
 			{#each levels as level (level)}<option value={level}>{level}</option>{/each}
 		</select>
 	</div>
 	<details bind:open={expanded} class="rounded-xl border border-neutral-700 bg-neutral-950/40 px-3">
-		<summary class="min-h-touch cursor-pointer py-3 text-body-sm font-medium text-neutral-200"
-			>Advanced parameters{advanced ? ' · Custom' : ''}</summary
-		>
+		<summary class="min-h-touch cursor-pointer py-3 text-body-sm font-medium text-neutral-200">
+			Advanced parameters{advanced ? ' · Custom' : ''}
+		</summary>
 		<div class="space-y-2 pb-3">
 			<p class="text-caption text-neutral-400">
 				JSON options for this profile.
@@ -148,15 +144,19 @@
 					href="https://docs.litellm.ai/docs/completion/input"
 					target="_blank"
 					rel="noreferrer"
-					class="text-primary-400 underline">LiteLLM parameters</a
+					class="text-primary-400 underline"
 				>
+					LiteLLM parameters
+				</a>
 				and
 				<a
 					href="https://docs.litellm.ai/docs/completion/provider_specific_params"
 					target="_blank"
 					rel="noreferrer"
-					class="text-primary-400 underline">provider options</a
-				>.
+					class="text-primary-400 underline"
+				>
+					provider options
+				</a>.
 			</p>
 			<select
 				class="input-sm"
@@ -184,16 +184,20 @@
 					type="button"
 					class="min-h-touch text-primary-400 disabled:text-neutral-500"
 					disabled={locked || !model.trim()}
-					onclick={() => edit()}>Format</button
+					onclick={() => edit()}
 				>
+					Format
+				</button>
 				<button
 					type="button"
 					class="min-h-touch text-neutral-300"
 					onclick={() => {
 						raw = '';
 						onedit();
-					}}>Clear</button
+					}}
 				>
+					Clear
+				</button>
 			</div>
 			{#if !locked && info}
 				<p class="text-caption text-success-400">
@@ -227,7 +231,7 @@
 					<p class="text-caption text-neutral-300">{key} · {source}</p>
 				{/each}
 				<p class="sr-only">Inference overrides</p>
-				<pre class="whitespace-pre-wrap break-all text-caption text-neutral-300">{JSON.stringify(
+				<pre class="text-caption break-all whitespace-pre-wrap text-neutral-300">{JSON.stringify(
 						info.preview,
 						null,
 						2
@@ -251,6 +255,8 @@
 			onclick={() => {
 				effort = '';
 				onedit();
-			}}>Reset reasoning to provider default</button
-		>{/if}
+			}}
+		>
+			Reset reasoning to provider default
+		</button>{/if}
 </div>
