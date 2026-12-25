@@ -173,6 +173,9 @@ def _build_router_from_profiles() -> Router:
             "or configure a PRIMARY LLM profile in Settings."
         )
 
+    if not primary_creds.api_key and destination(primary_creds.model, primary_creds.api_base).startswith("openai|"):
+        raise ValueError("LLM API key not configured")
+
     primary_params: dict[str, Any] = {
         "model": primary_creds.model,
     }

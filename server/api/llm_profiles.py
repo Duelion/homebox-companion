@@ -538,6 +538,8 @@ async def test_profile_connection(
         raise HTTPException(400, str(exc)) from None
     except ValueError:
         raise HTTPException(400, "Check the destination and enter a new key or explicitly clear the API key") from None
+    if not api_key:
+        raise HTTPException(400, "LLM API key not configured")
     model = profile.model
     api_base = profile.api_base
     try:

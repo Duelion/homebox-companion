@@ -24,6 +24,27 @@ from server.api import custom_fields, llm_profiles, logs
 from server.app import create_app
 
 
+def test_fresh_install_cannot_dispatch_to_openai_without_credentials(monkeypatch):
+    from fastapi import HTTPException
+
+    from homebox_companion.core import llm_router
+    from server.dependencies import require_llm_configured
+
+    monkeypatch.setattr(
+        config,
+        "settings",
+        Settings(_env_file=None, llm_api_key="", openai_api_key="", llm_api_base=None, llm_model="gpt-5.6-luna"),
+    )
+    profile = persistent_settings.bootstrap_from_env().llm_profiles[0]
+    monkeypatch.setattr(llm_utils, "get_primary_profile", lambda: profile)
+    with pytest.raises(HTTPException, match="LLM API key not configured"):
+        require_llm_configured()
+    with pytest.raises(ValueError, match="LLM API key not configured"):
+        llm_router._build_router_from_profiles()
+    profile.api_base = "http://localhost:11434/v1"
+    assert require_llm_configured() == llm_profiles.KEYLESS
+
+
 @asynccontextmanager
 async def security_client(*, user_id="member", upstream_status=200, api_key=None):
     settings = Settings(

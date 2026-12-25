@@ -85,6 +85,13 @@ def credentials(
         key = profile.api_key.get_secret_value()
         literal(key)
         origin = profile.key_origin if isinstance(profile.key_origin, str) and profile.key_origin else target
+    elif (
+        not profile.key_cleared
+        and not inherited_key
+        and target in {"openai|default", "openai|https://api.openai.com/v1"}
+    ):
+        # Missing configuration is distinct from an explicitly keyless deployment.
+        return "", target
     elif profile.key_cleared is True or not inherited_key or inherited_key == KEYLESS:
         return KEYLESS, target
     else:
