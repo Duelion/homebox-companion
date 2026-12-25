@@ -285,7 +285,15 @@ def _mutate_profiles(mutate: Callable[[PersistentSettings], None]) -> Persistent
             # deletion or replacement of the primary. Never reuse editor consent
             # for a second destination.
             inherited = {}
+            blocked = {}
             for p in settings.llm_profiles:
+                if p.status != ProfileStatus.OFF:
+                    try:
+                        destination(p.model, p.api_base)
+                    except ValueError:
+                        blocked[id(p)] = p.status
+                    if p.key_origin == UNVERIFIED_ORIGIN:
+                        blocked[id(p)] = p.status
                 if not p.api_key and not p.key_cleared:
                     try:
                         old_key, old_origin = _inherited(settings, p)
@@ -294,7 +302,10 @@ def _mutate_profiles(mutate: Callable[[PersistentSettings], None]) -> Persistent
                     inherited[id(p)] = (p.status, old_origin if old_key and old_key != KEYLESS else None)
             mutate(settings)
             for p in settings.llm_profiles:
-                if p.status == ProfileStatus.OFF:
+                # Saving a repair must not require repairing a second profile
+                # in the same request. Edited profiles are copies. Never exempt
+                # new objects or promotions, and keep dispatch checks intact.
+                if p.status == ProfileStatus.OFF or blocked.get(id(p)) == p.status:
                     continue
                 key = _resolve(settings, p)
                 if id(p) in inherited and key != KEYLESS:

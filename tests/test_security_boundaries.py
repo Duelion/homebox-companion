@@ -470,3 +470,22 @@ async def test_advanced_effort_survives_switch_to_model_without_old_selector(pro
         assert listed["reasoning_effort"] is None and listed["advanced"] == {"reasoning_effort": "minimal"}
         edited = await client.put(path + "/primary", json={"new_name": "updated"})
         assert edited.json()["advanced"] == listed["advanced"]
+
+
+@pytest.mark.asyncio
+async def test_repair_invalid_primary_and_fallback_in_stages(profile_store):
+    store, _, completion = profile_store
+    store.llm_profiles[0].api_base = "https://old.test/?invalid=1"
+    store.llm_profiles.append(
+        ModelProfile(
+            name="backup", model="gpt-5-nano", api_base="https://old.test/?invalid=2", status=ProfileStatus.FALLBACK
+        )
+    )
+    path = "/api/llm/profiles/"
+    async with security_client() as (client, _, _):
+        repair = {"api_base": "https://new.test/v1", "api_key": "replacement"}
+        assert (await client.put(path + "primary", json=repair)).status_code == 200
+        assert (await client.post(path + "backup/test", json={})).status_code == 400
+        completion.assert_not_called()
+        assert (await client.put(path + "backup", json=repair)).status_code == 200
+        assert all(not p["invalid_destination"] for p in (await client.get(path[:-1])).json()["profiles"])
