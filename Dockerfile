@@ -1,10 +1,10 @@
-# Stage 1: Build frontend
+# Stage 1: Node 26.15.1 uses Alpine 3.25 on the build host. Only static assets enter the Debian runtime.
 FROM --platform=$BUILDPLATFORM node:26.15.1-alpine3.25@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS frontend-builder
 WORKDIR /app/frontend
 COPY frontend/package*.json ./
 RUN npm ci --no-progress
 COPY frontend/ ./
-RUN npm run build --silent 2>/dev/null
+RUN npm run build --silent
 
 # Stage 2: Python runtime
 FROM python:3.14.11-slim@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0
