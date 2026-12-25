@@ -8,10 +8,10 @@
 	import { SvelteSet } from 'svelte/reactivity';
 	import { onMount, onDestroy } from 'svelte';
 	import Modal from './Modal.svelte';
-	import { tagStore } from '$lib/stores/tags.svelte';
-	import { settingsService } from '$lib/workflows/settings.svelte';
-	import { getConfig } from '$lib/api/settings';
-	import { items as itemsApi } from '$lib/api/index';
+	import { tagStore } from '#lib/stores/tags.svelte';
+	import { settingsService } from '#lib/workflows/settings.svelte';
+	import { getConfig } from '#lib/api/settings';
+	import { items as itemsApi } from '#lib/api/index';
 
 	interface CreatedItem {
 		id: string;

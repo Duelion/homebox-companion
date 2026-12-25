@@ -6,13 +6,13 @@
 	import { resolve } from '$app/paths';
 	import User from '@lucide/svelte/icons/user';
 	import LogOut from '@lucide/svelte/icons/log-out';
-	import { authStore } from '$lib/stores/auth.svelte';
-	import { resetLocationState } from '$lib/stores/locations.svelte';
-	import { scanWorkflow } from '$lib/workflows/scan.svelte';
-	import { settingsService } from '$lib/workflows/settings.svelte';
-	import { auth } from '$lib/api/auth';
-	import { authLogger as log } from '$lib/utils/logger';
-	import Button from '$lib/components/Button.svelte';
+	import { authStore } from '#lib/stores/auth.svelte';
+	import { resetLocationState } from '#lib/stores/locations.svelte';
+	import { scanWorkflow } from '#lib/workflows/scan.svelte';
+	import { settingsService } from '#lib/workflows/settings.svelte';
+	import { auth } from '#lib/api/auth';
+	import { authLogger as log } from '#lib/utils/logger';
+	import Button from '#lib/components/Button.svelte';
 
 	async function handleLogout() {
 		// Invalidate token on the Homebox server (best-effort)

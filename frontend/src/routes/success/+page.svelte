@@ -6,12 +6,12 @@
 	import Camera from '@lucide/svelte/icons/camera';
 	import MapPin from '@lucide/svelte/icons/map-pin';
 	import Eye from '@lucide/svelte/icons/eye';
-	import { resetLocationState } from '$lib/stores/locations.svelte';
-	import { scanWorkflow } from '$lib/workflows/scan.svelte';
-	import { routeGuards } from '$lib/utils/routeGuard';
-	import { getInitPromise } from '$lib/services/bootstrap';
-	import Button from '$lib/components/Button.svelte';
-	import CreatedItemsModal from '$lib/components/CreatedItemsModal.svelte';
+	import { resetLocationState } from '#lib/stores/locations.svelte';
+	import { scanWorkflow } from '#lib/workflows/scan.svelte';
+	import { routeGuards } from '#lib/utils/routeGuard';
+	import { getInitPromise } from '#lib/services/bootstrap';
+	import Button from '#lib/components/Button.svelte';
+	import CreatedItemsModal from '#lib/components/CreatedItemsModal.svelte';
 
 	const workflow = scanWorkflow;
 

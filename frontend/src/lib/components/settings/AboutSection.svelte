@@ -2,8 +2,8 @@
 	/**
 	 * AboutSection - Version info, config details, and update checking.
 	 */
-	import { uiStore } from '$lib/stores/ui.svelte';
-	import { settingsService } from '$lib/workflows/settings.svelte';
+	import { uiStore } from '#lib/stores/ui.svelte';
+	import { settingsService } from '#lib/workflows/settings.svelte';
 	import Info from '@lucide/svelte/icons/info';
 	import Download from '@lucide/svelte/icons/download';
 	import Check from '@lucide/svelte/icons/check';

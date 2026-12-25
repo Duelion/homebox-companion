@@ -6,7 +6,7 @@
 	 * Uses the global tagStore for available tags.
 	 */
 	import { onMount } from 'svelte';
-	import { tagStore } from '$lib/stores/tags.svelte';
+	import { tagStore } from '#lib/stores/tags.svelte';
 	import type { FormSize } from './types';
 	import { getLabelClass } from './types';
 

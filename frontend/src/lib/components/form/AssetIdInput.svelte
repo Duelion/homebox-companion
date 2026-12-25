@@ -7,12 +7,12 @@
 	 * - QR scan button to scan pre-printed QR codes
 	 * - Parses QR URL format: https://homebox.duelion.com/a/{asset_id}
 	 */
-	import { assetIdError } from '$lib/utils/assetId';
+	import { assetIdError } from '#lib/utils/assetId';
 	import { onDestroy } from 'svelte';
 	import QrCode from '@lucide/svelte/icons/qr-code';
-	import QrScanner from '$lib/components/QrScanner.svelte';
-	import { showToast } from '$lib/stores/ui.svelte';
-	import { resolveQrUrl } from '$lib/utils/qrUrl';
+	import QrScanner from '#lib/components/QrScanner.svelte';
+	import { showToast } from '#lib/stores/ui.svelte';
+	import { resolveQrUrl } from '#lib/utils/qrUrl';
 
 	interface Props {
 		value: string | null;

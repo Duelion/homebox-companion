@@ -9,22 +9,22 @@
 	import { onMount, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { chatStore } from '$lib/stores/chat.svelte';
-	import { authStore } from '$lib/stores/auth.svelte';
-	import { showToast } from '$lib/stores/ui.svelte';
-	import { getInitPromise } from '$lib/services/bootstrap';
-	import { getIsDemoModeExplicit, setDemoMode, getConfig } from '$lib/api/settings';
-	import { createLogger } from '$lib/utils/logger';
+	import { chatStore } from '#lib/stores/chat.svelte';
+	import { authStore } from '#lib/stores/auth.svelte';
+	import { showToast } from '#lib/stores/ui.svelte';
+	import { getInitPromise } from '#lib/services/bootstrap';
+	import { getIsDemoModeExplicit, setDemoMode, getConfig } from '#lib/api/settings';
+	import { createLogger } from '#lib/utils/logger';
 	import CircleAlert from '@lucide/svelte/icons/circle-alert';
 	import Ban from '@lucide/svelte/icons/ban';
 	import MessageSquare from '@lucide/svelte/icons/message-square';
 	import MapPin from '@lucide/svelte/icons/map-pin';
 	import Tag from '@lucide/svelte/icons/tag';
 	import Archive from '@lucide/svelte/icons/archive';
-	import ChatMessage from '$lib/components/ChatMessage.svelte';
-	import ChatInput from '$lib/components/ChatInput.svelte';
-	import ApprovalModal from '$lib/components/ApprovalModal.svelte';
-	import AppContainer from '$lib/components/AppContainer.svelte';
+	import ChatMessage from '#lib/components/ChatMessage.svelte';
+	import ChatInput from '#lib/components/ChatInput.svelte';
+	import ApprovalModal from '#lib/components/ApprovalModal.svelte';
+	import AppContainer from '#lib/components/AppContainer.svelte';
 
 	const log = createLogger({ prefix: 'ChatPage' });
 

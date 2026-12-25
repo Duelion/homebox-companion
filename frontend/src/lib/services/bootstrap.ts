@@ -1,18 +1,18 @@
-import { browser } from '$app/environment';
-import { authStore, registerAuthLifecycle, type HomeboxConnection } from '$lib/stores/auth.svelte';
-import { collectionStore } from '$lib/stores/collection.svelte';
-import { setDemoMode, type ConfigResponse } from '$lib/api/settings';
-import { request } from '$lib/api/client';
-import { setAiRequestTimeoutSeconds } from '$lib/api/aiTimeout';
+import { browser } from '$app/env';
+import { authStore, registerAuthLifecycle, type HomeboxConnection } from '#lib/stores/auth.svelte';
+import { collectionStore } from '#lib/stores/collection.svelte';
+import { setDemoMode, type ConfigResponse } from '#lib/api/settings';
+import { request } from '#lib/api/client';
+import { setAiRequestTimeoutSeconds } from '#lib/api/aiTimeout';
 import { initializeAuth } from './tokenRefresh';
-import { setLogLevel, authLogger as log } from '$lib/utils/logger';
+import { setLogLevel, authLogger as log } from '#lib/utils/logger';
 
-import { scanWorkflow } from '$lib/workflows/scan.svelte';
-import { chatStore } from '$lib/stores/chat.svelte';
-import { tagStore } from '$lib/stores/tags.svelte';
-import { locationStore } from '$lib/stores/locations.svelte';
+import { scanWorkflow } from '#lib/workflows/scan.svelte';
+import { chatStore } from '#lib/stores/chat.svelte';
+import { tagStore } from '#lib/stores/tags.svelte';
+import { locationStore } from '#lib/stores/locations.svelte';
 import { locationNavigator } from './locationNavigator.svelte';
-import { settingsService } from '$lib/workflows/settings.svelte';
+import { settingsService } from '#lib/workflows/settings.svelte';
 
 registerAuthLifecycle({
 	async cleanupRelatedStores() {

@@ -3,7 +3,7 @@
  *
  * Manages authentication state using Svelte 5 runes for fine-grained reactivity.
  */
-import { browser } from '$app/environment';
+import { browser } from '$app/env';
 import { authLogger as log } from '../utils/logger';
 
 // Services install side effects without making this state store import their dependency graph.

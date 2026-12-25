@@ -9,7 +9,7 @@
 	import ImageIcon from '@lucide/svelte/icons/image';
 	import CheckSquare from '@lucide/svelte/icons/check-square';
 	import Play from '@lucide/svelte/icons/play';
-	import type { SessionSummary } from '$lib/services/sessionPersistence';
+	import type { SessionSummary } from '#lib/services/sessionPersistence';
 	import Button from './Button.svelte';
 
 	interface Props {

@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { llmProfiles, type ProfileCapabilities } from '$lib/api/settings';
-	import InfoTooltip from '$lib/components/InfoTooltip.svelte';
+	import { llmProfiles, type ProfileCapabilities } from '#lib/api/settings';
+	import InfoTooltip from '#lib/components/InfoTooltip.svelte';
 
 	let {
 		legacy,

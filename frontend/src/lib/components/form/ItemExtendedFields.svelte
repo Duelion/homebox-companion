@@ -5,7 +5,7 @@
 	 * Displays manufacturer, model, serial number, purchase info, and notes.
 	 * Works with any object that implements the ItemExtended interface.
 	 */
-	import { itemPriceError } from '$lib/utils/itemValidation';
+	import { itemPriceError } from '#lib/utils/itemValidation';
 	import { slide } from 'svelte/transition';
 	import { prefersReducedMotion } from 'svelte/motion';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';

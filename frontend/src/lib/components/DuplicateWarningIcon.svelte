@@ -5,7 +5,7 @@
 	 * Displays a warning icon next to items that may be duplicates.
 	 * Hovering or focusing the icon shows tooltip with duplicate details.
 	 */
-	import type { DuplicateMatch } from '$lib/types';
+	import type { DuplicateMatch } from '#lib/types';
 	import WarningTriangleIcon from './icons/WarningTriangleIcon.svelte';
 
 	interface Props {

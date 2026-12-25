@@ -5,8 +5,8 @@
 	 * Used by both the review page and approval panel for consistent item editing.
 	 * Supports compact (sm) and regular (md) sizing.
 	 */
-	import { expandable } from '$lib/actions/expandable';
-	import { itemNameError, itemQuantityError } from '$lib/utils/itemValidation';
+	import { expandable } from '#lib/actions/expandable';
+	import { itemNameError, itemQuantityError } from '#lib/utils/itemValidation';
 	import type { FormSize } from './types';
 	import { getInputClass, getLabelClass } from './types';
 

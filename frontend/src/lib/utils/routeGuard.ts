@@ -5,13 +5,11 @@
  * ensuring consistent access control across all protected pages.
  */
 
-/* eslint-disable svelte/no-navigation-without-resolve -- all goto() calls use resolveNavHref() which wraps resolve() */
-
 import { goto } from '$app/navigation';
-import { authStore } from '$lib/stores/auth.svelte';
-import { scanWorkflow } from '$lib/workflows/scan.svelte';
-import { resolveNavHref } from '$lib/navigation/config';
-import type { ScanStatus } from '$lib/types';
+import { authStore } from '#lib/stores/auth.svelte';
+import { scanWorkflow } from '#lib/workflows/scan.svelte';
+import { resolveNavHref } from '#lib/navigation/config';
+import type { ScanStatus } from '#lib/types';
 
 /**
  * Route requirements configuration

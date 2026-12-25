@@ -4,12 +4,12 @@
 	import ArrowRight from '@lucide/svelte/icons/arrow-right';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { auth, getConfig, setDemoMode } from '$lib/api';
-	import { authStore } from '$lib/stores/auth.svelte';
-	import { showToast, setLoading } from '$lib/stores/ui.svelte';
-	import { authLogger as log } from '$lib/utils/logger';
-	import { completeLegacyLogin, getInitPromise } from '$lib/services/bootstrap';
-	import Button from '$lib/components/Button.svelte';
+	import { auth, getConfig, setDemoMode } from '#lib/api';
+	import { authStore } from '#lib/stores/auth.svelte';
+	import { showToast, setLoading } from '#lib/stores/ui.svelte';
+	import { authLogger as log } from '#lib/utils/logger';
+	import { completeLegacyLogin, getInitPromise } from '#lib/services/bootstrap';
+	import Button from '#lib/components/Button.svelte';
 	import { onMount } from 'svelte';
 
 	let email = $state('');

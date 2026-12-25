@@ -5,22 +5,22 @@
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import type { Snippet } from 'svelte';
 	import '../app.css';
-	import Toast from '$lib/components/Toast.svelte';
-	import SessionExpiredModal from '$lib/components/SessionExpiredModal.svelte';
-	import BottomNav from '$lib/components/BottomNav.svelte';
-	import HeaderNav from '$lib/components/HeaderNav.svelte';
-	import CollectionSelector from '$lib/components/CollectionSelector.svelte';
-	import AppContainer from '$lib/components/AppContainer.svelte';
-	import { authStore } from '$lib/stores/auth.svelte';
-	import { collectionStore } from '$lib/stores/collection.svelte';
-	import { uiStore, showToast } from '$lib/stores/ui.svelte';
-	import { getVersion } from '$lib/api';
-	import { startNavigationTransition } from '$lib/utils/viewTransition';
+	import Toast from '#lib/components/Toast.svelte';
+	import SessionExpiredModal from '#lib/components/SessionExpiredModal.svelte';
+	import BottomNav from '#lib/components/BottomNav.svelte';
+	import HeaderNav from '#lib/components/HeaderNav.svelte';
+	import CollectionSelector from '#lib/components/CollectionSelector.svelte';
+	import AppContainer from '#lib/components/AppContainer.svelte';
+	import { authStore } from '#lib/stores/auth.svelte';
+	import { collectionStore } from '#lib/stores/collection.svelte';
+	import { uiStore, showToast } from '#lib/stores/ui.svelte';
+	import { getVersion } from '#lib/api';
+	import { startNavigationTransition } from '#lib/utils/viewTransition';
 
-	import { initializeApp, retryConnection } from '$lib/services/bootstrap';
-	import Button from '$lib/components/Button.svelte';
+	import { initializeApp, retryConnection } from '#lib/services/bootstrap';
+	import Button from '#lib/components/Button.svelte';
 	import { onMount, onDestroy } from 'svelte';
-	import { browser } from '$app/environment';
+	import { browser } from '$app/env';
 	import { afterNavigate, onNavigate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 

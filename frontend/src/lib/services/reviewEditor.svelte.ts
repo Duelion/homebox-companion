@@ -1,9 +1,9 @@
-import { vision } from '$lib/api/vision';
-import { authStore } from '$lib/stores/auth.svelte';
-import { tagStore } from '$lib/stores/tags.svelte';
-import { showToast } from '$lib/stores/ui.svelte';
-import { workflowLogger as log } from '$lib/utils/logger';
-import type { DeepReadonly, ReviewItem } from '$lib/types';
+import { vision } from '#lib/api/vision';
+import { authStore } from '#lib/stores/auth.svelte';
+import { tagStore } from '#lib/stores/tags.svelte';
+import { showToast } from '#lib/stores/ui.svelte';
+import { workflowLogger as log } from '#lib/utils/logger';
+import type { DeepReadonly, ReviewItem } from '#lib/types';
 
 /** Make an independent form draft while preserving File identity for upload/cache checks. */
 export function copyReviewItem(item: DeepReadonly<ReviewItem>): ReviewItem {

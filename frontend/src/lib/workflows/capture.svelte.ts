@@ -7,9 +7,9 @@
  * - Image options (separateItems, extraInstructions)
  */
 
-import { workflowLogger as log } from '$lib/utils/logger';
-import { revokeImageObjectUrls, photoId } from '$lib/services/serialize';
-import type { CapturedImage } from '$lib/types';
+import { workflowLogger as log } from '#lib/utils/logger';
+import { revokeImageObjectUrls, photoId } from '#lib/services/serialize';
+import type { CapturedImage } from '#lib/types';
 
 // =============================================================================
 // CAPTURE SERVICE CLASS

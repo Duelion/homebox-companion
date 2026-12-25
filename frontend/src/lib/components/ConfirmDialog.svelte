@@ -1,7 +1,7 @@
 <script lang="ts">
 	import Button from './Button.svelte';
 	import Card from './Card.svelte';
-	import { modalDialog } from '$lib/actions/dialog';
+	import { modalDialog } from '#lib/actions/dialog';
 
 	interface Props {
 		open: boolean;

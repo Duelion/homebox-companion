@@ -50,7 +50,7 @@ export {
 // Re-export types from vision for convenience
 export type { DetectOptions } from './vision';
 
-// Re-export domain types for consumers that import from '$lib/api'
+// Re-export domain types for consumers that import from '#lib/api'
 export type {
 	Group,
 	Location,

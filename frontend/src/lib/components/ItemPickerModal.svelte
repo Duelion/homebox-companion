@@ -5,10 +5,10 @@
 	import Check from '@lucide/svelte/icons/check';
 	import X from '@lucide/svelte/icons/x';
 	import { SvelteMap } from 'svelte/reactivity';
-	import { items as itemsApi, type BlobUrlResult } from '$lib/api';
-	import { showToast } from '$lib/stores/ui.svelte';
-	import { createLogger } from '$lib/utils/logger';
-	import type { ItemSummary, Location } from '$lib/types';
+	import { items as itemsApi, type BlobUrlResult } from '#lib/api';
+	import { showToast } from '#lib/stores/ui.svelte';
+	import { createLogger } from '#lib/utils/logger';
+	import type { ItemSummary, Location } from '#lib/types';
 	import Button from './Button.svelte';
 	import Loader from './Loader.svelte';
 	import Modal from './Modal.svelte';

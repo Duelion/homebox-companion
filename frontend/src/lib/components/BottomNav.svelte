@@ -1,22 +1,22 @@
 <script lang="ts">
-	import { page } from '$app/stores';
-	import { scanWorkflow } from '$lib/workflows/scan.svelte';
-	import { getIsDemoModeExplicit } from '$lib/api/settings';
-	import AppContainer from '$lib/components/AppContainer.svelte';
-	import NavIcon from '$lib/components/NavIcon.svelte';
+	import { page } from '$app/state';
+	import { scanWorkflow } from '#lib/workflows/scan.svelte';
+	import { getIsDemoModeExplicit } from '#lib/api/settings';
+	import AppContainer from '#lib/components/AppContainer.svelte';
+	import NavIcon from '#lib/components/NavIcon.svelte';
 	import {
 		getNavItems,
 		getScanHref,
 		isNavItemActive,
 		handleDisabledNavClick,
 		resolveNavHref,
-	} from '$lib/navigation/config';
+	} from '#lib/navigation/config';
 
 	// Explicit demo mode (HBC_DEMO_MODE env var) disables certain features like chat
 	let isDemoModeExplicit = $derived(getIsDemoModeExplicit());
 
 	// Get current path reactively
-	let currentPath = $derived($page.url.pathname);
+	let currentPath = $derived(page.url.pathname);
 
 	// Scan tab href - use workflow status to determine the best route
 	let scanHref = $derived(getScanHref(scanWorkflow.state.status));

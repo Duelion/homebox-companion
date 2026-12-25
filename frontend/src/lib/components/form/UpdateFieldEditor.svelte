@@ -6,11 +6,11 @@
 	 * Reduces duplication in ApprovalItemPanel.svelte by centralizing update field rendering.
 	 */
 	import { untrack } from 'svelte';
-	import { locations } from '$lib/api/locations';
+	import { locations } from '#lib/api/locations';
 	import type { FormSize } from './types';
 	import { getInputClass, getLabelClass } from './types';
 	import LocationSelector from './LocationSelector.svelte';
-	import { locationStore } from '$lib/stores/locations.svelte';
+	import { locationStore } from '#lib/stores/locations.svelte';
 	import TagSelector from './TagSelector.svelte';
 
 	interface DisplayInfo {

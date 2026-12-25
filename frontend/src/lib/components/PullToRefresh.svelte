@@ -8,7 +8,7 @@
 	 * Only activates on touch events - desktop mouse scrolling is unaffected.
 	 */
 	import { onMount, onDestroy } from 'svelte';
-	import { browser } from '$app/environment';
+	import { browser } from '$app/env';
 
 	interface Props {
 		/**

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import X from '@lucide/svelte/icons/x';
-	import { modalDialog } from '$lib/actions/dialog';
+	import { modalDialog } from '#lib/actions/dialog';
 
 	interface Props {
 		open: boolean;

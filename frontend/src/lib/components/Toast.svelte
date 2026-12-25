@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { uiStore, dismissToast, TOAST_DURATION_MS } from '$lib/stores/ui.svelte';
+	import { uiStore, dismissToast, TOAST_DURATION_MS } from '#lib/stores/ui.svelte';
 	import Info from '@lucide/svelte/icons/info';
 	import CheckCircle from '@lucide/svelte/icons/check-circle';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';

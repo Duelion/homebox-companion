@@ -2,34 +2,34 @@
 	import { onNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { onMount, onDestroy, untrack } from 'svelte';
-	import { ReviewEditor, copyReviewItem } from '$lib/services/reviewEditor.svelte';
-	import { getConfig } from '$lib/api/settings';
-	import { showToast } from '$lib/stores/ui.svelte';
-	import { scanWorkflow } from '$lib/workflows/scan.svelte';
-	import { prepareReviewItem } from '$lib/workflows/prepare-review-item';
-	import { createObjectUrlManager } from '$lib/utils/objectUrl';
-	import { routeGuards } from '$lib/utils/routeGuard';
-	import { getInitPromise } from '$lib/services/bootstrap';
-	import type { DeepReadonly, ReviewItem } from '$lib/types';
-	import Button from '$lib/components/Button.svelte';
-	import StepIndicator from '$lib/components/StepIndicator.svelte';
-	import ThumbnailEditor from '$lib/components/ThumbnailEditor.svelte';
+	import { ReviewEditor, copyReviewItem } from '#lib/services/reviewEditor.svelte';
+	import { getConfig } from '#lib/api/settings';
+	import { showToast } from '#lib/stores/ui.svelte';
+	import { scanWorkflow } from '#lib/workflows/scan.svelte';
+	import { prepareReviewItem } from '#lib/workflows/prepare-review-item';
+	import { createObjectUrlManager } from '#lib/utils/objectUrl';
+	import { routeGuards } from '#lib/utils/routeGuard';
+	import { getInitPromise } from '#lib/services/bootstrap';
+	import type { DeepReadonly, ReviewItem } from '#lib/types';
+	import Button from '#lib/components/Button.svelte';
+	import StepIndicator from '#lib/components/StepIndicator.svelte';
+	import ThumbnailEditor from '#lib/components/ThumbnailEditor.svelte';
 	import {
 		ItemCoreFields,
 		ItemExtendedFields,
 		ItemCustomFields,
 		TagSelector,
 		AssetIdInput,
-	} from '$lib/components/form';
-	import AppContainer from '$lib/components/AppContainer.svelte';
-	import ImagesPanel from '$lib/components/ImagesPanel.svelte';
-	import AiCorrectionPanel from '$lib/components/AiCorrectionPanel.svelte';
-	import BackLink from '$lib/components/BackLink.svelte';
-	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
-	import DuplicateWarningIcon from '$lib/components/DuplicateWarningIcon.svelte';
-	import InfoTooltip from '$lib/components/InfoTooltip.svelte';
-	import { workflowLogger as log } from '$lib/utils/logger';
-	import { longpress } from '$lib/actions/longpress';
+	} from '#lib/components/form';
+	import AppContainer from '#lib/components/AppContainer.svelte';
+	import ImagesPanel from '#lib/components/ImagesPanel.svelte';
+	import AiCorrectionPanel from '#lib/components/AiCorrectionPanel.svelte';
+	import BackLink from '#lib/components/BackLink.svelte';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import DuplicateWarningIcon from '#lib/components/DuplicateWarningIcon.svelte';
+	import InfoTooltip from '#lib/components/InfoTooltip.svelte';
+	import { workflowLogger as log } from '#lib/utils/logger';
+	import { longpress } from '#lib/actions/longpress';
 	import SquarePen from '@lucide/svelte/icons/square-pen';
 	import ImageIcon from '@lucide/svelte/icons/image';
 	import ChevronsRight from '@lucide/svelte/icons/chevrons-right';
@@ -312,7 +312,7 @@
 	function handleThumbnailSave(
 		dataUrl: string,
 		sourceImageIndex: number,
-		transform: import('$lib/types').ThumbnailTransform
+		transform: import('#lib/types').ThumbnailTransform
 	) {
 		if (!editedItem) return;
 

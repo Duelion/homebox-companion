@@ -9,13 +9,13 @@
  *
  * Uses Svelte 5 runes for fine-grained reactivity.
  */
-import { locations as locationsApi } from '$lib/api';
-import { locationStore } from '$lib/stores/locations.svelte';
-import { scanWorkflow } from '$lib/workflows/scan.svelte';
-import { authStore } from '$lib/stores/auth.svelte';
-import { showToast } from '$lib/stores/ui.svelte';
-import { createLogger } from '$lib/utils/logger';
-import type { Location } from '$lib/types';
+import { locations as locationsApi } from '#lib/api';
+import { locationStore } from '#lib/stores/locations.svelte';
+import { scanWorkflow } from '#lib/workflows/scan.svelte';
+import { authStore } from '#lib/stores/auth.svelte';
+import { showToast } from '#lib/stores/ui.svelte';
+import { createLogger } from '#lib/utils/logger';
+import type { Location } from '#lib/types';
 
 const log = createLogger({ prefix: 'LocationNavigator' });
 

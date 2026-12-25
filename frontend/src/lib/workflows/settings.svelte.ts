@@ -5,7 +5,7 @@
  * Follows the same pattern as ScanWorkflow with Svelte 5 runes.
  */
 
-import { settingsLogger as log } from '$lib/utils/logger';
+import { settingsLogger as log } from '#lib/utils/logger';
 import {
 	getConfig,
 	getLogs,
@@ -22,11 +22,11 @@ import {
 	type FieldPreferences,
 	type EffectiveDefaults,
 	type CustomFieldDefinition,
-} from '$lib/api/settings';
-import { tags as tagsApi } from '$lib/api';
-import type { Tag } from '$lib/types';
-import { getLogBuffer, clearLogBuffer, exportLogs, type LogEntry } from '$lib/utils/logger';
-import { chatStore } from '$lib/stores/chat.svelte';
+} from '#lib/api/settings';
+import { tags as tagsApi } from '#lib/api';
+import type { Tag } from '#lib/types';
+import { getLogBuffer, clearLogBuffer, exportLogs, type LogEntry } from '#lib/utils/logger';
+import { chatStore } from '#lib/stores/chat.svelte';
 
 // =============================================================================
 // ERROR HANDLING HELPER

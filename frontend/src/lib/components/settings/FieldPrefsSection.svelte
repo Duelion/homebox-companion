@@ -22,10 +22,10 @@
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Settings2 from '@lucide/svelte/icons/settings-2';
 	import FileText from '@lucide/svelte/icons/file-text';
-	import { settingsService, FIELD_META } from '$lib/workflows/settings.svelte';
+	import { settingsService, FIELD_META } from '#lib/workflows/settings.svelte';
 
-	import Button from '$lib/components/Button.svelte';
-	import FullscreenPanel from '$lib/components/FullscreenPanel.svelte';
+	import Button from '#lib/components/Button.svelte';
+	import FullscreenPanel from '#lib/components/FullscreenPanel.svelte';
 
 	const service = settingsService;
 

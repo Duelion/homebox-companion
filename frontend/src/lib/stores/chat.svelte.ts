@@ -5,7 +5,7 @@
  * messages, streaming state, and pending approvals.
  */
 
-import { browser } from '$app/environment';
+import { browser } from '$app/env';
 import { chat, type ChatEvent, type ChatStatusResponse, type PendingApproval } from '../api/chat';
 import { locationNavigator } from '../services/locationNavigator.svelte';
 import { chatLogger as log } from '../utils/logger';

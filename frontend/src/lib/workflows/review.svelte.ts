@@ -7,10 +7,10 @@
  * - Item confirmation and confirmation list management
  * - Editing confirmed items
  */
-import { createUuidV4 } from '$lib/utils/uuid';
+import { createUuidV4 } from '#lib/utils/uuid';
 
-import type { ReviewItem, ConfirmedItem } from '$lib/types';
-import { copyReviewItem } from '$lib/services/reviewEditor.svelte';
+import type { ReviewItem, ConfirmedItem } from '#lib/types';
+import { copyReviewItem } from '#lib/services/reviewEditor.svelte';
 
 // =============================================================================
 // REVIEW SERVICE CLASS

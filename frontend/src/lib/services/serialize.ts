@@ -9,7 +9,7 @@
  * - Object URLs (blob:...) are session-scoped and become invalid after page reload
  * - Base64 data URLs preserve image bytes across reloads
  */
-import { createUuidV4 } from '$lib/utils/uuid';
+import { createUuidV4 } from '#lib/utils/uuid';
 
 import type {
 	CapturedImage,
@@ -22,7 +22,7 @@ import type {
 	ImageAnalysisStatus,
 	ItemSubmissionStatus,
 	DuplicateMatch,
-} from '$lib/types';
+} from '#lib/types';
 
 // =============================================================================
 // STORED TYPES (Serializable - no File objects or Object URLs)

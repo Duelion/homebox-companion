@@ -6,7 +6,7 @@
  * Note: Auth cleanup (clearing location state on logout) is handled explicitly
  * in the auth.svelte.ts logout() function to avoid memory leaks from unsubscribed listeners.
  */
-import type { Location, LocationTreeNode } from '$lib/types';
+import type { Location, LocationTreeNode } from '#lib/types';
 import { SvelteMap } from 'svelte/reactivity';
 
 // =============================================================================

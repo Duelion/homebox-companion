@@ -1,12 +1,12 @@
 <script lang="ts">
-	import { modalDialog } from '$lib/actions/dialog';
+	import { modalDialog } from '#lib/actions/dialog';
 	import { onMount, tick } from 'svelte';
 	import X from '@lucide/svelte/icons/x';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import SwitchCamera from '@lucide/svelte/icons/switch-camera';
 	import Upload from '@lucide/svelte/icons/upload';
-	import { captureVideoFrame, describeCameraError } from '$lib/utils/cameraCapture';
-	import { createLogger } from '$lib/utils/logger';
+	import { captureVideoFrame, describeCameraError } from '#lib/utils/cameraCapture';
+	import { createLogger } from '#lib/utils/logger';
 
 	const log = createLogger({ prefix: 'Camera' });
 

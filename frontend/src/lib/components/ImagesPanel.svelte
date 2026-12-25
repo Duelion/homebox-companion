@@ -1,12 +1,12 @@
 <script lang="ts">
-	import { validateCaptureImage } from '$lib/utils/validateCaptureImage';
+	import { validateCaptureImage } from '#lib/utils/validateCaptureImage';
 	import { onMount } from 'svelte';
 	import { slide } from 'svelte/transition';
 	import { prefersReducedMotion } from 'svelte/motion';
-	import { showToast } from '$lib/stores/ui.svelte';
-	import { createObjectUrlManager } from '$lib/utils/objectUrl';
-	import { shouldUseInPageCamera } from '$lib/utils/cameraCapture';
-	import CameraCapture from '$lib/components/CameraCapture.svelte';
+	import { showToast } from '#lib/stores/ui.svelte';
+	import { createObjectUrlManager } from '#lib/utils/objectUrl';
+	import { shouldUseInPageCamera } from '#lib/utils/cameraCapture';
+	import CameraCapture from '#lib/components/CameraCapture.svelte';
 	import Camera from '@lucide/svelte/icons/camera';
 	import Upload from '@lucide/svelte/icons/upload';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';

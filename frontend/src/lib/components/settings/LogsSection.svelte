@@ -9,10 +9,10 @@
 	import MessageSquare from '@lucide/svelte/icons/message-square';
 	import Code from '@lucide/svelte/icons/code';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
-	import { settingsService } from '$lib/workflows/settings.svelte';
-	import { chatStore } from '$lib/stores/chat.svelte';
-	import LogViewer from '$lib/components/LogViewer.svelte';
-	import LogPanel from '$lib/components/settings/LogPanel.svelte';
+	import { settingsService } from '#lib/workflows/settings.svelte';
+	import { chatStore } from '#lib/stores/chat.svelte';
+	import LogViewer from '#lib/components/LogViewer.svelte';
+	import LogPanel from '#lib/components/settings/LogPanel.svelte';
 
 	const service = settingsService;
 	const logsId = $props.id();

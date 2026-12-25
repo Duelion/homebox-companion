@@ -4,7 +4,7 @@
 	 *
 	 * Allows users to configure multiple LLM providers and switch between them.
 	 */
-	import { ApiError } from '$lib/api/client';
+	import { ApiError } from '#lib/api/client';
 	import { onMount, onDestroy, tick } from 'svelte';
 	import FlaskConical from '@lucide/svelte/icons/flask-conical';
 	import Plus from '@lucide/svelte/icons/plus';
@@ -12,10 +12,10 @@
 	import Zap from '@lucide/svelte/icons/zap';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
-	import { llmProfiles, type LLMProfile, type ProfileStatus } from '$lib/api/settings';
-	import Button from '$lib/components/Button.svelte';
+	import { llmProfiles, type LLMProfile, type ProfileStatus } from '#lib/api/settings';
+	import Button from '#lib/components/Button.svelte';
 	import InferenceOptions from './InferenceOptions.svelte';
-	import Modal from '$lib/components/Modal.svelte';
+	import Modal from '#lib/components/Modal.svelte';
 
 	// State
 	let profiles = $state<LLMProfile[]>([]);

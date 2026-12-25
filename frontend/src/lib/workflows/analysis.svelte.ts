@@ -8,11 +8,11 @@
  * - Default tag loading
  */
 
-import { assetIdError } from '$lib/utils/assetId';
-import { vision, fieldPreferences } from '$lib/api/index';
-import { tagStore } from '$lib/stores/tags.svelte';
-import { workflowLogger as log } from '$lib/utils/logger';
-import type { CapturedImage, ReviewItem, Progress, ImageAnalysisStatus } from '$lib/types';
+import { assetIdError } from '#lib/utils/assetId';
+import { vision, fieldPreferences } from '#lib/api/index';
+import { tagStore } from '#lib/stores/tags.svelte';
+import { workflowLogger as log } from '#lib/utils/logger';
+import type { CapturedImage, ReviewItem, Progress, ImageAnalysisStatus } from '#lib/types';
 
 // =============================================================================
 // CONCURRENCY CONTROL

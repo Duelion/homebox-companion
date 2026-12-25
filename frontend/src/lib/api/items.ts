@@ -2,7 +2,7 @@
  * Items API endpoints
  */
 
-import { normalizeAssetId } from '$lib/utils/assetId';
+import { normalizeAssetId } from '#lib/utils/assetId';
 import { request, requestFormData, requestBlobUrl, type BlobUrlResult } from './client';
 import { apiLogger as log } from '../utils/logger';
 import type { BatchCreateRequest, BatchCreateResponse, ItemSummary } from '../types';

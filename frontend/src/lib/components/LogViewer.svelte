@@ -5,8 +5,8 @@
 	 * Supports both backend logs (raw string) and frontend logs (LogEntry[]).
 	 * Applies Loguru-compatible color styling to log levels.
 	 */
-	import type { LogEntry } from '$lib/utils/logger';
-	import { colorizeBackendLogs, colorizeFrontendLogs } from '$lib/utils/logColors';
+	import type { LogEntry } from '#lib/utils/logger';
+	import { colorizeBackendLogs, colorizeFrontendLogs } from '#lib/utils/logColors';
 
 	type LogSource =
 		| { type: 'backend'; logs: string }

@@ -15,7 +15,7 @@
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import Maximize2 from '@lucide/svelte/icons/maximize-2';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
-	import FullscreenPanel from '$lib/components/FullscreenPanel.svelte';
+	import FullscreenPanel from '#lib/components/FullscreenPanel.svelte';
 
 	interface Props {
 		/** Panel title */

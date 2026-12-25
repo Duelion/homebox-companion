@@ -1,13 +1,4 @@
 {
 	"extends": "./tsconfig.json",
-	"compilerOptions": {
-		"noEmit": true
-	},
-	"include": [
-		".svelte-kit/ambient.d.ts",
-		".svelte-kit/non-ambient.d.ts",
-		".svelte-kit/types/**/*.d.ts",
-		"playwright.config.ts",
-		"tests/**/*.ts"
-	]
+	"include": ["playwright.config.ts", "tests/**/*.ts"]
 }

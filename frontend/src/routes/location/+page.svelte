@@ -3,35 +3,35 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
-	import { locations as locationsApi } from '$lib/api';
+	import { locations as locationsApi } from '#lib/api';
 	import {
 		clearCounts,
 		countsRevision,
 		recursiveCounts,
 		directCounts,
-	} from '$lib/services/locationCounts.svelte';
-	import { ApiError } from '$lib/api/client';
-	import { authStore } from '$lib/stores/auth.svelte';
-	import { locationStore } from '$lib/stores/locations.svelte';
-	import { locationNavigator } from '$lib/services/locationNavigator.svelte';
-	import { fetchTags } from '$lib/stores/tags.svelte';
-	import { showToast } from '$lib/stores/ui.svelte';
-	import { scanWorkflow } from '$lib/workflows/scan.svelte';
-	import { routeGuards } from '$lib/utils/routeGuard';
-	import { getInitPromise } from '$lib/services/bootstrap';
-	import { createLogger } from '$lib/utils/logger';
-	import { resolveQrUrl } from '$lib/utils/qrUrl';
-	import type { Location } from '$lib/types';
-	import Button from '$lib/components/Button.svelte';
-	import Skeleton from '$lib/components/Skeleton.svelte';
-	import StepIndicator from '$lib/components/StepIndicator.svelte';
-	import LocationModal from '$lib/components/LocationModal.svelte';
-	import ItemPickerModal from '$lib/components/ItemPickerModal.svelte';
-	import BackLink from '$lib/components/BackLink.svelte';
-	import QrScanner from '$lib/components/QrScanner.svelte';
-	import PullToRefresh from '$lib/components/PullToRefresh.svelte';
-	import RecoveryBanner from '$lib/components/RecoveryBanner.svelte';
-	import type { SessionSummary } from '$lib/services/sessionPersistence';
+	} from '#lib/services/locationCounts.svelte';
+	import { ApiError } from '#lib/api/client';
+	import { authStore } from '#lib/stores/auth.svelte';
+	import { locationStore } from '#lib/stores/locations.svelte';
+	import { locationNavigator } from '#lib/services/locationNavigator.svelte';
+	import { fetchTags } from '#lib/stores/tags.svelte';
+	import { showToast } from '#lib/stores/ui.svelte';
+	import { scanWorkflow } from '#lib/workflows/scan.svelte';
+	import { routeGuards } from '#lib/utils/routeGuard';
+	import { getInitPromise } from '#lib/services/bootstrap';
+	import { createLogger } from '#lib/utils/logger';
+	import { resolveQrUrl } from '#lib/utils/qrUrl';
+	import type { Location } from '#lib/types';
+	import Button from '#lib/components/Button.svelte';
+	import Skeleton from '#lib/components/Skeleton.svelte';
+	import StepIndicator from '#lib/components/StepIndicator.svelte';
+	import LocationModal from '#lib/components/LocationModal.svelte';
+	import ItemPickerModal from '#lib/components/ItemPickerModal.svelte';
+	import BackLink from '#lib/components/BackLink.svelte';
+	import QrScanner from '#lib/components/QrScanner.svelte';
+	import PullToRefresh from '#lib/components/PullToRefresh.svelte';
+	import RecoveryBanner from '#lib/components/RecoveryBanner.svelte';
+	import type { SessionSummary } from '#lib/services/sessionPersistence';
 	import MapPin from '@lucide/svelte/icons/map-pin';
 	import SquarePen from '@lucide/svelte/icons/square-pen';
 	import ArrowRight from '@lucide/svelte/icons/arrow-right';

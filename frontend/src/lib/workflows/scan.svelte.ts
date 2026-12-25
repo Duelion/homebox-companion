@@ -14,8 +14,8 @@
  * - SubmissionService: Homebox submission
  */
 
-import { itemValidationError } from '$lib/utils/itemValidation';
-import { workflowLogger as log } from '$lib/utils/logger';
+import { itemValidationError } from '#lib/utils/itemValidation';
+import { workflowLogger as log } from '#lib/utils/logger';
 import { CaptureService } from './capture.svelte';
 import { AnalysisService } from './analysis.svelte';
 import { ReviewService } from './review.svelte';
@@ -28,12 +28,12 @@ import type {
 	ReviewItem,
 	SubmissionResult,
 	ImageAnalysisStatus,
-} from '$lib/types';
+} from '#lib/types';
 import {
 	ScanPersistence,
 	captureSessionScope,
 	type SessionSummary,
-} from '$lib/services/scanPersistence';
+} from '#lib/services/scanPersistence';
 
 // =============================================================================
 // CONSTANTS

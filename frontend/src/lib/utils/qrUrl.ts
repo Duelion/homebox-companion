@@ -1,4 +1,4 @@
-import { ApiError, request } from '$lib/api/client';
+import { ApiError, request } from '#lib/api/client';
 
 type ScanResult = { url: string } | { error: string };
 

@@ -15,14 +15,14 @@ function load(filename, imports = {}, globals = {}) {
 	const exports = {};
 	runInNewContext(outputText, {
 		exports,
-		require: (name) => (name === '$lib/utils/uuid' ? uuid : imports[name]),
+		require: (name) => (name === '#lib/utils/uuid' ? uuid : imports[name]),
 		crypto: globalThis.crypto,
 		...globals,
 	});
 	return exports;
 }
 const uuid = load('../utils/uuid.ts');
-const serialize = load('serialize.ts', { '$lib/utils/uuid': uuid });
+const serialize = load('serialize.ts', { '#lib/utils/uuid': uuid });
 function draft(name = 'Original') {
 	return {
 		status: 'reviewing',
@@ -53,7 +53,7 @@ function harness() {
 				return true;
 			},
 		},
-		'$lib/utils/logger': {
+		'#lib/utils/logger': {
 			workflowLogger: {
 				error: (error) => {
 					throw error;
@@ -187,7 +187,7 @@ test('failed storage transaction cannot report a saved checkpoint', async () => 
 			captureSessionScope: () => ({ contextId: 'u', groupId: 'g' }),
 			save: async () => false,
 		},
-		'$lib/utils/logger': { workflowLogger: { error() {} } },
+		'#lib/utils/logger': { workflowLogger: { error() {} } },
 	});
 	const live = { ...draft(), images: [] };
 	assert.equal(
@@ -218,7 +218,7 @@ test('collection changes invalidate pending writes even before a workflow reset'
 				return true;
 			},
 		},
-		'$lib/utils/logger': { workflowLogger: { error() {} } },
+		'#lib/utils/logger': { workflowLogger: { error() {} } },
 	});
 	const saving = new ScanPersistence().save(
 		() => draft(),
@@ -274,7 +274,7 @@ test('review confirmation consumes an identity once and rejects stale same-photo
 	const { ReviewService } = load(
 		'../workflows/review.svelte.ts',
 		{
-			'$lib/services/reviewEditor.svelte': { copyReviewItem: (item) => ({ ...item }) },
+			'#lib/services/reviewEditor.svelte': { copyReviewItem: (item) => ({ ...item }) },
 		},
 		{ $state: (value) => value }
 	);
@@ -333,7 +333,7 @@ test('an obsolete autosave cannot replace the latest completed Saved indicator',
 			'./analysis.svelte': { AnalysisService: EmptyService },
 			'./review.svelte': { ReviewService: EmptyService },
 			'./submission.svelte': { SubmissionService: EmptyService },
-			'$lib/services/scanPersistence': {
+			'#lib/services/scanPersistence': {
 				ScanPersistence: class {
 					save() {
 						return new Promise((resolve) => saves.push(resolve));
@@ -360,7 +360,7 @@ test('a long statistics call and its sibling stay pending for the backend deadli
 	const { chatStore } = load(
 		'../stores/chat.svelte.ts',
 		{
-			'$app/environment': { browser: false },
+			'$app/env': { browser: false },
 			'../utils/logger': { chatLogger: { trace() {}, warn() {} } },
 		},
 		{ $state: (v) => v, setTimeout, clearTimeout }
