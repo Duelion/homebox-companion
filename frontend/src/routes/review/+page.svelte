@@ -72,7 +72,8 @@
 	let showThumbnailEditor = $state(false);
 	const editor = new ReviewEditor();
 	let isAdvancing = $state(false);
-	const isProcessing = $derived(editor.isProcessing || isAdvancing);
+	let importing = $state(false);
+	const isProcessing = $derived(editor.isProcessing || isAdvancing || importing);
 	const allImages = $derived([
 		...(editedItem?.originalFile ? [editedItem.originalFile] : []),
 		...(editedItem?.additionalImages ?? []),
@@ -500,6 +501,7 @@
 				<!-- Images panel -->
 				{#key currentItem?.reviewId}
 					<ImagesPanel
+						bind:importing
 						bind:images={() => allImages, setReviewImages}
 						customThumbnail={editedItem.customThumbnail}
 						onCustomThumbnailClear={() => {

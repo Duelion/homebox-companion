@@ -3,7 +3,13 @@ import { test, expect } from './fixtures/test';
 import type { Page } from '@playwright/test';
 import { json } from './fixtures/api';
 import { createdItem, detectedItems } from './fixtures/data';
-import { selectLocation, analyzePhotos, confirmItems, submitItems } from './helpers/scan';
+import {
+	selectLocation,
+	uploadPhoto,
+	analyzePhotos,
+	confirmItems,
+	submitItems,
+} from './helpers/scan';
 import { fileURLToPath } from 'node:url';
 
 const photos = [1, 2].map((n) =>
@@ -272,5 +278,35 @@ test(
 		await submitItems(page);
 		await expect(page).toHaveURL(/\/success$/);
 		expect(attachments).toEqual(['thumbnail_Lamp.jpg', 'single_item_multi_image_1.jpg']);
+	}
+);
+
+test(
+	'review converts a HEIC view before sending both photos for correction',
+	{ tag: '@cross-browser' },
+	async ({ page, api }) => {
+		api.on('POST', '/api/tools/vision/detect', () => json(detectedItems(['Lamp'])));
+		let body = '';
+		api.on('POST', '/api/tools/vision/correct', (request) => {
+			body = request.postDataBuffer()!.toString('latin1');
+			return json(detectedItems(['Desk lamp']));
+		});
+		await selectLocation(page);
+		await uploadPhoto(page);
+		await analyzePhotos(page);
+		await page.getByRole('button', { name: /Attached Photos/ }).click();
+		const picker = page.waitForEvent('filechooser');
+		await page.getByRole('button', { name: 'Upload', exact: true }).click();
+		await (
+			await picker
+		).setFiles(fileURLToPath(new URL('../../../tests/assets/review-view.heic', import.meta.url)));
+		await expect(page.getByText('2 photos', { exact: true })).toBeVisible({ timeout: 10000 });
+		await page.getByRole('button', { name: 'AI Correction', exact: true }).click();
+		await page.getByPlaceholder(/The brand is Sony/).fill('Refine the name');
+		await page.getByRole('button', { name: 'Correct with AI', exact: true }).click();
+		await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Desk lamp');
+		expect(body).toContain('name="image"; filename="multi_item_single_image.jpg"');
+		expect(body).toContain('name="additional_images"; filename="review-view.jpg"');
+		expect(body).not.toContain('review-view.heic');
 	}
 );
