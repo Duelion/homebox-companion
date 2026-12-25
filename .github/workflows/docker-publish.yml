@@ -16,13 +16,74 @@ env:
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
+  lookup:
+    name: Check for full validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      actions: read
+    outputs:
+      reused: ${{ steps.check.outputs.reused }}
+    steps:
+      - name: Find or wait for validation of the release commit
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: python
+        run: |
+          import json, os, subprocess, time
+
+          if os.environ["GITHUB_EVENT_NAME"] != "release":
+              print("Manual Docker builds always use fresh validation.")
+              raise SystemExit(0)
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          sha = os.environ["GITHUB_SHA"]
+
+          def api(path):
+              return json.loads(subprocess.check_output(["gh", "api", f"repos/{repo}/actions/{path}"]))
+
+          def find_run():
+              data = api(f"workflows/validate.yml/runs?head_sha={sha}&per_page=100")
+              runs = data["workflow_runs"]
+              return max((
+                  run for run in runs
+                  if run["head_sha"] == sha
+                  and (run["event"] == "workflow_dispatch" or
+                       (run["event"] == "push" and run["head_branch"] == "main"))
+              ), key=lambda run: run["run_number"], default=None)
+
+          run = find_run()
+          if run is None:
+              # A tag may be released immediately after pushing main.
+              time.sleep(10)
+              run = find_run()
+          if run is None:
+              print(f"No full run for {sha}. Running validation before publishing.")
+          else:
+              print(f"Using {run['html_url']} for {sha}", flush=True)
+              while run["status"] != "completed":
+                  time.sleep(20)
+                  run = api(f"runs/{run['id']}")
+              if run["head_sha"] != sha or run["conclusion"] != "success":
+                  raise SystemExit(f"Validation {run['conclusion']}. Fix or rerun validation before publishing.")
+              with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                  print("reused=true", file=output)
+
   validate:
+    needs: lookup
+    if: needs.lookup.outputs.reused != 'true'
     permissions:
       contents: read
     uses: ./.github/workflows/validate.yml
 
   build-and-push:
-    needs: validate
+    needs: [lookup, validate]
+    # A skipped validation is acceptable only after a verified successful run.
+    if: >-
+      ${{ !cancelled() && needs.lookup.result == 'success' &&
+      (needs.validate.result == 'success' ||
+       (needs.validate.result == 'skipped' && needs.lookup.outputs.reused == 'true')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

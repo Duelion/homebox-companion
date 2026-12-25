@@ -5,11 +5,12 @@ on:
   workflow_call:
   pull_request:
   push:
-    branches: [dev]
+    branches: [dev, main]
 
 concurrency:
-  group: validate-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
+  # A later main push must not cancel a run a release is waiting for.
+  group: validate-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || 'latest' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
 
 permissions:
   contents: read
@@ -62,7 +63,7 @@ jobs:
         run: npm run verify
       # A called workflow inherits the Docker caller's release or manual event.
       - name: Build frontend
-        if: &full github.base_ref == 'main' || github.event_name == 'workflow_dispatch' || github.event_name == 'release'
+        if: &full github.event_name == 'workflow_dispatch' || github.event_name == 'release' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
         run: npm run build
       - name: Install Playwright browsers
         if: *full

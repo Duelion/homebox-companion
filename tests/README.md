@@ -210,14 +210,21 @@ appropriate Python suites.
 
 | Trigger | Checks |
 | --- | --- |
-| Push to `dev` or pull request targeting a branch other than `main` | Python quality checks and default pytest, plus frontend type checks, lint, formatting and unit tests |
-| Pull request targeting `main` or manual **Validate** run | Quick checks plus the frontend build, browser and visual tests, full-stack smoke test, both Homebox versions and production container storage |
-| Release, prerelease or manual Docker build | Full validation of the same commit before the Docker job can run |
+| Push to `dev` or any pull request | Python quality checks and default pytest, plus frontend type checks, lint, formatting and unit tests |
+| Push to `main` or manual **Validate** run | Quick checks plus the frontend build, browser and visual tests, full-stack smoke test, both Homebox versions and production container storage |
+| Release or prerelease | Reuse or wait for full validation of the exact release commit. Run it inline if absent. |
+| Manual Docker build | Fresh full validation before building |
 
 For changes to capture, storage, or Homebox integration, run **Actions → Validate →
 Run workflow** on the working branch for early integration feedback. This workflow
 does not publish images. The Docker workflow runs after GitHub publishes a release,
-so use the `main` pull request or manual validation to catch failures before tagging.
+so check the `main` run or manually validate the intended commit before tagging.
+
+Only a **Validate** run from a push to `main` or a manual dispatch qualifies.
+The newest matching run takes precedence. The release job waits up to 45 minutes
+for a queued or running check. Failure, cancellation, timeout or a lookup error
+blocks Docker publishing. After validation succeeds, rerun the Docker workflow
+from the release event. A manual Docker build publishes a different test tag.
 
 Python checks use the committed `uv.lock` and frontend checks use `npm ci`.
 The Homebox matrix uses a sentinel key and the seven-file allowlist above.
