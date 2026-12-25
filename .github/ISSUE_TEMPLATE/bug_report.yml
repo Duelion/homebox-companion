@@ -3,6 +3,10 @@ description: Report a bug or unexpected behavior
 title: "[Bug]: "
 labels: ["bug", "needs-triage"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        **This issue will be public.** If you suspect a security vulnerability, [report it privately](https://github.com/Duelion/homebox-companion/security/advisories/new) instead.
   - type: textarea
     id: description
     attributes:

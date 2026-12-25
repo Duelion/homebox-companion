@@ -512,6 +512,10 @@ Customize how AI formats detected item fields. Set via environment variables or 
 - **Use the Settings page** – Customize AI behavior, define custom fields, and manage LLM profiles without restarting.
 - **Long press to confirm all** – On the review screen, long-press the confirm button, then choose **Confirm All** to accept the remaining valid items.
 
+## Security
+
+[Report a vulnerability privately](https://github.com/Duelion/homebox-companion/security/advisories/new). Please keep security details out of public issues and discussions. See our [security policy](SECURITY.md) for supported versions and what to include.
+
 ## Development
 
 Open pull requests against `dev`.
