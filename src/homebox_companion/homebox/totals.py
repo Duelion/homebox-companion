@@ -115,7 +115,9 @@ async def location_totals(
         if placement_map is None and item.get("archived"):
             continue
         key = item["id"]
-        if key not in placement:
+        # A nested item moved between reads looks exactly like an override
+        # in the tree. Confirm ambiguous rows within the same detail budget.
+        if key not in placement or placement[key] != parents[key]:
             if not remaining:
                 raise ValueError("Too many unresolved placements")
             remaining -= 1
@@ -123,6 +125,8 @@ async def location_totals(
             if detail["id"] != key or _parent(detail) != parents[key]:
                 raise ValueError("Placement changed during calculation")
             override = detail.get("locationId")
+            if key in placement and placement[key] != override:
+                raise ValueError("Placement changed during calculation")
             if (
                 override
                 and override != parents[key]

@@ -113,6 +113,7 @@ class _LocationClient:
     def __init__(self, tree: list[dict[str, Any]] | None = None) -> None:
         self.tree = tree or []
         self.locations: dict[str, dict[str, Any]] = {}
+        self.details: dict[str, dict[str, Any]] = {}
         self.all_locations: list[dict[str, Any]] = []
         self.item_pages: list[list[dict[str, Any]]] = []
         self.requested_item_pages: list[int] = []
@@ -131,6 +132,9 @@ class _LocationClient:
             "pageSize": len(self.item_pages[0]),
             "total": sum(map(len, self.item_pages)),
         }
+
+    async def get_item(self, token: str, item_id: str) -> dict[str, Any]:
+        return self.details[item_id]
 
     async def get_location(self, token: str, location_id: str) -> dict[str, Any]:
         if location_id in self.fail_ids:
@@ -329,11 +333,19 @@ def test_override_is_local_and_incomplete_reads_fail_closed() -> None:
             {"id": "loose", "parent": {"id": "box"}, "quantity": 0.5},
         ]
     ]
+    client.details["box"] = {"id": "box", "parent": {"id": "outer"}, "locationId": "b"}
     with _http_client(client) as http:
         path = "/locations/tree?include_item_totals=true"
         a, b = http.get(path).json()
         assert a["totalItemCount"] == 1 and a["totalItemQuantity"] == 0.5
         assert b["totalItemCount"] == 0
+        client.item_pages[0][1]["archived"] = False
+        a, b = http.get(path).json()
+        assert a["totalItemQuantity"] == 0.5 and b["totalItemQuantity"] == 1
+        # The same tree with a direct move instead of an override is stale.
+        client.details["box"] = {"id": "box", "parent": {"id": "b"}}
+        assert http.get(path).status_code == 503
+        client.item_pages[0][1]["archived"] = True
         client.tree.append(box)
         assert http.get(path).status_code == 503
         client.tree.pop()
