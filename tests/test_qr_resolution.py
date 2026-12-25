@@ -243,6 +243,9 @@ def test_shortener_environment(monkeypatch):
         "http://kutt:0",
         "http://kutt:-1",
         "https://kutt:65536",
+        "https://kutt:4_43",
+        "https://kutt:+443",
+        "https://[fd00::1]:+443",
     ],
 )
 def test_invalid_shortener_config(entry):
@@ -312,5 +315,9 @@ async def test_mixed_public_lan_dns_rejected(resolver):
 
 
 def test_explicit_shortener_port_boundaries():
-    settings = Settings(_env_file=None, qr_trusted_shorteners="http://kutt:1,https://kutt:65535")
-    assert settings.qr_shortener_origins == {("http", b"kutt", 1), ("https", b"kutt", 65535)}
+    settings = Settings(_env_file=None, qr_trusted_shorteners="http://kutt:1,https://kutt:65535,http://[fd00::1]:3000/")
+    assert settings.qr_shortener_origins == {
+        ("http", b"kutt", 1),
+        ("https", b"kutt", 65535),
+        ("http", b"fd00::1", 3000),
+    }

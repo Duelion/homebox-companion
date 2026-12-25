@@ -96,6 +96,12 @@ class Settings(BaseSettings):
             origin = entry.strip()
             if not origin:
                 continue
+            authority = origin.partition("://")[2].removesuffix("/")
+            # Ignore the colons inside a bracketed IPv6 address. Check the
+            # spelling before HTTPX normalizes explicit default ports.
+            _, separator, port = authority.rpartition("]")[2].partition(":")
+            if separator and not (port.isascii() and port.isdecimal()):
+                raise ValueError("Expected a numeric QR shortener port")
             try:
                 url = httpx.URL(origin)
             except httpx.InvalidURL:
@@ -106,9 +112,8 @@ class Settings(BaseSettings):
                 or (url.port is not None and not 1 <= url.port <= 65535)
                 or any(c in origin for c in "@?#%*\\")
                 or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in origin)
-                or "/" in origin.partition("://")[2].removesuffix("/")
-                or not origin.partition("://")[2]
-                or origin.rstrip("/").endswith(":")
+                or "/" in authority
+                or not authority
             ):
                 raise ValueError("Use exact HTTP(S) QR shortener origins without paths, credentials or wildcards")
             origins.append(str(url.copy_with(path="")))
