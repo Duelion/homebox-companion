@@ -31,19 +31,17 @@ for (const suffix of ['', ' @mobile']) {
 		await installProgressClock(page);
 		api.on('POST', '/api/tools/vision/detect', () => json(detectedItems(['Desk lamp'])));
 
-		let reviewNavigations = 0;
-		page.on('framenavigated', (frame) => {
-			if (frame === page.mainFrame() && new URL(frame.url()).pathname === '/review') {
-				reviewNavigations++;
-			}
-		});
-
 		await beginAnalysis(page);
 		await expect(page.getByText('Analysis complete!')).toBeVisible();
+		const captureHistoryLength = await page.evaluate(() => history.length);
 		await page.clock.runFor(1_500);
 		await expect(page).toHaveURL(/\/review$/);
 		await page.clock.runFor(2_000);
-		expect(reviewNavigations).toBe(1);
+		// WebKit can emit two frame events for a single same-document navigation.
+		await expect(page).toHaveURL(/\/review$/);
+		expect(await page.evaluate(() => history.length)).toBe(captureHistoryLength + 1);
+		await page.goBack();
+		await expect(page).toHaveURL(/\/capture$/);
 	});
 
 	test(`leaving capture during completion delay keeps Settings active${suffix}`, async ({
