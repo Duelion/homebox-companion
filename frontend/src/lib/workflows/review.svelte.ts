@@ -52,6 +52,8 @@ export class ReviewService {
 			copyReviewItem({
 				...draft,
 				...fields,
+				// A sibling shares the source photos, not the first result's metadata.
+				custom_fields: fields.custom_fields ?? null,
 				reviewId: createUuidV4(),
 				asset_id: null,
 				duplicate_match: null,

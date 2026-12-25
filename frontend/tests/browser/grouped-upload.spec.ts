@@ -122,7 +122,19 @@ test('correcting a grouped result sends its retained views and preserves a split
 	let body = '';
 	api.on('POST', '/api/tools/vision/correct', (r) => {
 		body = r.postDataBuffer()!.toString('latin1');
-		return json(detectedItems(['Brush', 'Stand']));
+		const result = detectedItems(['Brush', 'Stand']);
+		result.items[0].custom_fields = { Warranty: 'Two years' };
+		result.items[1].custom_fields = null;
+		return json(result);
+	});
+	const submitted = new Map<string, unknown>();
+	api.on('POST', '/api/items', (request) => {
+		const [item] = request.postDataJSON().items;
+		submitted.set(item.name, item.custom_fields);
+		return json(createdItem(item.name));
+	});
+	api.on('POST', /^\/api\/items\/[^/]+\/attachments$/, () => {
+		return json({});
 	});
 	await selectLocation(page);
 	await choose(page, 'Upload');
@@ -134,6 +146,11 @@ test('correcting a grouped result sends its retained views and preserves a split
 	expect(body).toContain('name="additional_images"; filename="single_item_multi_image_2.jpg"');
 	await page.getByRole('button', { name: 'Confirm', exact: true }).click();
 	await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Stand');
+	await confirmItems(page, 1);
+	await submitItems(page);
+	await expect(page).toHaveURL(/\/success$/);
+	expect(submitted.get('Brush')).toEqual({ Warranty: 'Two years' });
+	expect(submitted.get('Stand')).toBeNull();
 });
 
 test('independent source after removing the middle failure and reloading', async ({
