@@ -973,5 +973,19 @@ async def test_mixed_pack_and_unit_costs_preserve_other_multipliers(mock_client)
     rows[1]["quantity"] = 4
     updated = await tool.execute(mock_client, "token", tool.Params(operation="sum", batch_item_ids=["hinges"]))
     assert updated.data["current_purchase_cost"] == 45.5
+    ordinary = await tool.execute(mock_client, "token", tool.Params(operation="sum"))
+    assert ordinary.data["batch_items_applied"] == []
+    assert ordinary.data["current_purchase_cost"] == 158
+    mock_client.get_item.assert_not_awaited()
     with pytest.raises(ValueError):
         tool.Params(operation="sum", price_basis="per_record", batch_item_ids=["hinges"])
+
+
+@pytest.mark.asyncio
+async def test_quantity_change_reports_actual_before_and_saved_units(mock_client):
+    mock_client.get_item.return_value = {"id": "i", "name": "Sleeves", "quantity": 10}
+    mock_client.update_item.return_value = {"id": "i", "name": "Sleeves", "quantity": 7}
+    tool = UpdateItemTool()
+    result = await tool.execute(mock_client, "token", tool.Params(item_id="i", quantity=8))
+    assert result.to_dict()["metadata"]["quantity_change"] == {"before": 10, "saved": 7, "unit_delta": -3}
+    mock_client.get_item.assert_awaited_once()

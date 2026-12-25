@@ -443,6 +443,18 @@ class SearchItemsTool:
         return ToolResult(
             success=True,
             data={
+                **(
+                    {
+                        "price_check": (
+                            "For a purchase question about a specific multi-unit match, call get_item before quoting a "
+                            "price. This search cannot establish whether the price covers a pack. Check notes against "
+                            "quantity times purchasePrice. If the stored price itself is a confirmed whole-pack total, "
+                            "pass its ID in batch_item_ids for every related cost query."
+                        )
+                    }
+                    if any(item["quantity"] > 1 for item in items)
+                    else {}
+                ),
                 "items": items,
                 "pagination": {
                     "page": response.get("page", 1),
@@ -976,8 +988,13 @@ class GetInventoryStatisticsTool:
                 exceptions = set(params.batch_item_ids)
                 weights = [cls._units(r) if weighted else Decimal(1) for r in present]
                 denominator = sum(weights, Decimal(0))
-                if exceptions:
+                if weighted and (exceptions or any(weight > 1 for weight in weights)):
                     data["batch_items_applied"] = [r["id"] for r in present if r["id"] in exceptions]
+                    data["pricing_check"] = (
+                        "This calculation does not inspect notes. For a specific multi-unit purchase first check "
+                        "get_item. If a known whole-pack record from this conversation is in scope but missing "
+                        "from batch_items_applied, recalculate with its ID in batch_item_ids before answering."
+                    )
                 total = sum(
                     (
                         v if w and r["id"] in exceptions else v * w
@@ -1115,7 +1132,7 @@ class CreateItemTool:
             tag_ids=params.tag_ids or [],
         )
         result = await client.create_item(token, item_data)
-        logger.info(f"create_item created item: {result.get('name', 'unknown')}")
+        logger.info("create_item succeeded")
         return ToolResult(success=True, data=result)
 
 
@@ -1262,8 +1279,12 @@ class UpdateItemTool:
         update_data.update({key: value for key, value in changes.items() if value is not None})
 
         result = await client.update_item(token, params.item_id, update_data)
-        logger.info(f"update_item updated item: {result.get('name', 'unknown')}")
-        return ToolResult(success=True, data=result)
+        logger.info("update_item succeeded")
+        metadata = {}
+        before, after = current.get("quantity"), result.get("quantity")
+        if params.quantity is not None and isinstance(before, int | float) and isinstance(after, int | float):
+            metadata["quantity_change"] = {"before": before, "saved": after, "unit_delta": after - before}
+        return ToolResult(success=True, data=result, metadata=metadata or None)
 
 
 @register_tool
@@ -1295,7 +1316,7 @@ class CreateLocationTool:
             description=params.description,
             parent_id=params.parent_id,
         )
-        logger.info(f"create_location created location: {result.get('name', 'unknown')}")
+        logger.info("create_location succeeded")
         return ToolResult(success=True, data=result)
 
 
@@ -1325,7 +1346,7 @@ class CreateTagTool:
             description=params.description,
             color=params.color,
         )
-        logger.info(f"create_tag created tag: {result.get('name', 'unknown')}")
+        logger.info("create_tag succeeded")
         return ToolResult(success=True, data=result)
 
 
@@ -1381,7 +1402,7 @@ class UpdateLocationTool:
             description=(params.description if params.description is not None else current.get("description", "")),
             parent_id=resolved_parent_id,
         )
-        logger.info(f"update_location updated location: {result.get('name', 'unknown')}")
+        logger.info("update_location succeeded")
         return ToolResult(success=True, data=result)
 
 
@@ -1416,7 +1437,7 @@ class UpdateTagTool:
             description=(params.description if params.description is not None else current.get("description", "")),
             color=params.color if params.color is not None else current.get("color", ""),
         )
-        logger.info(f"update_tag updated tag: {result.get('name', 'unknown')}")
+        logger.info("update_tag succeeded")
         return ToolResult(success=True, data=result)
 
 
@@ -1468,7 +1489,7 @@ class UploadAttachmentTool:
             mime_type=params.mime_type,
             attachment_type=params.attachment_type,
         )
-        logger.info(f"upload_attachment uploaded {params.filename} to item {params.item_id}")
+        logger.info("upload_attachment succeeded")
         return ToolResult(success=True, data=result)
 
 
@@ -1522,7 +1543,7 @@ class DeleteItemTool:
         params: Params,
     ) -> ToolResult:
         await client.delete_item(token, params.item_id)
-        logger.info(f"delete_item deleted item: {params.item_id}")
+        logger.info("delete_item succeeded")
         return ToolResult(success=True, data={"deleted_id": params.item_id})
 
 
@@ -1545,7 +1566,7 @@ class DeleteTagTool:
         params: Params,
     ) -> ToolResult:
         await client.delete_tag(token, params.tag_id)
-        logger.info(f"delete_tag deleted tag: {params.tag_id}")
+        logger.info("delete_tag succeeded")
         return ToolResult(success=True, data={"deleted_id": params.tag_id})
 
 
@@ -1568,5 +1589,5 @@ class DeleteLocationTool:
         params: Params,
     ) -> ToolResult:
         await client.delete_location(token, params.location_id)
-        logger.info(f"delete_location deleted location: {params.location_id}")
+        logger.info("delete_location succeeded")
         return ToolResult(success=True, data={"deleted_id": params.location_id})
