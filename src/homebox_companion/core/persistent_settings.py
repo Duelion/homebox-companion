@@ -33,7 +33,7 @@ DATA_DIR = Path("data")
 SETTINGS_FILE = DATA_DIR / "settings.yaml"
 
 # Current schema version for migrations
-CURRENT_VERSION = 3
+CURRENT_VERSION = 4
 
 # Serialize reads and writes within the process. An RLock is required because a
 # first load or migration persists settings while the load lock is held.
@@ -325,6 +325,21 @@ def migrate_settings(data: dict) -> dict:
     if version < 2:
         data.setdefault("custom_fields", [])
         version = 2
+
+    # Before destination scoping, a primary without a base inherited the
+    # environment proxy. Pin that effective route once, before binding its key.
+    if version < 4:
+        from .config import settings
+
+        for profile in data.get("llm_profiles", []):
+            if (
+                profile.get("status") == ProfileStatus.PRIMARY
+                and profile.get("api_base") is None
+                and not profile.get("key_origin")
+                and not profile.get("key_cleared")
+                and settings.llm_api_base
+            ):
+                profile["api_base"] = settings.llm_api_base
 
     data["version"] = CURRENT_VERSION
     return data
