@@ -89,11 +89,7 @@ def build_naming_examples(customizations: dict[str, str]) -> str:
     # Get examples from customizations
     examples = customizations.get("naming_examples", "").strip()
     if not examples:
-        examples = (
-            '"Ball Bearing 6900-2RS 10x22x6mm", '
-            '"Acrylic Paint Vallejo Game Color Bone White", '
-            '"LED Strip COB Green 5V 1M"'
-        )
+        examples = '"Ball Bearing 6900-2RS", "90° Folding Hinges", "Green LED Strip"'
 
     # Build base with examples
     result = f"""Examples: {examples}"""
@@ -120,7 +116,9 @@ def build_item_schema(customizations: dict[str, str]) -> str:
     Returns:
         Item schema string with field instructions.
     """
-    name_instr = customizations.get("name", "Title Case, max 255 characters")
+    name_instr = customizations.get(
+        "name", "Brief Title Case item type with one distinguishing detail, max 255 characters"
+    )
     qty_instr = customizations.get("quantity", ">= 1, count of identical items")
     desc_instr = customizations.get("description", "max 1000 chars, condition/attributes only")
     return f"""OUTPUT SCHEMA - Each item must include:

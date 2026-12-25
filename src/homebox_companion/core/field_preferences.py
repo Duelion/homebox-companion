@@ -65,12 +65,13 @@ class FieldPreferences(BaseSettings):
     )
 
     # Item naming instructions - env var: HBC_AI_NAME
-    name: str = "[Type] [Brand] [Model] [Specs], Title Case, item type first for searchability"
+    name: str = (
+        "[Type] with one useful distinguishing detail, Title Case. Prefer 2-5 words. "
+        "Keep long manufacturer names and specs in their own fields."
+    )
 
     # Naming examples - env var: HBC_AI_NAMING_EXAMPLES
-    naming_examples: str = (
-        '"Ball Bearing 6900-2RS 10x22x6mm", "Acrylic Paint Vallejo Game Color Bone White", "LED Strip COB Green 5V 1M"'
-    )
+    naming_examples: str = '"Ball Bearing 6900-2RS", "90° Folding Hinges", "Green LED Strip"'
 
     # Description instructions - env var: HBC_AI_DESCRIPTION
     description: str = "Product features and specifications - what IS this item. Max 1000 chars, NEVER mention quantity"

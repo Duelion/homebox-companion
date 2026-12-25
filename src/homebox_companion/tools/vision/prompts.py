@@ -224,7 +224,6 @@ def build_discriminatory_system_prompt(
         # 3. Specificity rules (critical for this mode)
         "SPECIFICITY RULES:\n"
         "- Each distinct variant = separate entry (80 Grit vs 120 Grit = 2 items)\n"
-        "- Include size, color, brand, model in names when visible\n"
         "- Only report factual details that are visible or user-stated - do NOT guess\n\n"
         # 4. Schema
         f"{item_schema}"
@@ -289,7 +288,9 @@ def build_analysis_system_prompt(
         item_context += f" - {item_description}"
 
     # Build extended field schema for analysis (always include extended fields)
-    name_instr = field_preferences.get("name", "Title Case, max 255 characters")
+    name_instr = field_preferences.get(
+        "name", "Brief Title Case item type with one distinguishing detail, max 255 characters"
+    )
     desc_instr = field_preferences.get("description", "max 1000 chars, condition/attributes only")
     serial_instr = field_preferences.get("serial_number", "S/N when visible")
     model_instr = field_preferences.get("model_number", "product code when visible")
