@@ -64,6 +64,19 @@ jobs:
         run: npx playwright install --with-deps chromium webkit
       - name: Run mocked browser tests
         run: npm run test:browser:run
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        if: github.event_name == 'push'
+        with:
+          python-version: "3.14.10"
+      - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+        if: github.event_name == 'push'
+        with:
+          version: "0.12.5"
+          enable-cache: true
+      - name: Verify scan and chat against disposable Homebox
+        if: github.event_name == 'push'
+        working-directory: .
+        run: uv run --locked --all-groups pytest -m live tests/test_fullstack_smoke.py
       - name: Upload browser test reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

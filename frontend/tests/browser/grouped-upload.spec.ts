@@ -80,38 +80,39 @@ test('One item skips a bad first file and groups the remaining photos', async ({
 	await expect(page.getByAltText('Captured 2', { exact: true })).toHaveCount(0);
 });
 
-test('separate mode retries just the failed view and keeps the description', async ({
-	page,
-	api,
-}) => {
-	const names: string[] = [];
-	const bodies: string[] = [];
-	api.on('POST', '/api/tools/vision/detect', (r) => {
-		const body = r.postDataBuffer()!.toString('latin1');
-		bodies.push(body);
-		const name = body.match(/name="image"; filename="([^"]+)"/)?.[1] ?? '';
-		names.push(name);
-		if (name.endsWith('2.jpg') && names.filter((n) => n === name).length === 1)
-			return json({ detail: 'failed' }, 400);
-		return json(detectedItems([name]));
-	});
-	await selectLocation(page);
-	await choose(page, 'Upload');
-	await page.getByRole('button', { name: 'Expand options' }).click();
-	await page.getByText('Separate into multiple items', { exact: true }).click();
-	await page.getByPlaceholder(/Optional: describe/).fill('garage tools');
-	await page.getByRole('button', { name: 'Analyze with AI' }).click();
-	await expect(page.getByRole('button', { name: 'Analyze with AI' })).toBeDisabled();
-	await page.getByRole('button', { name: 'Retry Failed Images' }).click();
-	await expect(page).toHaveURL(/\/review$/);
-	expect(names.filter((n) => n.endsWith('1.jpg'))).toHaveLength(1);
-	expect(names.filter((n) => n.endsWith('2.jpg'))).toHaveLength(2);
-	for (const body of bodies) {
-		expect(body).not.toContain('additional_images');
-		expect(body).toContain('garage tools');
-		expect(body).toContain('name="single_item"\r\n\r\nfalse');
+test(
+	'separate mode retries just the failed view and keeps the description',
+	{ tag: '@cross-browser' },
+	async ({ page, api }) => {
+		const names: string[] = [];
+		const bodies: string[] = [];
+		api.on('POST', '/api/tools/vision/detect', (r) => {
+			const body = r.postDataBuffer()!.toString('latin1');
+			bodies.push(body);
+			const name = body.match(/name="image"; filename="([^"]+)"/)?.[1] ?? '';
+			names.push(name);
+			if (name.endsWith('2.jpg') && names.filter((n) => n === name).length === 1)
+				return json({ detail: 'failed' }, 400);
+			return json(detectedItems([name]));
+		});
+		await selectLocation(page);
+		await choose(page, 'Upload');
+		await page.getByRole('button', { name: 'Expand options' }).click();
+		await page.getByText('Separate into multiple items', { exact: true }).click();
+		await page.getByPlaceholder(/Optional: describe/).fill('garage tools');
+		await page.getByRole('button', { name: 'Analyze with AI' }).click();
+		await expect(page.getByRole('button', { name: 'Analyze with AI' })).toBeDisabled();
+		await page.getByRole('button', { name: 'Retry Failed Images' }).click();
+		await expect(page).toHaveURL(/\/review$/);
+		expect(names.filter((n) => n.endsWith('1.jpg'))).toHaveLength(1);
+		expect(names.filter((n) => n.endsWith('2.jpg'))).toHaveLength(2);
+		for (const body of bodies) {
+			expect(body).not.toContain('additional_images');
+			expect(body).toContain('garage tools');
+			expect(body).toContain('name="single_item"\r\n\r\nfalse');
+		}
 	}
-});
+);
 
 test('correcting a grouped result sends its retained views and preserves a split', async ({
 	page,
@@ -208,50 +209,51 @@ test('Back to Capture regroups independent views before editing and reanalysis',
 	await expect(page.getByText('2 photos', { exact: true })).toBeVisible();
 });
 
-test('thumbnail selection survives recovery through correction and final attachments', async ({
-	page,
-	api,
-}) => {
-	api.allowPageError(/navigation aborted/);
-	api.on('POST', '/api/tools/vision/detect', () => json(detectedItems(['Desk'])));
-	let correction = '';
-	const attachments: string[] = [];
-	api.on('POST', '/api/tools/vision/correct', (r) => {
-		correction = r.postDataBuffer()!.toString('latin1');
-		return json(detectedItems(['Lamp']));
-	});
-	api.on('POST', '/api/items', () => json(createdItem('lamp', 'Lamp')));
-	api.on('POST', '/api/items/lamp/attachments', (r) => {
-		attachments.push(
-			r
-				.postDataBuffer()!
-				.toString('latin1')
-				.match(/filename="([^"]+)"/)?.[1] ?? ''
+test(
+	'thumbnail selection survives recovery through correction and final attachments',
+	{ tag: '@cross-browser' },
+	async ({ page, api }) => {
+		api.allowPageError(/navigation aborted/);
+		api.on('POST', '/api/tools/vision/detect', () => json(detectedItems(['Desk'])));
+		let correction = '';
+		const attachments: string[] = [];
+		api.on('POST', '/api/tools/vision/correct', (r) => {
+			correction = r.postDataBuffer()!.toString('latin1');
+			return json(detectedItems(['Lamp']));
+		});
+		api.on('POST', '/api/items', () => json(createdItem('lamp', 'Lamp')));
+		api.on('POST', '/api/items/lamp/attachments', (r) => {
+			attachments.push(
+				r
+					.postDataBuffer()!
+					.toString('latin1')
+					.match(/filename="([^"]+)"/)?.[1] ?? ''
+			);
+			return json({});
+		});
+		await selectLocation(page);
+		await choose(page, 'Upload');
+		await analyzePhotos(page);
+		await page.getByRole('button', { name: 'Edit thumbnail image' }).click();
+		await page
+			.getByRole('dialog')
+			.getByRole('button', { name: /Image 2/ })
+			.click();
+		await page.getByRole('button', { name: 'Save Thumbnail' }).click();
+		await expect(page.getByRole('status').filter({ hasText: /^Saved$/ })).toBeVisible();
+		await page.reload();
+		await page.getByRole('button', { name: 'Resume Session' }).click();
+		await page.getByRole('button', { name: 'AI Correction', exact: true }).click();
+		await page.getByPlaceholder(/The brand is Sony/).fill('Update name');
+		await page.getByRole('button', { name: 'Correct with AI' }).click();
+		await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Lamp');
+		expect(correction).toContain('name="image"; filename="single_item_multi_image_2.jpg"');
+		expect(correction).toContain(
+			'name="additional_images"; filename="single_item_multi_image_1.jpg"'
 		);
-		return json({});
-	});
-	await selectLocation(page);
-	await choose(page, 'Upload');
-	await analyzePhotos(page);
-	await page.getByRole('button', { name: 'Edit thumbnail image' }).click();
-	await page
-		.getByRole('dialog')
-		.getByRole('button', { name: /Image 2/ })
-		.click();
-	await page.getByRole('button', { name: 'Save Thumbnail' }).click();
-	await expect(page.getByRole('status').filter({ hasText: /^Saved$/ })).toBeVisible();
-	await page.reload();
-	await page.getByRole('button', { name: 'Resume Session' }).click();
-	await page.getByRole('button', { name: 'AI Correction', exact: true }).click();
-	await page.getByPlaceholder(/The brand is Sony/).fill('Update name');
-	await page.getByRole('button', { name: 'Correct with AI' }).click();
-	await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Lamp');
-	expect(correction).toContain('name="image"; filename="single_item_multi_image_2.jpg"');
-	expect(correction).toContain(
-		'name="additional_images"; filename="single_item_multi_image_1.jpg"'
-	);
-	await confirmItems(page, 1);
-	await submitItems(page);
-	await expect(page).toHaveURL(/\/success$/);
-	expect(attachments).toEqual(['thumbnail_Lamp.jpg', 'single_item_multi_image_1.jpg']);
-});
+		await confirmItems(page, 1);
+		await submitItems(page);
+		await expect(page).toHaveURL(/\/success$/);
+		expect(attachments).toEqual(['thumbnail_Lamp.jpg', 'single_item_multi_image_1.jpg']);
+	}
+);

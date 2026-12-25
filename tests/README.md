@@ -11,7 +11,7 @@ uv run --no-sync pytest
 The development dependencies include HTTPX2, which Starlette automatically uses
 as its `TestClient` backend. Install them with `uv sync --locked` before testing.
 
-## Optional full-stack smoke test
+## Full-stack smoke test
 
 Before a release or after a substantial integration change, run one real
 browser → Companion → disposable Homebox journey. It groups two photos, runs a correction, edits the
@@ -35,16 +35,17 @@ cd ..
 uv run --no-sync pytest -m live tests/test_fullstack_smoke.py
 ```
 
-Use Node 26.10.0 to match the frontend build environment. The runner reuses the
+Use Node 26.12.1 to match the frontend build environment. The runner reuses the
 existing isolated Homebox fixtures, starts Companion in a temporary working
 directory, and serves `frontend/build` through FastAPI. It cleans up its server,
 Homebox container, and volume. Diagnostics are in `frontend/test-results/`,
 including a server log and browser traces/screenshots on failure. Docker
 unavailability skips locally and fails in CI, matching the other live tests.
 
-This test is excluded from default pytest and the mocked browser suite, and is
-not a required CI job. It checks successful saving and chat tool execution;
-recovery and failure handling remain covered by the existing focused tests.
+CI runs this journey on pushes to `dev`. Pull requests, default pytest and the
+mocked browser suite skip it. Both vision passes must receive the same two
+distinct views in order, and the corrected name must appear in the review form.
+Focused tests exercise retries and failure recovery.
 
 ## Live Homebox tests
 
@@ -99,7 +100,7 @@ API-key-only classes can override `homebox_auth_mode`; see `TestAPIKeyLifecycle`
 `test_homebox_auth_live.py`.
 
 The browser suite uses mocked API responses and a local SvelteKit preview; it
-does not call Homebox or an LLM. Use Node 26.10.0 to match frontend CI and the
+does not call Homebox or an LLM. Use Node 26.12.1 to match frontend CI and the
 Docker frontend builder. From `frontend/`, install dependencies, build
 once, and run Playwright against that build:
 

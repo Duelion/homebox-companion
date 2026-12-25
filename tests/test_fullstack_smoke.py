@@ -209,15 +209,24 @@ if __name__ == "__main__":
     from homebox_companion.tools.vision import corrector, detector
     from server.app import create_app
 
-    async def fixed_completion(**kwargs):
-        """Keep actual image handling and model validation; replace the provider call only."""
-        return {
-            "items": [{"name": "Detected lamp", "quantity": 1, "description": "A desk lamp", "smokeMaterial": "Wood"}]
-        }
+    detected_views: list[str] = []
+
+    def lamp(name: str):
+        return {"items": [{"name": name, "quantity": 1, "description": "A desk lamp", "smokeMaterial": "Wood"}]}
+
+    async def detect(**kwargs):
+        views = kwargs["image_data_uris"]
+        assert len(views) == 2 and views[0] != views[1], "Detection requires both distinct views"
+        detected_views[:] = views
+        return lamp("Detected lamp")
+
+    async def correct(**kwargs):
+        assert detected_views and kwargs["image_data_uris"] == detected_views, "Correction lost or reordered views"
+        return lamp("Corrected lamp")
 
     with pytest.MonkeyPatch.context() as monkeypatch:
-        monkeypatch.setattr(detector, "vision_completion", fixed_completion)
-        monkeypatch.setattr(corrector, "vision_completion", fixed_completion)
+        monkeypatch.setattr(detector, "vision_completion", detect)
+        monkeypatch.setattr(corrector, "vision_completion", correct)
         uvicorn.run(
             create_app(static_directory=sys.argv[2]), host="127.0.0.1", port=int(sys.argv[1]), log_level="warning"
         )

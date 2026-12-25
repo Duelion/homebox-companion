@@ -24,7 +24,7 @@ test('saves two views of a reviewed item through Companion to Homebox', async ({
 	await page.getByRole('button', { name: 'AI Correction', exact: true }).click();
 	await page.getByPlaceholder(/The brand is Sony/).fill('Review this lamp without changing tags');
 	await page.getByRole('button', { name: 'Correct with AI', exact: true }).click();
-	await expect(page.getByRole('button', { name: 'Confirm', exact: true })).toBeEnabled();
+	await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Corrected lamp');
 	await expect(page.getByRole('button', { name: 'Smoke verified', exact: true })).toHaveAttribute(
 		'aria-pressed',
 		'true'
