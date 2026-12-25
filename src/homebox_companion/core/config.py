@@ -103,7 +103,7 @@ class Settings(BaseSettings):
             if (
                 url.scheme not in {"http", "https"}
                 or not url.raw_host
-                or url.port == 0
+                or (url.port is not None and not 1 <= url.port <= 65535)
                 or any(c in origin for c in "@?#%*\\")
                 or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in origin)
                 or "/" in origin.partition("://")[2].removesuffix("/")
