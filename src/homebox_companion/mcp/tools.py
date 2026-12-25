@@ -876,6 +876,7 @@ class GetInventoryStatisticsTool:
                     unpriced_items_truncated=len(shown) < len(missing),
                     note="Homebox may report missing prices as zero. Zero and null count as unpriced.",
                 )
+                values = [value for value in values if value != 0]
                 if params.include_priced_items:
                     data["priced_items"] = present[: min(cap, params.list_limit or 50)]
                     data["priced_items_truncated"] = len(data["priced_items"]) < len(present)

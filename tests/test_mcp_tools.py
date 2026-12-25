@@ -789,3 +789,18 @@ async def test_stats_rate_limit_and_http_timeout(mock_client, monkeypatch):
     executor.execute = AsyncMock(side_effect=TimeoutError())
     response = await mcp.execute_mcp_tool("get_inventory_statistics", request, executor, mock_client)
     assert response.status_code == 504
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("prices", "count", "average"), [([100, 0, None], 1, 100), ([0, 0], 0, None), ([-10, 0, 30], 2, 10)]
+)
+async def test_average_counts_only_priced_records(mock_client, prices, count, average):
+    rows = [{"id": str(i), "name": "Item", "purchasePrice": price} for i, price in enumerate(prices)]
+    mock_client.list_items.return_value = {"items": rows, "total": len(rows)}
+    tool = GetInventoryStatisticsTool()
+    result = await tool.execute(mock_client, "token", tool.Params(field="purchasePrice", operation="average"))
+    assert result.success
+    assert result.data["denominator"] == result.data["with_purchase_price"] == count
+    assert result.data["value"] == average
+    assert result.data["zero"] == prices.count(0)
