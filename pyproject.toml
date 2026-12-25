@@ -23,7 +23,7 @@ classifiers = [
 ]
 dependencies = [
     # Keep MCP support enabled for LiteLLM chat tools (#199).
-    "litellm[mcp]==1.110.2",
+    "litellm[mcp]==1.115.1",
     "httpx>=0.27.0",
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.32.0",
