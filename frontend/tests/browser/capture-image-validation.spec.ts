@@ -27,19 +27,19 @@ for (const suffix of ['', ' @mobile']) {
 		await page.getByRole('alert').getByRole('button', { name: 'Dismiss notification' }).click();
 		await expect(page.getByRole('alert')).toHaveCount(0);
 		await expect(page.getByAltText('Captured 1', { exact: true })).toHaveCount(0);
-		await expect(page.getByRole('button', { name: 'Analyze with AI' })).toBeDisabled();
+		await expect(page.getByRole('button', { name: 'Analyze with AI' })).toHaveCount(0);
 		await page.locator('input[type="file"]').first().setInputFiles(photo);
 		await expect(page.getByAltText('Captured 1', { exact: true })).toBeVisible();
 		await expect(page.getByRole('button', { name: 'Analyze with AI' })).toBeEnabled();
 		await page.getByRole('button', { name: 'Expand options' }).click();
 		const additional = page.locator('input[type="file"]').first();
 		await additional.setInputFiles(invalid);
-		await expect(page.getByText('Image Count: 1', { exact: true })).toBeVisible();
+		await expect(page.getByText('1 photo', { exact: true })).toBeVisible();
 		await expect(
 			page.getByRole('alert').getByText(invalidImageMessage, { exact: true })
 		).toBeVisible();
 		await additional.setInputFiles(photo);
-		await expect(page.getByText('Image Count: 2', { exact: true })).toBeVisible();
+		await expect(page.getByText('2 photos', { exact: true })).toBeVisible();
 	});
 }
 
@@ -69,7 +69,7 @@ test('a late decode cannot add a photo to a removed item', async ({ page }) => {
 			)
 		)
 		.toBe(true);
-	await page.getByRole('button', { name: 'Remove image', exact: true }).click();
+	await page.getByRole('button', { name: 'Remove capture card', exact: true }).click();
 	await page.evaluate(() =>
 		(window as unknown as { releaseImageValidation: () => void }).releaseImageValidation()
 	);
@@ -81,7 +81,7 @@ test('a late decode cannot add a photo to a removed item', async ({ page }) => {
 		)
 		.toBe(true);
 	await expect(page.getByAltText('Captured 1', { exact: true })).toHaveCount(0);
-	await expect(page.getByRole('button', { name: 'Analyze with AI' })).toBeDisabled();
+	await expect(page.getByRole('button', { name: 'Analyze with AI' })).toHaveCount(0);
 });
 
 test('async primary and additional batches cannot exceed the total image limit', async ({
@@ -105,7 +105,7 @@ test('async primary and additional batches cannot exceed the total image limit',
 		.locator('input[type="file"]')
 		.first()
 		.setInputFiles(Array.from({ length: 30 }, () => tiny));
-	await expect(page.getByText('Image Count: 30', { exact: true })).toBeVisible();
+	await expect(page.getByText('30 photos', { exact: true })).toBeVisible();
 	await expect(
 		page.getByRole('alert').getByText('Maximum 30 images allowed', { exact: true })
 	).toBeVisible();

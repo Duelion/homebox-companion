@@ -39,7 +39,6 @@
 	import Upload from '@lucide/svelte/icons/upload';
 	import Image from '@lucide/svelte/icons/image';
 	import MapPin from '@lucide/svelte/icons/map-pin';
-	import Lightbulb from '@lucide/svelte/icons/lightbulb';
 
 	const log = createLogger({ prefix: 'Capture' });
 
@@ -448,12 +447,6 @@
 	// HELPERS
 	// ==========================================================================
 
-	function formatFileSize(bytes: number): string {
-		if (bytes < 1024) return bytes + ' B';
-		if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
-		return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
-	}
-
 	function goBack() {
 		resetLocationState();
 		workflow.clearLocation();
@@ -530,8 +523,8 @@
 <div class="animate-in pb-28">
 	<StepIndicator currentStep={2} />
 
-	<h2 class="mb-1 text-h2 text-neutral-100">Capture Items</h2>
 	{#if reviewPreview}
+		<h2 class="mb-1 text-h2 text-neutral-100">Capture items</h2>
 		<p class="mb-6 text-body-sm text-neutral-400">
 			Your analyzed photos are shown below. Return to Review to continue with your saved edits.
 		</p>
@@ -562,38 +555,36 @@
 			{/each}
 		</div>
 	{:else}
-		<p class="mb-6 text-body-sm text-neutral-400">Add photos and configure detection options</p>
-
-		<!-- Current location display -->
-		{#if locationPath}
-			<div class="mb-3 mt-2 flex items-center gap-2 text-body-sm text-neutral-400">
-				<!-- Back arrow button, vertically centered between the two lines -->
-				<button
-					type="button"
-					class="flex shrink-0 items-center justify-center rounded-lg bg-primary-500/10 text-neutral-400 transition-colors hover:bg-primary-500/20 hover:text-neutral-200 size-10"
-					aria-label="Change location"
-					onclick={goBack}
-					disabled={isAnalyzing || status === 'partial_analysis'}
-				>
-					<ChevronLeft size={24} strokeWidth={2} />
-				</button>
-
-				<!-- Location info -->
-				<div class="flex flex-col gap-0.5">
-					<div class="flex items-center gap-2">
+		<div class="mb-4 flex items-center gap-2 sm:gap-3">
+			<button
+				type="button"
+				class="inline-flex min-h-touch min-w-touch shrink-0 items-center justify-center rounded-lg bg-primary-500/10 text-neutral-400 transition-colors hover:bg-primary-500/20 hover:text-neutral-200"
+				aria-label="Change location"
+				onclick={goBack}
+				disabled={isAnalyzing || status === 'partial_analysis'}
+			>
+				<ChevronLeft size={24} strokeWidth={2} />
+			</button>
+			<div class="min-w-0 flex-1">
+				<h2 class="text-h2 text-neutral-100 max-[370px]:text-h3">Capture items</h2>
+				{#if locationPath}
+					<div class="mt-1 flex items-center gap-1 text-body-sm text-neutral-400">
 						<MapPin class="shrink-0" size={16} strokeWidth={1.5} />
-						<span>Items will be added to:</span>
+						<span class="wrap-anywhere">{locationPath}</span>
 					</div>
-					<span class="pl-6 font-semibold text-neutral-200">{locationPath}</span>
-					{#if parentItemName}
-						<div class="flex items-center gap-2 pl-6">
-							<span class="text-neutral-500">Inside:</span>
-							<span class="font-semibold text-primary-400">{parentItemName}</span>
-						</div>
-					{/if}
-				</div>
+				{/if}
+				{#if parentItemName}
+					<p class="pl-5 text-body-sm text-neutral-400 wrap-anywhere">
+						Inside: <span class="font-semibold text-primary-400">{parentItemName}</span>
+					</p>
+				{/if}
 			</div>
-		{/if}
+			{#if !showAnalyzingUI && status !== 'partial_analysis'}
+				<span class="shrink-0 text-caption text-neutral-400"
+					>{totalImageCount} / {maxImages} photos</span
+				>
+			{/if}
+		</div>
 
 		<!-- Analysis progress bar (above images for context) -->
 		{#if progress && showAnalyzingUI}
@@ -692,83 +683,106 @@
 		{/if}
 
 		{#if !showAnalyzingUI && status !== 'partial_analysis' && totalImageCount < maxImages}
-			<div class="mb-3 flex items-center justify-between gap-3">
-				<p class="text-caption text-neutral-400">
-					{totalImageCount} / {maxImages} photos · {maxFileSizeMb} MB each
-				</p>
-				<Button variant="secondary" onclick={addItem}><Plus size={18} />Add Item</Button>
-			</div>
 			{#if emptyId}
 				<div
+					role="group"
+					aria-label="New item"
 					tabindex="-1"
 					bind:this={emptyCard}
-					class="mb-3 rounded-xl border border-dashed border-neutral-600 bg-neutral-900 p-3 focus:ring-2 focus:ring-primary-500"
+					class="mb-3 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] max-[370px]:[&>button]:px-1 items-center gap-1 rounded-xl border border-dashed border-neutral-600 bg-neutral-900 py-2 pr-1 pl-2 focus-visible:ring-2 focus-visible:ring-primary-500 sm:gap-3 sm:py-3 sm:pl-3"
 				>
-					<div class="flex items-center justify-between">
-						<p class="text-body-sm font-semibold text-neutral-100">
-							Item # {String(images.length + 1).padStart(3, '0')}
-						</p>
-						<button
-							type="button"
-							aria-label="Delete empty item"
-							class="flex min-h-touch min-w-touch items-center justify-center text-neutral-400 hover:text-error-400"
-							onclick={() => (emptyId = null)}><Trash2 size={18} /></button
-						>
-					</div>
-					<div class="grid grid-cols-2 gap-2">
-						<Button variant="secondary" onclick={() => openCamera()}
-							><Camera size={20} />Camera</Button
-						>
-						<Button
-							variant="secondary"
-							onclick={() => {
-								pickerTarget = emptyId;
-								fileInput?.click();
-							}}><Upload size={20} />Upload</Button
-						>
-					</div>
-					<p class="mt-3 text-caption text-neutral-400">Add one or more photos of this item.</p>
+					<Button variant="secondary" onclick={() => openCamera()}
+						><Camera size={20} />Camera</Button
+					>
+					<Button
+						variant="secondary"
+						onclick={() => {
+							pickerTarget = emptyId;
+							fileInput?.click();
+						}}><Upload size={20} />Upload</Button
+					>
+					<button
+						type="button"
+						aria-label="Delete empty item"
+						class="flex min-h-touch min-w-touch items-center justify-center rounded-lg text-neutral-400 hover:bg-error-500/10 hover:text-error-400"
+						onclick={() => (emptyId = null)}><Trash2 size={18} /></button
+					>
 				</div>
+			{:else}
+				<button
+					type="button"
+					class="mb-3 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-neutral-600 bg-neutral-900 py-3 font-medium text-primary-300 hover:border-primary-400 hover:bg-neutral-800"
+					onclick={addItem}
+				>
+					<Plus size={18} />Add Item
+				</button>
 			{/if}
 		{/if}
 		{#if images.length > 0}
 			<div class="mb-4 space-y-3">
 				{#each images as image, index (image.dataUrl)}
+					{@const photoCount = 1 + (image.additionalFiles?.length ?? 0)}
+					{@const description = image.extraInstructions.trim()}
 					<div
+						role="group"
+						aria-label={'Photo group ' + (images.length - index)}
 						class="overflow-hidden rounded-xl border border-neutral-700 bg-neutral-900 shadow-sm transition-all hover:border-neutral-600"
 					>
-						<!-- Header (always visible) -->
-						<div class="flex items-center gap-3 p-3">
-							<!-- Thumbnail -->
-							<div class="relative shrink-0 overflow-hidden rounded-lg bg-neutral-800 size-16">
-								<img
-									src={image.dataUrl}
-									alt="Captured {index + 1}"
-									class="object-cover size-full"
-								/>
-								<div
-									class="absolute bottom-0.5 right-0.5 rounded bg-neutral-950/70 px-1.5 py-0.5 text-caption font-medium text-neutral-100"
+						<div class="flex items-center gap-1 py-3 pr-1 pl-2 sm:gap-3 sm:pr-2 sm:pl-3">
+							<div
+								class="flex shrink-0 gap-1 sm:gap-1.5 {photoCount >= 3
+									? 'max-[370px]:-space-x-3 max-[370px]:gap-0'
+									: ''}"
+							>
+								{#each [image.dataUrl, ...(image.additionalDataUrls?.slice(0, 2) ?? [])] as url, i (url)}
+									<div
+										class="relative overflow-hidden rounded-lg bg-neutral-800 {photoCount >= 3
+											? 'h-14 w-10 max-[370px]:size-9 max-[370px]:ring-2 max-[370px]:ring-neutral-900'
+											: 'size-14 max-[370px]:size-10'} sm:size-16"
+									>
+										<img
+											src={url}
+											alt={i === 0 ? 'Captured ' + (index + 1) : ''}
+											class="size-full object-cover"
+										/>
+										{#if i === 2 && photoCount > 3}
+											<span
+												aria-hidden="true"
+												class="absolute inset-0 flex items-center justify-center bg-neutral-950/60 font-semibold text-neutral-100"
+												>+{photoCount - 3}</span
+											>
+										{/if}
+									</div>
+								{/each}
+							</div>
+							<div class="min-w-0 flex-1 space-y-0.5 pl-1 sm:pl-0">
+								{#if description}
+									<p
+										class="truncate text-body-sm font-semibold text-neutral-100 sm:text-body"
+										title={description}
+									>
+										{description}
+									</p>
+								{/if}
+								<p
+									class={description
+										? 'text-caption text-neutral-400'
+										: 'text-body-sm text-neutral-300'}
 								>
-									{index + 1}
-								</div>
+									{photoCount}
+									{photoCount === 1 ? 'photo' : 'photos'}
+								</p>
+								{#if image.separateItems}
+									<span
+										class="inline-block rounded-md bg-primary-500/15 px-1.5 py-0.5 text-caption font-medium text-primary-300"
+										>Separate items</span
+									>
+								{:else if image.assetId}
+									<p class="truncate text-caption text-neutral-400" title={image.assetId}>
+										ID {image.assetId}
+									</p>
+								{/if}
 							</div>
-
-							<!-- Title, Image count and total size -->
-							<div class="min-w-0 flex-1">
-								<p class="text-body-sm font-semibold text-neutral-100">
-									Item # {String(images.length - index).padStart(3, '0')}
-								</p>
-								<p class="text-caption text-neutral-400">
-									Image Count: {1 + (image.additionalFiles?.length || 0)}
-								</p>
-								<p class="text-caption text-neutral-400">
-									Total Size: {formatFileSize(
-										image.file.size +
-											(image.additionalFiles?.reduce((sum, f) => sum + f.size, 0) || 0)
-									)}
-								</p>
-							</div>
-
 							<!-- Action buttons / status -->
 							<div class="flex items-center gap-1">
 								{#if showAnalyzingUI && imageStatuses[index]}
@@ -778,6 +792,7 @@
 									<button
 										type="button"
 										class="inline-flex min-h-touch min-w-touch items-center justify-center rounded-lg p-2 text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-200"
+										aria-expanded={expandedImages.has(index)}
 										aria-label={expandedImages.has(index) ? 'Collapse options' : 'Expand options'}
 										onclick={() => toggleImageExpanded(index)}
 										disabled={isAnalyzing || status === 'partial_analysis'}
@@ -793,11 +808,11 @@
 									<button
 										type="button"
 										class="hover:text-error-400 inline-flex min-h-touch min-w-touch items-center justify-center rounded-lg p-2 text-neutral-400 transition-colors hover:bg-error-500/10"
-										aria-label="Remove image"
+										aria-label="Remove capture card"
 										onclick={() => removeImage(index)}
 										disabled={isAnalyzing || status === 'partial_analysis'}
 									>
-										<X size={20} strokeWidth={1.5} />
+										<Trash2 size={18} strokeWidth={1.5} />
 									</button>
 								{/if}
 							</div>
@@ -1012,46 +1027,43 @@
 	{/if}
 </div>
 
-<!-- Sticky Analyze button at bottom - above navigation bar -->
-<div
-	class="bottom-nav-offset fixed z-40 border-t border-neutral-800 bg-neutral-950/95 p-4 backdrop-blur-lg inset-x-0"
->
-	<AppContainer>
-		{#if reviewPreview}
-			<Button variant="primary" full onclick={() => goto(resolve('/review'))}>
-				<span>Return to Review</span>
-				<ChevronRight size={20} strokeWidth={1.5} />
-			</Button>
-		{:else if showAnalyzingUI && isAnalyzing}
-			<Button variant="secondary" full onclick={cancelAnalysis}>
-				<X size={20} strokeWidth={1.5} />
-				<span>Cancel Analysis</span>
-			</Button>
-		{:else if !showAnalyzingUI}
-			<Button
-				variant="primary"
-				full
-				disabled={status === 'partial_analysis' ||
-					images.length === 0 ||
-					isStartingAnalysis ||
-					pendingBatches > 0}
-				onclick={startAnalysis}
-			>
-				{#if isStartingAnalysis}
-					<span>Starting...</span>
-				{:else if pendingBatches > 0}
-					<span>Reading photos…</span>
-				{:else}
-					<span>Analyze with AI</span>
-				{/if}
-				<Lightbulb size={20} strokeWidth={1.5} />
-			</Button>
-			{#if images.length === 0}
-				<p class="mt-2 text-center text-caption text-neutral-500">Add photos to continue</p>
+{#if reviewPreview || images.length > 0 || pendingBatches > 0}
+	<div
+		class="bottom-nav-offset fixed z-40 border-t border-neutral-800 bg-neutral-950/95 p-4 backdrop-blur-lg inset-x-0"
+	>
+		<AppContainer>
+			{#if reviewPreview}
+				<Button variant="primary" full onclick={() => goto(resolve('/review'))}>
+					<span>Return to Review</span>
+					<ChevronRight size={20} strokeWidth={1.5} />
+				</Button>
+			{:else if showAnalyzingUI && isAnalyzing}
+				<Button variant="secondary" full onclick={cancelAnalysis}>
+					<X size={20} strokeWidth={1.5} />
+					<span>Cancel Analysis</span>
+				</Button>
+			{:else if !showAnalyzingUI}
+				<Button
+					variant="primary"
+					full
+					disabled={status === 'partial_analysis' ||
+						images.length === 0 ||
+						isStartingAnalysis ||
+						pendingBatches > 0}
+					onclick={startAnalysis}
+				>
+					{#if isStartingAnalysis}
+						<span>Starting...</span>
+					{:else if pendingBatches > 0}
+						<span>Reading photos…</span>
+					{:else}
+						<span>Analyze with AI</span>
+					{/if}
+				</Button>
 			{/if}
-		{/if}
-	</AppContainer>
-</div>
+		</AppContainer>
+	</div>
+{/if}
 
 {#if cameraTarget}
 	<CameraCapture

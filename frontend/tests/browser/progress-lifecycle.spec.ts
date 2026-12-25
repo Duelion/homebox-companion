@@ -100,7 +100,7 @@ test('full image progress waits for tag processing before completion is ready', 
 	api.on('POST', '/api/tools/vision/detect', () => json(detectedItems(['Desk lamp'])));
 
 	await beginAnalysis(page);
-	await expect(page.getByText('1 / 1')).toBeVisible();
+	await expect(page.getByText('1 / 1', { exact: true })).toBeVisible();
 	await page.clock.runFor(1_500);
 	await expect(page).toHaveURL(/\/capture$/);
 	await expect(page.getByText('Analysis complete!')).toHaveCount(0);

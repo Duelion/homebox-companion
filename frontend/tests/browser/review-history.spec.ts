@@ -50,7 +50,7 @@ test('Back and Forward preserve the original review entry, rich draft, and confi
 		await expect(page.getByRole('img', { name: 'Captured 1', exact: true })).toBeVisible();
 		for (const name of [
 			'Change location',
-			'Remove image',
+			'Remove capture card',
 			'Expand options',
 			'Analyze with AI',
 			'Retry Failed Images',

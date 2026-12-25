@@ -186,11 +186,14 @@ def test_reviewed_photo_reaches_homebox(
                     for field in item["fields"]
                 )
                 assert item["parent"]["id"] == location_id
-                assert len(item["attachments"]) == 1, "The recovered item must include exactly its selected photo"
-                attachment = control.get(f"entities/{item['id']}/attachments/{item['attachments'][0]['id']}")
-                attachment.raise_for_status()
-                assert attachment.content
-                assert attachment.headers["content-type"].startswith("image/")
+                assert len(item["attachments"]) == 2, "Both views must survive correction and draft recovery"
+                photos = []
+                for attachment in item["attachments"]:
+                    response = control.get(f"entities/{item['id']}/attachments/{attachment['id']}")
+                    response.raise_for_status()
+                    assert response.content and response.headers["content-type"].startswith("image/")
+                    photos.append(response.content)
+                assert photos[0] != photos[1], "The second view must not be a duplicate of the primary"
             finally:
                 process.terminate()
                 try:

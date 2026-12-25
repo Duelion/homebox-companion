@@ -1,15 +1,21 @@
+import { fileURLToPath } from 'node:url';
 import { test, expect } from '@playwright/test';
-import {
-	analyzePhotos,
-	confirmItems,
-	selectLocation,
-	submitItems,
-	uploadPhoto,
-} from '../browser/helpers/scan';
+import { analyzePhotos, confirmItems, selectLocation, submitItems } from '../browser/helpers/scan';
 
-test('saves a reviewed photo through Companion to Homebox', async ({ page }) => {
+test('saves two views of a reviewed item through Companion to Homebox', async ({ page }) => {
 	await selectLocation(page, 'Smoke storage');
-	await uploadPhoto(page);
+	const chooser = page.waitForEvent('filechooser');
+	await page.getByRole('button', { name: 'Upload', exact: true }).click();
+	await (
+		await chooser
+	).setFiles(
+		[1, 2].map((n) =>
+			fileURLToPath(
+				new URL('../../../tests/assets/single_item_multi_image_' + n + '.jpg', import.meta.url)
+			)
+		)
+	);
+	await expect(page.getByText('2 photos', { exact: true })).toBeVisible();
 	await analyzePhotos(page);
 	await expect(page.getByRole('button', { name: 'Smoke verified', exact: true })).toHaveAttribute(
 		'aria-pressed',

@@ -37,7 +37,7 @@ test('two angles go to one detection and one item with two attachments', async (
 	});
 	await selectLocation(page);
 	await choose(page, 'Upload');
-	await expect(page.getByText('Image Count: 2')).toBeVisible();
+	await expect(page.getByText('2 photos', { exact: true })).toBeVisible();
 	await analyzePhotos(page);
 	expect(bodies).toHaveLength(1);
 	expect(bodies[0]).toContain('name="single_item"\r\n\r\ntrue');
@@ -53,12 +53,12 @@ test('each selection is independent on narrow screens', async ({ page }) => {
 	await page.setViewportSize({ width: 360, height: 800 });
 	await selectLocation(page);
 	await choose(page, 'Upload');
-	await expect(page.getByText('Image Count: 2')).toHaveCount(1);
+	await expect(page.getByText('2 photos', { exact: true })).toHaveCount(1);
 	await page.getByRole('button', { name: 'Add Item' }).click();
-	await page.getByRole('button', { name: 'Add Item' }).click();
+	await expect(page.getByRole('button', { name: 'Add Item' })).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Upload', exact: true })).toHaveCount(1);
 	await choose(page, 'Upload');
-	await expect(page.getByText('Image Count: 2')).toHaveCount(2);
+	await expect(page.getByText('2 photos', { exact: true })).toHaveCount(2);
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 });
 
@@ -76,7 +76,7 @@ test('One item skips a bad first file and groups the remaining photos', async ({
 	await (
 		await pending
 	).setFiles([{ name: 'bad.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('bad') }, ...valid]);
-	await expect(page.getByText('Image Count: 2', { exact: true })).toBeVisible();
+	await expect(page.getByText('2 photos', { exact: true })).toBeVisible();
 	await expect(page.getByAltText('Captured 2', { exact: true })).toHaveCount(0);
 });
 
@@ -168,7 +168,7 @@ test('independent source after removing the middle failure and reloading', async
 				}))
 			)
 		);
-	await expect(page.getByText('Image Count: 3')).toBeVisible();
+	await expect(page.getByText('3 photos', { exact: true })).toBeVisible();
 	await page.getByRole('button', { name: 'Expand options' }).click();
 	await page.getByText('Separate into multiple items', { exact: true }).click();
 	await page.getByRole('button', { name: 'Analyze with AI' }).click();
@@ -201,11 +201,11 @@ test('Back to Capture regroups independent views before editing and reanalysis',
 	await page.getByText('Separate into multiple items', { exact: true }).click();
 	await analyzePhotos(page);
 	await page.getByRole('link', { name: 'Back to Capture' }).click();
-	await expect(page.getByText('Image Count: 2')).toBeVisible();
+	await expect(page.getByText('2 photos', { exact: true })).toBeVisible();
 	await expect(page.getByAltText('Captured 2', { exact: true })).toHaveCount(0);
 	await page.reload();
 	await page.getByRole('button', { name: 'Resume Session' }).click();
-	await expect(page.getByText('Image Count: 2')).toBeVisible();
+	await expect(page.getByText('2 photos', { exact: true })).toBeVisible();
 });
 
 test('thumbnail selection survives recovery through correction and final attachments', async ({

@@ -14,9 +14,9 @@ as its `TestClient` backend. Install them with `uv sync --locked` before testing
 ## Optional full-stack smoke test
 
 Before a release or after a substantial integration change, run one real
-browser → Companion → disposable Homebox journey. It uploads a photo, edits the
+browser → Companion → disposable Homebox journey. It groups two photos, runs a correction, edits the
 name and manufacturer, saves the item, and independently verifies the stored
-fields, location, and downloadable image in Homebox. It also sends a chat message
+fields, location, and two distinct downloadable images in Homebox. It also sends a chat message
 through the real LiteLLM SDK, executes a location-listing tool against Homebox,
 and displays the assistant's response. Vision completions are deterministic;
 chat replaces only the provider HTTP endpoint with a local streaming fixture.
