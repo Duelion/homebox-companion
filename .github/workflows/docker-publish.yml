@@ -64,7 +64,13 @@ jobs:
               print(f"Using {run['html_url']} for {sha}", flush=True)
               while run["status"] != "completed":
                   time.sleep(20)
-                  run = api(f"runs/{run['id']}")
+                  # A manual validation may supersede the run we started waiting for.
+                  latest = find_run()
+                  if latest is None or latest["run_number"] < run["run_number"]:
+                      raise SystemExit("Cannot verify the latest validation for this commit.")
+                  if latest["id"] != run["id"]:
+                      print(f"Following newer validation {latest['html_url']}", flush=True)
+                  run = latest
               if run["head_sha"] != sha or run["conclusion"] != "success":
                   raise SystemExit(f"Validation {run['conclusion']}. Fix or rerun validation before publishing.")
               with open(os.environ["GITHUB_OUTPUT"], "a") as output:
