@@ -313,11 +313,17 @@ async def test_descendant_move_rejected() -> None:
 
 def test_override_is_local_and_incomplete_reads_fail_closed() -> None:
     box = {"id": "box", "type": "item", "children": [{"id": "loose", "type": "item"}]}
-    client = _LocationClient([{"id": "a", "type": "location"}, {"id": "b", "type": "location", "children": [box]}])
+    client = _LocationClient(
+        [
+            {"id": "a", "type": "location", "children": [{"id": "outer", "type": "item"}]},
+            {"id": "b", "type": "location", "children": [box]},
+        ]
+    )
     client.all_locations = [{"id": "a", "name": "A"}, {"id": "b", "name": "B"}]
     client.item_pages = [
         [
-            {"id": "box", "parent": {"id": "a"}, "quantity": 1, "archived": True},
+            {"id": "outer", "parent": {"id": "a"}, "quantity": 1, "archived": True},
+            {"id": "box", "parent": {"id": "outer"}, "quantity": 1, "archived": True},
             {"id": "loose", "parent": {"id": "box"}, "quantity": 0.5},
         ]
     ]
@@ -331,3 +337,19 @@ def test_override_is_local_and_incomplete_reads_fail_closed() -> None:
         client.tree.pop()
         client.item_pages.append(client.item_pages[0])
         assert http.get(path).status_code == 503
+
+
+@pytest.mark.parametrize("parent", [None, {"id": "a"}])
+def test_move_during_inventory_read_never_splits_box_from_contents(parent):
+    box = {"id": "box", "type": "item", "children": [{"id": "inner", "type": "item"}]}
+    client = _LocationClient([{"id": "a", "type": "location"}, {"id": "b", "type": "location", "children": [box]}])
+    client.all_locations = [{"id": "a", "name": "A"}, {"id": "b", "name": "B"}]
+    client.item_pages = [
+        [{"id": "box", "parent": parent, "quantity": 1}, {"id": "inner", "parent": {"id": "box"}, "quantity": 2}]
+    ]
+    with _http_client(client) as http:
+        path = "/locations/tree?include_item_totals=true"
+        assert http.get(path).status_code == 503
+        client.item_pages[0][0]["parent"] = {"id": "b"}
+        a, b = http.get(path).json()
+        assert a["totalItemQuantity"] == 0 and b["totalItemQuantity"] == 3

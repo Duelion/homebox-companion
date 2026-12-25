@@ -39,7 +39,11 @@ def _placements(tree: list[Row], locations: set[str], parents: dict[str, str | N
         key = node["id"]
         if key in result or key not in parents or node["type"] != ("location" if key in locations else "item"):
             raise ValueError("Unexpected placement tree entry")
-        if parent != parents[key] and (key in locations or parent not in locations):
+        # Only an item inside another item can have a physical override.
+        # A changed direct location means the two reads disagree.
+        if parent != parents[key] and (
+            key in locations or parent not in locations or parents[key] is None or parents[key] in locations
+        ):
             raise ValueError("Inconsistent placement")
         result[key] = parent
         stack.extend((child, key) for child in node.get("children") or [])
@@ -118,7 +122,14 @@ async def location_totals(
             detail = await gateway.get_item(key)
             if detail["id"] != key or _parent(detail) != parents[key]:
                 raise ValueError("Placement changed during calculation")
-            placement[key] = detail.get("locationId") or parents[key]
+            override = detail.get("locationId")
+            if (
+                override
+                and override != parents[key]
+                and (override not in nodes or parents[key] is None or parents[key] in nodes)
+            ):
+                raise ValueError("Inconsistent placement")
+            placement[key] = override or parents[key]
         # Only the item's own immediate parent may reflect an override.
         target = structural[placement[key]]
         if placement_map is not None:
