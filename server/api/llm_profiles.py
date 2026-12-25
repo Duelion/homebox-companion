@@ -146,14 +146,23 @@ class TestConnectionResponse(BaseModel):
 # ============================================================================
 
 
+def _effective_selector(profile: ModelProfile) -> str | None:
+    # Advanced takes precedence. Drop only an obsolete selector when changing
+    # models, keeping the override and any still-valid selector for later edits.
+    effort = profile.reasoning_effort
+    if effort and "reasoning_effort" in profile.advanced:
+        if effort not in capabilities(profile.model, profile.api_base)["levels"]:
+            return None
+    return effort
+
+
 def _profile_to_response(profile: ModelProfile) -> ProfileResponse:
     """Convert internal profile to safe frontend response."""
     # Files can be edited outside the API. Only validated inference settings
     # may cross the profile-list boundary, even for inactive profiles.
     try:
-        if profile.reasoning_effort is not None:
-            inference_options(profile.model, profile.api_base, profile.reasoning_effort, {})
         profile_options(profile)
+        selector = _effective_selector(profile)
         invalid = False
     except ValueError, TypeError:
         invalid = True
@@ -168,7 +177,7 @@ def _profile_to_response(profile: ModelProfile) -> ProfileResponse:
         name=profile.name,
         model=profile.model,
         has_api_key=profile.api_key is not None,
-        reasoning_effort=None if invalid else profile.reasoning_effort,
+        reasoning_effort=None if invalid else selector,
         advanced={} if invalid else profile.advanced,
         destination=root,
         key_cleared=profile.key_cleared,
@@ -206,6 +215,7 @@ def _confirm(key: str, origin: str, target: str, confirmed: str | None) -> None:
 
 
 def _normalize_legacy(profile: ModelProfile, previous: str | None = None) -> None:
+    profile.reasoning_effort = _effective_selector(profile)
     if (
         (previous is not None and previous != destination(profile.model, profile.api_base))
         or not workers_ai_gemma_options(profile.model, profile.api_base, True)

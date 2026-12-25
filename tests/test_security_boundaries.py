@@ -453,3 +453,20 @@ async def test_invalid_legacy_root_repair_requires_key_decision(profile_store, r
         repaired = await client.put(path + "/old", json={**draft, "api_key": replacement})
         assert repaired.status_code == 200 and not repaired.json()["invalid_destination"]
         assert repaired.json()["key_cleared"] is (not replacement)
+
+
+@pytest.mark.asyncio
+async def test_advanced_effort_survives_switch_to_model_without_old_selector(profile_store):
+    profile_store[0].llm_profiles[0].reasoning_effort = "none"
+    draft = {"model": "gpt-5-nano", "advanced_json": '{"reasoning_effort":"minimal"}'}
+    path = "/api/llm/profiles"
+    async with security_client() as (client, _, _):
+        preview = await client.post("/api/llm/capabilities", json={**draft, "reasoning_effort": "none"})
+        assert preview.json()["preview"]["reasoning_effort"] == "minimal"
+        saved = await client.put(path + "/primary", json=draft)
+        assert saved.status_code == 200
+        listed = (await client.get(path)).json()["profiles"][0]
+        assert listed == saved.json() and not listed["invalid_options"]
+        assert listed["reasoning_effort"] is None and listed["advanced"] == {"reasoning_effort": "minimal"}
+        edited = await client.put(path + "/primary", json={"new_name": "updated"})
+        assert edited.json()["advanced"] == listed["advanced"]
