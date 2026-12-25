@@ -22,6 +22,11 @@ async function ask(page: Page, question: string) {
 
 test('statistics and a contextual follow-up distinguish records from units', async ({ page }) => {
 	await page.goto('/chat');
+	await page.getByRole('button', { name: /How many inventory entries/ }).click();
+	const starter = page.locator('.chat-bubble:not(.chat-bubble-user)').last();
+	await expect(starter).toContainText(/\b(6|six)\b/i, { timeout: 45000 });
+	await expect(starter).toContainText(/\b(11|eleven)\b/i);
+	await expect(page.getByRole('button', { name: 'Stop generating' })).toBeHidden();
 	const first = await ask(
 		page,
 		'How many records tagged Vinyl Records are missing a purchase price, out of how many records? Count records, not units. Give just the two counts as digits in the form X of Y.'

@@ -311,6 +311,12 @@ def test_live_ai_chat_browser(homebox_version, openai_api_key, homebox_test_acco
         garage = create("Workshop Annex")
         toolbox = create("Copper Toolbox", shelf)
         driver = create("Cobalt Screwdriver", toolbox)
+        # Homebox can initialize new entities with zero units. Seed both counts explicitly.
+        for item_id in (toolbox, driver):
+            payload = item_update_payload(read_item(item_id))
+            payload.update(quantity=1)
+            control.put(f"entities/{item_id}", json=payload).raise_for_status()
+            assert read_item(item_id)["quantity"] == 1
         tag = (
             control.post("tags", json={"name": "Vinyl Records", "description": "", "color": "#336699"})
             .raise_for_status()

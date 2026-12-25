@@ -489,8 +489,8 @@ class GetStatisticsTool:
 
     name: str = "get_statistics"
     description: str = (
-        "Get inventory statistics overview. Returns counts and totals without loading "
-        "full item data. Use for questions like 'how many items' or 'total inventory value'."
+        "Dashboard overview for group metadata, locations and tags. totalItems counts records only. "
+        "For item counts, quantities or purchase cost use get_inventory_statistics instead."
     )
     permission: ToolPermission = ToolPermission.READ
 

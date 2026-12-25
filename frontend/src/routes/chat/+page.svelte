@@ -233,10 +233,11 @@
 						</button>
 						<button
 							class="flex cursor-pointer items-center gap-2.5 rounded-xl border border-neutral-700 bg-neutral-900 px-4 py-3 text-left text-body-sm text-neutral-200 transition-all duration-fast hover:-translate-y-px hover:border-primary-500 hover:bg-neutral-800 active:scale-98"
-							onclick={() => chatStore.sendMessage('How many items are in my inventory?')}
+							onclick={() =>
+								chatStore.sendMessage('How many inventory entries and physical units do I have?')}
 						>
 							<Archive class="shrink-0 text-primary-500" size={18} strokeWidth={1.5} />
-							<span class="flex-1">How many items are in my inventory?</span>
+							<span class="flex-1">How many inventory entries and physical units do I have?</span>
 						</button>
 					</div>
 				</div>

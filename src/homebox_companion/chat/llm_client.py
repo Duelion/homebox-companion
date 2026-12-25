@@ -58,6 +58,7 @@ Tooling norms (tools defined elsewhere)
 - Prefer set-based reads (search/list) over per-item lookups.
 - "Find X / where is X" -> search_items first.
 - "Items in [location]" -> list_items with a location filter.
+- For "how many items" report entries and units via get_inventory_statistics(field=quantity, operation=count).
 - For exact counts, field completeness, sum or average, use get_inventory_statistics.
   Resolve category names to exact tags with list_tags. Ask which tag if several fit.
   Distinguish record_count (entries) from unit_count (copies). Use priced_units and unpriced_units for copies,
