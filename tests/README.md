@@ -35,7 +35,7 @@ cd ..
 uv run --no-sync pytest -m live tests/test_fullstack_smoke.py
 ```
 
-Use Node 26.12.1 to match the frontend build environment. The runner reuses the
+Use Node 26.15.1 to match the frontend build environment. The runner reuses the
 existing isolated Homebox fixtures, starts Companion in a temporary working
 directory, and serves `frontend/build` through FastAPI. It cleans up its server,
 Homebox container, and volume. Diagnostics are in `frontend/test-results/`,
@@ -100,7 +100,7 @@ API-key-only classes can override `homebox_auth_mode`; see `TestAPIKeyLifecycle`
 `test_homebox_auth_live.py`.
 
 The browser suite uses mocked API responses and a local SvelteKit preview; it
-does not call Homebox or an LLM. Use Node 26.12.1 to match frontend CI and the
+does not call Homebox or an LLM. Use Node 26.15.1 to match frontend CI and the
 Docker frontend builder. From `frontend/`, install dependencies, build
 once, and run Playwright against that build:
 
