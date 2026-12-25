@@ -94,6 +94,9 @@ async def _companion(homebox_client: HomeboxClient, auth: HomeboxAuth) -> AsyncG
         async def update_item(self, requested_id: str, payload: dict[str, Any]) -> dict[str, Any]:
             return await homebox_client.update_item(token, requested_id, payload)
 
+        async def update_location(self, **changes: Any) -> dict[str, Any]:
+            return await homebox_client.update_location(token, **changes)
+
         async def delete_item(self, requested_id: str) -> None:
             await homebox_client.delete_item(token, requested_id)
 
@@ -548,6 +551,18 @@ async def test_location_rename_keeps_existing_fields(
     assert renamed["notes"] == "Key under the mat"
     assert [(field["name"], field["textValue"]) for field in renamed["fields"]] == [("Code", "1234")]
     assert renamed["parent"]["id"] == house["id"]
+
+    # The picker can rename from a shallow row without the description.
+    async with _companion(homebox_client, homebox_auth) as client:
+        path = f"/api/locations/{garage['id']}"
+        response = await client.put(path, json={"name": "Workshop"})
+        assert response.status_code == 200
+        saved = await _fresh_item(homebox_test_account, homebox_auth, garage["id"])
+        assert saved["name"] == "Workshop" and saved["description"] == "Detached"
+        assert saved["parent"]["id"] == house["id"]
+        response = await client.put(path, json={"name": "Workshop", "description": ""})
+        assert response.status_code == 200
+        assert not (await _fresh_item(homebox_test_account, homebox_auth, garage["id"])).get("description")
 
 
 @pytest.mark.asyncio
