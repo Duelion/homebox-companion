@@ -204,3 +204,13 @@ test('navigation refreshes picker membership and paths without a manual refresh'
 	await dialog.getByText('Moved box').click();
 	await expect(page.getByText('Storage / Moved box', { exact: true })).toBeVisible();
 });
+
+test('incomplete counts leave configured-key location selection usable', async ({ page, api }) => {
+	api.on('GET', '/api/locations', () => json({ code: 'LOCATION_PAGINATION_INCOMPLETE' }, 503));
+	await page.goto('/location');
+	await expect(page.getByText('Direct quantities unavailable')).toBeVisible();
+	await page.getByRole('button', { name: /Storage/ }).click();
+	await page.getByRole('button', { name: 'Select current location' }).click();
+	await page.getByRole('button', { name: 'Continue to Capture' }).click();
+	await expect(page).toHaveURL(/\/capture$/);
+});

@@ -270,8 +270,10 @@ async def test_location_pages(repeat: bool) -> None:
 
     async with HomeboxClient("http://test", transport=httpx.MockTransport(respond)) as client:
         if repeat:
-            with pytest.raises(HomeboxAPIError):
+            with pytest.raises(HomeboxAPIError) as error:
                 await client.list_locations("token")
+            assert error.value.status_code == 503
+            assert error.value.error_code == "LOCATION_PAGINATION_INCOMPLETE"
         else:
             assert [r["itemCount"] for r in await client.list_locations("token")] == [1.5, 1.5]
 

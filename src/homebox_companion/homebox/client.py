@@ -24,6 +24,7 @@ from ..core.exceptions import (
     HomeboxAuthError,
     HomeboxConnectionError,
     HomeboxTimeoutError,
+    LocationPaginationError,
 )
 from .auth import HomeboxAccess
 from .models import Attachment, Group, Item, ItemCreate, Location, Tag
@@ -636,7 +637,7 @@ class HomeboxClient:
                 return rows
             if not batch or len(rows) > total:
                 break
-        raise HomeboxAPIError("Location pagination was incomplete or inconsistent")
+        raise LocationPaginationError(user_message="Locations changed while loading. Refresh to try again.")
 
     async def list_locations_typed(
         self,

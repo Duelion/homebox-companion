@@ -105,6 +105,13 @@ class HomeboxAPIError(HomeboxCompanionError):
     log_level: LogLevel = "error"
 
 
+class LocationPaginationError(HomeboxAPIError):
+    """Location pages changed during a read. The Homebox connection is still usable."""
+
+    status_code = 503
+    error_code = "LOCATION_PAGINATION_INCOMPLETE"
+
+
 # =============================================================================
 # LLM/AI Errors
 # =============================================================================
