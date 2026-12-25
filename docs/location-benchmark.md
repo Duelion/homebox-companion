@@ -1,6 +1,6 @@
 # Location request benchmark
 
-Run `uv run python scripts/benchmark_locations.py <path-to-homebox-0.26.2> <path-to-homebox-0.27.0>` with the unpacked official executables. Use the pinned versions. The script launches isolated loopback servers with temporary databases and default timeouts. It first checks deep nesting and physical overrides against a known fixture. It then seeds 100 locations and 100 boxes, distributing the remaining items among both. The fixture includes archived items and 0.27 overrides.
+Run `uv run python scripts/benchmark_locations.py <path-to-homebox-0.26.2> <path-to-homebox-0.27.1>` with the unpacked official executables. Use the pinned versions. The script launches isolated loopback servers with temporary databases and default timeouts. It first checks deep nesting and physical overrides against a known fixture. It then seeds 100 locations and 100 boxes, distributing the remaining items among both. The fixture includes archived items and 0.27 overrides.
 
 ## Local Windows run, 24 December 2026
 

@@ -64,7 +64,7 @@ flowchart LR
 Before you start, you'll need:
 
 - **An OpenAI API key for the default setup** – Get one at [platform.openai.com](https://platform.openai.com/api-keys); other providers are experimental
-- **A compatible Homebox instance** – Tested with [Homebox](https://github.com/sysadminsmedia/homebox) 0.26.2 and 0.27.0. See [compatibility notes](docs/homebox-compatibility.md).
+- **A compatible Homebox instance** – Tested with [Homebox](https://github.com/sysadminsmedia/homebox) 0.26.2 and 0.27.1. See [compatibility notes](docs/homebox-compatibility.md).
 - **A modern browser** – Safari 16.4+, Chrome/Edge 111+, or Firefox 128+
 
 ## 🚀 Quick Start

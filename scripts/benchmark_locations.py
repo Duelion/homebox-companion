@@ -100,7 +100,7 @@ async def verify(exe):
         box = add("Box", shelf)
         loose = add("Loose", box)
         pin = add("Pinned", box)
-        modern = c.get("status").json()["build"]["version"] == "0.27.0"
+        modern = c.get("status").json()["build"]["version"].removeprefix("v").startswith("0.27.")
         if modern:
             for k in [box, pin]:
                 payload = item_update_payload(c.get("entities/" + k).json())
@@ -190,7 +190,7 @@ def run(exe):
     with instance(exe) as (c, add, token):
         locs = [add(f"Zone {i}", loc=True) for i in range(100)]
         boxes = [add(f"Box {i}", locs[i]) for i in range(100)]
-        if c.get("status").json()["build"]["version"] == "0.27.0":
+        if c.get("status").json()["build"]["version"].removeprefix("v").startswith("0.27."):
             for i, k in enumerate(boxes[:10]):
                 payload = item_update_payload(c.get("entities/" + k).json())
                 payload["parentId"] = boxes[99 - i]

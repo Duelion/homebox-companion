@@ -64,8 +64,8 @@ uv run pytest -m live `
   tests/test_item_relationships_live.py
 ```
 
-The default is digest-pinned Homebox 0.27.0. CI runs this same allowlist against
-both 0.27.0 and 0.26.2. To reproduce the compatibility job locally, set
+The default is digest-pinned Homebox 0.27.1. CI runs this same allowlist against
+both 0.27.1 and 0.26.2. To reproduce the compatibility job locally, set
 `TEST_HOMEBOX_VERSION=0.26.2`; unsupported versions fail before Docker starts,
 and each container's reported build version must match the selected version.
 The isolated server disables Homebox's authentication rate limits so per-test
@@ -279,7 +279,7 @@ without changing existing user volumes. Log checks cover viewing and downloading
 unchanged historical files through both Homebox authentication modes, including
 denial after credentials are invalidated. `TEST_HOMEBOX_VERSION` selects the supported
 upstream version through the existing isolated-server fixture. CI builds the image
-once in the production-container job and runs these tests against Homebox 0.27.0.
+once in the production-container job and runs these tests against Homebox 0.27.1.
 
 
 Settings unit coverage is in `test_unified_settings.py` and

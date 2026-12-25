@@ -65,7 +65,7 @@ def _configure_loguru_for_tests():
 # ---------------------------------------------------------------------------
 
 HOMEBOX_IMAGES = {
-    "0.27.0": "ghcr.io/sysadminsmedia/homebox@sha256:d49f12caf25ce3fa7f44102bb74953f3dff2dfdad38d87bd9057f3f611e797bb",
+    "0.27.1": "ghcr.io/sysadminsmedia/homebox@sha256:9d0b64776c694f018c0ca06faf52105a33ca376024f46bb58e6ab0e2b728bb61",
     "0.26.2": "ghcr.io/sysadminsmedia/homebox@sha256:b1ad7e3c63f732a5f6daa466e8116be4f545b3b120383a64dcb62beb00a660cc",
 }
 HOMEBOX_CONTAINER_PORT = 7745
@@ -369,7 +369,7 @@ def homebox_at_least(version: str, minimum: str) -> bool:
 @pytest.fixture(scope="session")
 def homebox_version() -> str:
     """Return the explicitly supported Homebox version selected for this run."""
-    version = os.environ.get("TEST_HOMEBOX_VERSION", "0.27.0").strip()
+    version = os.environ.get("TEST_HOMEBOX_VERSION", "0.27.1").strip()
     if version not in HOMEBOX_IMAGES:
         pytest.fail(
             f"Unsupported TEST_HOMEBOX_VERSION={version!r}; choose one of {', '.join(HOMEBOX_IMAGES)}",

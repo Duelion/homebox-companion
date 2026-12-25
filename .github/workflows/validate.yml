@@ -104,7 +104,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        homebox-version: ["0.27.0", "0.26.2"]
+        homebox-version: ["0.27.1", "0.26.2"]
     env:
       HBC_LLM_API_KEY: ci-sentinel-no-network
       HBC_LLM_MODEL: gpt-5-mini

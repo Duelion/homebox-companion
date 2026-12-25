@@ -36,8 +36,8 @@ class _FakeClock:
 
 def test_supported_homebox_images_are_digest_pinned() -> None:
     prefix = "ghcr.io/sysadminsmedia/homebox@sha256:"
-    assert set(HOMEBOX_IMAGES) == {"0.27.0", "0.26.2"}
-    assert HOMEBOX_IMAGES["0.27.0"] == prefix + "d49f12caf25ce3fa7f44102bb74953f3dff2dfdad38d87bd9057f3f611e797bb"
+    assert set(HOMEBOX_IMAGES) == {"0.27.1", "0.26.2"}
+    assert HOMEBOX_IMAGES["0.27.1"] == prefix + "9d0b64776c694f018c0ca06faf52105a33ca376024f46bb58e6ab0e2b728bb61"
     assert HOMEBOX_IMAGES["0.26.2"] == prefix + "b1ad7e3c63f732a5f6daa466e8116be4f545b3b120383a64dcb62beb00a660cc"
 
 

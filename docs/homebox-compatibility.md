@@ -1,6 +1,6 @@
 # Homebox compatibility
 
-Companion is tested with Homebox **0.26.2 and 0.27.0**. Homebox API keys require
+Companion is tested with Homebox **0.26.2 and 0.27.1**. Homebox API keys require
 Homebox 0.26.0 or newer. Username/password login is also available, but does not
 add support for older inventory APIs. See the [testing guide](../tests/README.md)
 for the integration test matrix and commands.
