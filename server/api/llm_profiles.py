@@ -255,10 +255,31 @@ def _mutate_profiles(mutate: Callable[[PersistentSettings], None]) -> Persistent
     try:
 
         def checked(settings: PersistentSettings) -> None:
+            # Create and Edit validate new profile objects with explicit consent.
+            # Existing objects can also change binding indirectly on promotion,
+            # deletion or replacement of the primary. Never reuse editor consent
+            # for a second destination.
+            inherited = {}
+            for p in settings.llm_profiles:
+                if not p.api_key and not p.key_cleared:
+                    try:
+                        old_key, old_origin = _inherited(settings, p)
+                    except ValueError:
+                        old_key, old_origin = None, None
+                    inherited[id(p)] = (p.status, old_origin if old_key and old_key != KEYLESS else None)
             mutate(settings)
             for p in settings.llm_profiles:
-                if p.status != ProfileStatus.OFF:
-                    _resolve(settings, p)
+                if p.status == ProfileStatus.OFF:
+                    continue
+                key = _resolve(settings, p)
+                if id(p) in inherited and key != KEYLESS:
+                    origin = _inherited(settings, p)[1]
+                    if inherited[id(p)] != (p.status, origin) and origin != destination(p.model, p.api_base):
+                        raise HTTPException(
+                            409,
+                            f"Changing roles would reuse a key at another endpoint for {p.name}. "
+                            "Edit that profile to confirm promotion or disable its inheritance first.",
+                        )
 
         return mutate_settings(checked)
     except ValidationError:

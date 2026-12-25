@@ -391,3 +391,42 @@ async def test_role_change_confirms_new_inherited_origin(profile_store, monkeypa
 
         draft["reuse_from"] = llm_profiles.destination("gpt-5-nano", "https://provider.test/v1")
         assert (await client.put(path, json=draft)).status_code == 200
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["activate", "delete", "replace"])
+async def test_indirect_role_changes_do_not_silently_rebind_keys(profile_store, monkeypatch, action):
+    base = "https://provider.test/v1"
+    env = "https://alternate.test/v1"
+    monkeypatch.setattr(
+        config,
+        "settings",
+        Settings(
+            _env_file=None,
+            llm_model="gpt-5-nano",
+            llm_api_base=env,
+            llm_api_key="dummy-env",
+            llm_trusted_endpoints=base,
+        ),
+    )
+    store, save, completion = profile_store
+    store.llm_profiles.append(
+        ModelProfile(name="backup", model="gpt-5-nano", api_base=base, status=ProfileStatus.FALLBACK)
+    )
+    monkeypatch.setattr(persistent_settings, "load_settings", lambda: store.model_copy(deep=True))
+    path = "/api/llm/profiles/"
+    async with security_client() as (client, _, _):
+        if action == "activate":
+            response = await client.post(path + "backup/activate")
+        elif action == "delete":
+            response = await client.delete(path + "primary")
+        else:
+            response = await client.put(path + "primary", json={"api_base": env, "api_key": "fresh"})
+        assert response.status_code == 409
+        save.assert_not_called()
+        completion.assert_not_called()
+        confirmed = await client.put(
+            path + "backup", json={"status": "primary", "reuse_from": llm_profiles.destination("gpt-5-nano", env)}
+        )
+        assert confirmed.status_code == 200
+        save.assert_called_once()
