@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/Duelion/homebox-companion/security/advisories/new
+    about: Send a private report to the maintainers. Keep sensitive details out of public issues.
   - name: 📖 Documentation
     url: https://github.com/Duelion/homebox-companion#readme
     about: Check the README for setup instructions and configuration options
