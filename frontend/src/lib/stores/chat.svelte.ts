@@ -29,7 +29,46 @@ export interface ToolResult {
 	isExecuting?: boolean; // Track if tool is currently executing
 }
 
+// Limit persisted receipts to fields that were part of the approved change.
+// The returned Homebox entity is authoritative even if it differs from the draft.
+function savedFields(params: Record<string, unknown>, data: unknown): string[] {
+	if (!data || typeof data !== 'object' || Array.isArray(data)) return [];
+	const row = data as Record<string, unknown>;
+	const fields: string[] = [];
+	for (const [param, key, label] of [
+		['purchase_price', 'purchasePrice', 'Purchase price'],
+		['quantity', 'quantity', 'Quantity'],
+		['name', 'name', 'Name'],
+		['description', 'description', 'Description'],
+		['notes', 'notes', 'Notes'],
+		['manufacturer', 'manufacturer', 'Manufacturer'],
+		['serial_number', 'serialNumber', 'Serial number'],
+		['model_number', 'modelNumber', 'Model number'],
+		['purchase_from', 'purchaseFrom', 'Purchased from'],
+		['color', 'color', 'Color'],
+		['insured', 'insured', 'Insured'],
+		['archived', 'archived', 'Archived'],
+	] as const) {
+		if (params[param] == null && params[key] == null) continue;
+		const value = row[key];
+		if (typeof value === 'number' && Number.isFinite(value)) {
+			fields.push(
+				label +
+					' ' +
+					value.toLocaleString(undefined, {
+						minimumFractionDigits: key === 'purchasePrice' ? 2 : 0,
+						maximumFractionDigits: 20,
+					})
+			);
+		} else if (typeof value === 'string' || typeof value === 'boolean') {
+			fields.push(label + ' ' + (value === '' ? 'cleared' : String(value)));
+		}
+	}
+	return fields;
+}
+
 export interface ExecutedAction {
+	savedFields?: string[];
 	toolName: string;
 	entityName?: string; // Display name of the entity affected (item, location, tag)
 	success: boolean;
@@ -887,10 +926,15 @@ class ChatStore {
 				},
 			];
 
+			const saved =
+				result.success && toolName.startsWith('update_')
+					? savedFields({ ...approval.parameters, ...modifiedParams }, result.data)
+					: [];
 			// Add executed action to the last assistant message
 			const executedAction: ExecutedAction = {
 				toolName,
 				entityName,
+				savedFields: saved,
 				success: result.success,
 				error: result.success ? undefined : result.error,
 			};
@@ -912,7 +956,7 @@ class ChatStore {
 				};
 
 				// Append confirmation text to existing content
-				if (result.confirmation) {
+				if (result.confirmation && !saved.length) {
 					const separator = msg.content ? '\n\n' : '';
 					updates.content = msg.content + separator + result.confirmation;
 				}

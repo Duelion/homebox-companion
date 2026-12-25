@@ -28,6 +28,9 @@
 	const hasExecutedActions = $derived(
 		message.executedActions && message.executedActions.length > 0
 	);
+	const receipts = $derived(
+		message.executedActions?.filter((action) => action.success && action.savedFields?.length) ?? []
+	);
 	const showApprovalBadge = $derived(!isUser && pendingApprovalCount > 0);
 
 	// Track timeout for cleanup on component destroy
@@ -144,7 +147,10 @@
 	async function handleCopy() {
 		if (!message.content) return;
 		try {
-			await navigator.clipboard.writeText(message.content);
+			const saved = receipts.map((action) =>
+				[`Saved · ${action.entityName || action.toolName}`, ...action.savedFields!].join('\n')
+			);
+			await navigator.clipboard.writeText([message.content, ...saved].join('\n\n'));
 			copySuccess = true;
 			// Clear any existing timeout and set new one
 			if (copyTimeoutId) clearTimeout(copyTimeoutId);
@@ -200,6 +206,9 @@
 				? 'streaming-glow'
 				: ''}"
 		>
+			{#if receipts.length && message.content}
+				<p class="mb-1 text-caption text-neutral-400">Original proposal</p>
+			{/if}
 			{#if message.content}
 				{#if isUser}
 					<p class="m-0 whitespace-pre-wrap">{message.content}</p>
@@ -227,6 +236,17 @@
 					{/if}
 				</p>
 			{/if}
+
+			{#each receipts as receipt (receipt)}
+				<div
+					class="mt-2 rounded-lg border border-success-500/30 bg-success-500/10 px-3 py-2 text-body-sm wrap-anywhere"
+				>
+					<strong class="text-success-300">Saved · {receipt.entityName || receipt.toolName}</strong>
+					{#each receipt.savedFields ?? [] as field (field)}
+						<p class="tabular-nums">{field}</p>
+					{/each}
+				</div>
+			{/each}
 
 			<!-- Approval Required Badge (inside bubble, below text) -->
 			{#if showApprovalBadge}

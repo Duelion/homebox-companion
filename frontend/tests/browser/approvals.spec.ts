@@ -187,13 +187,18 @@ test('price stays visible and edits survive collapse before approval @cross-brow
 	let submitted: unknown;
 	api.on('POST', '/api/chat/messages', () =>
 		sse([
+			{ event: 'text', data: { content: 'I will set it to 18.75.' } },
 			{ event: 'approval_required', data: approval },
 			{ event: 'done', data: {} },
 		])
 	);
 	api.on('POST', '/api/chat/approve/price', (request) => {
 		submitted = request.postDataJSON();
-		return json({ success: true, confirmation: 'Album updated' });
+		return json({
+			success: true,
+			confirmation: 'Album updated',
+			data: { purchasePrice: 18.94, notes: 'Unrelated private notes' },
+		});
 	});
 	await page.goto('/chat');
 	await page.getByLabel('Chat message input').fill('Update Kind of Blue');
@@ -213,6 +218,9 @@ test('price stays visible and edits survive collapse before approval @cross-brow
 	await edit.click();
 	await expect(dialog.getByText('18.95')).toBeVisible();
 	await dialog.getByRole('button', { name: 'Approve with your changes' }).click();
-	await expect(page.getByText('Album updated')).toBeVisible();
+	await expect(page.getByText('Original proposal')).toBeVisible();
+	await expect(page.getByText('Saved · Kind of Blue')).toBeVisible();
+	await expect(page.getByText('Purchase price 18.94')).toBeVisible();
+	await expect(page.getByText('Unrelated private notes')).toHaveCount(0);
 	expect(submitted).toEqual({ parameters: { purchase_price: 18.95 } });
 });

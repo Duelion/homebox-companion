@@ -120,7 +120,9 @@ class ApprovalService:
 
         # 4. Update the tool message in history (use tool_call_id directly from approval)
         if approval.tool_call_id:
+            edited = sorted(key for key in (modified_params or {}) if final_params[key] != approval.parameters.get(key))
             result_message = {
+                "user_edited_fields": edited,
                 "success": result.success,
                 "data": result.data,
                 "error": result.error,

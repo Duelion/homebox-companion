@@ -408,3 +408,27 @@ async def test_chat_price_scan_of_overlapping_tags(monkeypatch: pytest.MonkeyPat
         assert data["unique_without_purchase_price"] == 400
         assert data["unique_with_purchase_price"] == 600
         assert session.messages[-1].content == "Unique items: 1000"
+
+
+@pytest.mark.asyncio
+async def test_edited_price_reaches_followup_as_user_approved(monkeypatch: pytest.MonkeyPatch) -> None:
+    session = ChatSession()
+    session.add_message(ChatMessage(role="tool", content='{"status":"awaiting_approval"}', tool_call_id="call-1"))
+    session.add_pending_approval(
+        PendingApproval(
+            id="approval-1",
+            tool_name="update_item",
+            parameters={"item_id": "i", "purchase_price": 18.75},
+            tool_call_id="call-1",
+        )
+    )
+    executor = ToolExecutor()
+    monkeypatch.setattr(
+        executor, "execute", AsyncMock(return_value=ToolResult(success=True, data={"purchasePrice": 18.94}))
+    )
+    await ApprovalService(session, executor).execute(
+        "approval-1", "", modified_params={"item_id": "i", "purchase_price": 18.95}
+    )
+    history = json.loads(session.messages[-1].content or "{}")
+    assert history["user_edited_fields"] == ["purchase_price"]
+    assert history["data"]["purchasePrice"] == 18.94
