@@ -2,6 +2,7 @@
 
 import asyncio
 import socket
+import ssl
 from unittest.mock import AsyncMock
 
 import httpx
@@ -32,7 +33,8 @@ def resolver(monkeypatch):
         sent.append(request)
         return replies.pop(0)
 
-    def transport(*, trust_env, limits):
+    def transport(*, verify, trust_env, limits):
+        assert verify.verify_mode == ssl.CERT_REQUIRED
         assert not trust_env and limits.max_keepalive_connections == 0
         return httpx.MockTransport(receive)
 
@@ -181,7 +183,7 @@ async def test_literal_private_or_mapped_address_is_rejected_before_dns(resolver
 
 
 @pytest.mark.asyncio
-async def test_http_transport_connects_only_to_checked_ip_and_verifies_original_name(monkeypatch):
+async def test_http_transport_connects_only_to_checked_ip_and_verifies_original_name(monkeypatch, tmp_path):
     """Exercise HTTPX and HTTPcore, substituting only the socket boundary."""
     from unittest.mock import MagicMock
 
@@ -197,13 +199,23 @@ async def test_http_transport_connects_only_to_checked_ip_and_verifies_original_
     monkeypatch.setattr("httpcore._backends.auto.AutoBackend.connect_tcp", connect)
     lookup = AsyncMock(return_value=answers(PUBLIC))
     monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", lookup)
-    async with httpx.AsyncHTTPTransport(trust_env=False) as transport:
-        url = httpx.URL("https://short.test/label")
-        assert await qr._resolve(url, frozenset({("https", b"short.test", None)}), transport) == "http://home.lan/a/1"
+    # Give this request a distinguishable one-root CA bundle.
+    ca = httpx.create_ssl_context(trust_env=False).get_ca_certs(binary_form=True)[0]
+    bundle = tmp_path / "ca.pem"
+    bundle.write_text(ssl.DER_cert_to_PEM_cert(ca), encoding="ascii")
+    monkeypatch.setenv("SSL_CERT_FILE", str(bundle))
+    monkeypatch.setenv("HTTPS_PROXY", "http://unused.test:3128")
+    request = MagicMock()
+    request.app.state.settings = Settings(_env_file=None, qr_trusted_shorteners="https://short.test")
+    response = await qr.resolve_url(qr.ResolveRequest(url="https://short.test/label"), request)
+    assert response.resolved_url == "http://home.lan/a/1"
+    assert stream.start_tls.await_args is not None
+    context = stream.start_tls.await_args.kwargs["ssl_context"]
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert context.get_ca_certs(binary_form=True) == [ca]
     lookup.assert_awaited_once()
     connect.assert_awaited_once()
     assert connect.await_args and connect.await_args.kwargs["host"] == PUBLIC
-    assert stream.start_tls.await_args is not None
     assert stream.start_tls.await_args.kwargs["server_hostname"] == "short.test"
     assert stream.start_tls.await_args.kwargs["ssl_context"].check_hostname
     assert b"Host: short.test" in stream.write.await_args_list[0].args[0]

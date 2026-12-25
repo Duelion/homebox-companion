@@ -25,7 +25,7 @@ Companion now blocks public and private QR short links by default. Previously a 
 
 ### Local Kutt
 
-Private LAN addresses (RFC 1918 and IPv6 ULA), local DNS names and custom ports are supported. The hostname must resolve from Companion. For `http://kutt:3000`, the containers can share a Docker network with Kutt named `kutt`. For a printed HTTPS domain, configure that domain and ensure Companion trusts its certificate.
+Private LAN addresses (RFC 1918 and IPv6 ULA), local DNS names and custom ports are supported. The hostname must resolve from Companion. For `http://kutt:3000`, the containers can share a Docker network with Kutt named `kutt`. For a printed HTTPS domain, configure that domain and ensure Companion trusts its certificate. For a private certificate authority, mount the CA bundle inside the container and set `SSL_CERT_FILE` to its path. Include public roots in the bundle if you also use public services. An OpenSSL hashed certificate directory via `SSL_CERT_DIR` is also supported.
 
 Loopback, link-local, cloud metadata addresses and mixed public/private DNS answers remain blocked even for listed origins. If labels use `localhost` or a blocked address, switch to a reachable LAN hostname or direct Homebox links and replace those labels.
 

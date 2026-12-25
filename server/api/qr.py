@@ -126,7 +126,11 @@ async def resolve_url(body: ResolveRequest, request: Request) -> ResolveResponse
         async with asyncio.timeout(RESOLVE_TIMEOUT_SECONDS):
             # Do not reuse a TLS connection across different names sharing an IP.
             async with httpx.AsyncHTTPTransport(
-                trust_env=False, limits=httpx.Limits(max_keepalive_connections=0)
+                # Honor SSL_CERT_FILE / SSL_CERT_DIR for private CAs without
+                # sending any request through environment-configured proxies.
+                verify=httpx.create_ssl_context(trust_env=True),
+                trust_env=False,
+                limits=httpx.Limits(max_keepalive_connections=0),
             ) as transport:
                 resolved = await _resolve(_parse(body.url.strip()), settings.qr_shortener_origins, transport)
                 return ResolveResponse(resolved_url=resolved)
