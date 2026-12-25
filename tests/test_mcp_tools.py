@@ -909,3 +909,40 @@ async def test_room_spend_includes_shelf_once_with_same_tag_and_unit_prices(mock
     ]
     result = await tool.execute(mock_client, "token", tool.Params(location_id="room", operation="sum"))
     assert not result.success and not result.data
+
+
+@pytest.mark.asyncio
+async def test_tag_union_weights_each_shared_item_once_and_rejects_quantity_changes(mock_client):
+    mock_client.list_tags.return_value = [{"name": "Vinyl", "id": "v"}, {"name": "Jazz", "id": "j"}]
+    rows = [
+        {"id": str(i), "name": str(i), "quantity": q, "purchasePrice": price}
+        for i, (q, price) in enumerate([(2, 12.5), (1, 18.95), (3, 7.5), (1, 25), (1, 10), (1, 0), (1, 20)])
+    ]
+    vinyl = rows[:-1]
+    jazz = [rows[0], rows[1], rows[-1]]
+
+    async def read(token, *, tag_ids, **kwargs):
+        batch = vinyl if tag_ids == ["v"] else jazz
+        return {"total": len(batch), "items": batch}
+
+    mock_client.list_items.side_effect = read
+    tool = GetInventoryStatisticsTool()
+    params = tool.Params(
+        tag_names=["Vinyl", "Jazz", "VINYL"], operation="average", include_priced_items=True, list_limit=1
+    )
+    result = await tool.execute(mock_client, "token", params)
+    data = result.data
+    assert [tag["total_spend"] for tag in data["tags"]] == [101.45, 63.95]
+    assert (data["unique_total"], data["unique_units"], data["unique_priced_units"], data["unique_unpriced_units"]) == (
+        7,
+        10,
+        9,
+        1,
+    )
+    assert data["union"]["total_spend"] == 121.45
+    assert data["union"]["average_price"] == pytest.approx(121.45 / 9)
+    assert data["union"]["priced_items_truncated"]
+    assert mock_client.list_items.await_count == 2
+    jazz[0] = dict(jazz[0], quantity=99)
+    assert not (await tool.execute(mock_client, "token", params)).success
+    mock_client.get_item.assert_not_awaited()

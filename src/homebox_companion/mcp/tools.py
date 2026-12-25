@@ -690,6 +690,7 @@ class GetInventoryStatisticsTool:
         "Price totals and averages default to per-unit prices multiplied by quantity. Use per_record for batch prices. "
         "record_count counts entries, unit_count sums copies. Price zero or null means unpriced. "
         "Negative values are reported separately. "
+        "For multiple tags use union for combined units and spending. It counts each item ID once. "
         "Use unpriced_limit for unpriced lists, include_priced_items for priced lists and list_limit for other fields."
     )
     permission: ToolPermission = ToolPermission.READ
@@ -757,7 +758,10 @@ class GetInventoryStatisticsTool:
                 data={
                     "tags": results,
                     "union": union,
-                    "unique_total": len(cache),
+                    "unique_total": union["record_count"],
+                    "unique_units": union["unit_count"],
+                    "unique_priced_units": union.get("priced_units"),
+                    "unique_unpriced_units": union.get("unpriced_units"),
                     **{
                         "unique_" + k: union[k] for k in ("with_purchase_price", "without_purchase_price") if k in union
                     },
