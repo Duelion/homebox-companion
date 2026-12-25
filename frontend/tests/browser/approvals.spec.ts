@@ -29,7 +29,7 @@ async function sendProposedCreate(
 	const approvalButton = page.getByRole('button', { name: '1 action requires approval' });
 	await approvalButton.focus();
 	await approvalButton.press('Enter');
-	await expect(page.getByRole('heading', { name: '1 Action Require Approval' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: '1 Action Requires Approval' })).toBeVisible();
 }
 
 test('approving a proposed item creates it once', async ({ page, api }) => {
@@ -171,4 +171,48 @@ test('override approval preserves proposal while locations load and can retry a 
 	await expect(selector).toHaveValue('loc-1');
 	await expect(page.getByText('Could not load locations.')).toHaveCount(0);
 	expect(attempts).toBe(2);
+});
+
+test('price stays visible and edits survive collapse before approval @cross-browser', async ({
+	page,
+	api,
+}) => {
+	const approval = {
+		id: 'price',
+		tool: 'update_item',
+		params: { item_id: 'album', purchase_price: 18.75 },
+		display_info: { item_name: 'Kind of Blue', action_type: 'update' },
+		expires_at: null,
+	};
+	let submitted: unknown;
+	api.on('POST', '/api/chat/messages', () =>
+		sse([
+			{ event: 'approval_required', data: approval },
+			{ event: 'done', data: {} },
+		])
+	);
+	api.on('POST', '/api/chat/approve/price', (request) => {
+		submitted = request.postDataJSON();
+		return json({ success: true, confirmation: 'Album updated' });
+	});
+	await page.goto('/chat');
+	await page.getByLabel('Chat message input').fill('Update Kind of Blue');
+	await page.getByRole('button', { name: 'Send message' }).click();
+	await page.getByRole('button', { name: '1 action requires approval' }).press('Enter');
+	const dialog = page.getByRole('dialog');
+	await expect(dialog.getByText('18.75')).toBeVisible();
+	const edit = dialog.getByRole('button', { name: 'Edit', exact: true });
+	await edit.click();
+	const price = dialog.getByLabel('New Purchase Price');
+	await price.fill('');
+	await expect(dialog.getByRole('button', { name: 'Approve All' })).toBeDisabled();
+	await expect(dialog.getByRole('button', { name: 'Approve with your changes' })).toBeDisabled();
+	await price.fill('0');
+	await expect(dialog.getByText('0.00', { exact: true })).toBeVisible();
+	await price.fill('18.95');
+	await edit.click();
+	await expect(dialog.getByText('18.95')).toBeVisible();
+	await dialog.getByRole('button', { name: 'Approve with your changes' }).click();
+	await expect(page.getByText('Album updated')).toBeVisible();
+	expect(submitted).toEqual({ parameters: { purchase_price: 18.95 } });
 });

@@ -45,11 +45,17 @@
 	// Store user modifications for each approval (used by Approve All)
 	let userModifications = new SvelteMap<string, Record<string, unknown> | undefined>();
 
+	const invalidDrafts = new SvelteSet<string>();
+	const hasInvalidDraft = $derived(approvals.some((a) => invalidDrafts.has(a.id)));
+
 	// Handler for when a panel's modified params change
 	function handleParamsChange(
 		approvalId: string,
-		modifiedParams: Record<string, unknown> | undefined
+		modifiedParams: Record<string, unknown> | undefined,
+		valid: boolean
 	) {
+		if (valid) invalidDrafts.delete(approvalId);
+		else invalidDrafts.add(approvalId);
 		if (modifiedParams) {
 			userModifications.set(approvalId, modifiedParams);
 		} else {
@@ -72,6 +78,7 @@
 		open = false;
 		// Clear user modifications when closing
 		userModifications.clear();
+		invalidDrafts.clear();
 		onclose?.();
 	}
 
@@ -215,7 +222,7 @@
 				<div class="flex-1">
 					<h3 class="text-h4 text-neutral-100">
 						{approvals.length}
-						{approvals.length === 1 ? 'Action' : 'Actions'} Require Approval
+						{approvals.length === 1 ? 'Action Requires' : 'Actions Require'} Approval
 					</h3>
 					{#if countdownSeconds !== null}
 						<p class="text-body-sm text-warning-500/80">
@@ -259,7 +266,7 @@
 					variant="warning"
 					size="md"
 					full
-					disabled={isProcessingAny}
+					disabled={isProcessingAny || hasInvalidDraft}
 					loading={isProcessingAny}
 					onclick={handleApproveAll}
 				>

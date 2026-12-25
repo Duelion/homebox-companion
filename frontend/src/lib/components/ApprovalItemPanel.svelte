@@ -59,7 +59,8 @@
 		onToggleExpand?: () => void;
 		onParamsChange?: (
 			approvalId: string,
-			modifiedParams: Record<string, unknown> | undefined
+			modifiedParams: Record<string, unknown> | undefined,
+			valid: boolean
 		) => void;
 	}
 
@@ -294,7 +295,7 @@
 
 	// Check if user has modified any editable parameters
 	const hasModifications = $derived.by(() => {
-		if (actionType === 'delete') return false;
+		if (actionType === 'delete' || initializedForApprovalId !== approval.id) return false;
 
 		return (
 			(canModifyField('name') && editedName !== originalName) ||
@@ -360,12 +361,20 @@
 		return Object.keys(mods).length > 0 ? mods : undefined;
 	}
 
+	const proposedPrice = $derived(
+		initializedForApprovalId === approval.id ? editedPurchasePrice : originalPurchasePrice
+	);
+	const invalidPrice = $derived(
+		originalPurchasePrice != null &&
+			(proposedPrice == null || !Number.isFinite(proposedPrice) || proposedPrice < 0)
+	);
+
 	// Notify parent when modifications change (for Approve All functionality)
 	// Only notify after the panel has been initialized to avoid false positives
 	$effect(() => {
 		if (onParamsChange && initializedForApprovalId === approval.id) {
 			const currentMods = getModifiedParams();
-			onParamsChange(approval.id, currentMods);
+			onParamsChange(approval.id, currentMods, !invalidPrice);
 		}
 	});
 
@@ -380,7 +389,7 @@
 
 	function handleApprove() {
 		processingAction = 'approve';
-		const modifiedParams = expanded ? getModifiedParams() : undefined;
+		const modifiedParams = getModifiedParams();
 		onApprove(approval.id, modifiedParams);
 	}
 
@@ -436,6 +445,19 @@
 					{actionDescription}
 				</span>
 			</p>
+			{#if invalidPrice}
+				<p role="alert" class="mt-1 text-caption text-error-300">Enter a price of zero or more.</p>
+			{:else if proposedPrice != null}
+				<p class="mt-1 text-caption text-neutral-400">
+					{proposedPrice === originalPurchasePrice ? 'Purchase price' : 'Edited price'}
+					<strong class="block text-body-sm wrap-anywhere text-neutral-100 tabular-nums">
+						{proposedPrice.toLocaleString(undefined, {
+							minimumFractionDigits: 2,
+							maximumFractionDigits: 20,
+						})}
+					</strong>
+				</p>
+			{/if}
 		</div>
 
 		<!-- Action Buttons -->
@@ -478,14 +500,13 @@
 			<!-- Approve Button -->
 			<button
 				type="button"
-				class="flex min-h-touch min-w-touch items-center justify-center rounded-lg border transition-all disabled:opacity-50 {expanded &&
-				hasModifications
+				class="flex min-h-touch min-w-touch items-center justify-center rounded-lg border transition-all disabled:opacity-50 {hasModifications
 					? 'border-primary-500/50 bg-primary-500/20 text-primary-400 shadow-primary-glow-sm hover:border-primary-400 hover:bg-primary-500/30 hover:text-primary-300'
 					: 'border-neutral-700 bg-neutral-800 text-neutral-400 hover:border-success-500/50 hover:bg-success-500/10 hover:text-success-500'}"
-				disabled={isProcessing || approval.is_expired}
+				disabled={isProcessing || approval.is_expired || invalidPrice}
 				onclick={handleApprove}
-				aria-label={expanded && hasModifications ? 'Approve with your changes' : 'Approve'}
-				title={expanded && hasModifications ? 'Apply your edits and approve' : 'Approve action'}
+				aria-label={hasModifications ? 'Approve with your changes' : 'Approve'}
+				title={hasModifications ? 'Apply your edits and approve' : 'Approve action'}
 			>
 				{#if processingAction === 'approve'}
 					<div
