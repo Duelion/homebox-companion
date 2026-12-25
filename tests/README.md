@@ -11,9 +11,9 @@ uv run --no-sync pytest
 The development dependencies include HTTPX2, which Starlette automatically uses
 as its `TestClient` backend. Install them with `uv sync --locked` before testing.
 
-## Full-stack smoke test
+## Full-stack browser tests
 
-Before a release or after a substantial integration change, run one real
+Before a release or after a substantial integration change, run the
 browser → Companion → disposable Homebox journey. It groups two photos, runs a correction, edits the
 name and manufacturer, saves the item, and independently verifies the stored
 fields, location, and two distinct downloadable images in Homebox. It also sends a chat message
@@ -22,6 +22,12 @@ and displays the assistant's response. Vision completions are deterministic;
 chat replaces only the provider HTTP endpoint with a local streaming fixture.
 No provider credentials or paid calls are needed. The test uses API-key mode and
 Chromium, with no screenshots to maintain.
+
+A second test edits model settings in the browser. Local HTTP servers capture
+Chat Completions and Responses requests, including the reasoning and verbosity
+settings. They verify Cancel, Continue, clearing the key, refusing an untrusted
+destination and falling back to a different model with its own dummy key
+after a simulated outage.
 
 With Docker running and Node available on `PATH`, from the repository root:
 
@@ -42,10 +48,34 @@ Homebox container, and volume. Diagnostics are in `frontend/test-results/`,
 including a server log and browser traces/screenshots on failure. Docker
 unavailability skips locally and fails in CI, matching the other live tests.
 
-Full CI includes this journey. Quick checks, default pytest and the
+Full CI runs both local-provider tests. Quick checks, default pytest and the
 mocked browser suite skip it. Both vision passes must receive the same two
 distinct views in order, and the corrected name must appear in the review form.
 Focused tests exercise retries and failure recovery.
+
+### Optional live AI browser tests
+
+Use the same build and Docker setup with Homebox 0.27.1. Set
+`TEST_OPENAI_API_KEY` in the shell using a secret manager. The following
+PowerShell command opts into real OpenAI API charges for this run.
+
+```powershell
+$env:TEST_LIVE_CHAT = '1'
+try {
+    uv run --no-sync pytest -m live tests/test_fullstack_smoke.py -k live_ai_chat -rs
+} finally {
+    Remove-Item Env:TEST_LIVE_CHAT
+}
+```
+
+This sends synthetic inventory and three messages to `gpt-5.6-luna` at
+OpenAI. Tool calls can require several model requests per message. The first
+conversation counts unpriced records and asks for their names. The second
+checks a proposed physical move against Homebox before and after approval.
+The OpenAI key stays in the Companion process. Playwright receives a disposable
+Homebox credential for independent reads. Browser traces are off for this run
+and the server log stays in pytest's temporary directory. Review failed runs
+before retrying because model choices can vary and retries incur charges.
 
 ## Live Homebox tests
 

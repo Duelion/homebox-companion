@@ -6,20 +6,22 @@ if (!process.env.HBC_SMOKE_URL) {
 	);
 }
 
+const liveAI = process.env.HBC_LIVE_AI_CHAT === '1';
 export default defineConfig({
 	testDir: '.',
-	testMatch: '*.spec.ts',
+	testMatch: liveAI ? 'live-ai.spec.ts' : ['scan.spec.ts', 'chat.spec.ts', 'routing.spec.ts'],
 	workers: 1,
 	retries: 0,
 	forbidOnly: true,
 	timeout: 60_000,
-	outputDir: '../../test-results/fullstack',
+	outputDir: liveAI ? '../../test-results/live-ai' : '../../test-results/fullstack',
 	reporter: 'list',
 	use: {
 		baseURL: process.env.HBC_SMOKE_URL,
 		browserName: 'chromium',
+		actionTimeout: 12_000,
 		serviceWorkers: 'block',
-		trace: 'retain-on-failure',
+		trace: liveAI ? 'off' : 'retain-on-failure',
 		screenshot: 'only-on-failure',
 	},
 });
