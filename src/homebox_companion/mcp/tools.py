@@ -249,6 +249,7 @@ class ListItemsTool:
     name: str = "list_items"
     description: str = (
         "List items in the inventory with optional filtering. "
+        "For lists filtered by purchase price, including follow-ups, use get_inventory_statistics instead. "
         "Set page_size to the user's requested count (e.g., 'list 100 items' -> page_size=100). "
         "For text-based searches, prefer using search_items instead. A location filter returns only items placed "
         "directly in that location (and items whose own location is set there), not items inside containers there; "
@@ -876,6 +877,11 @@ class GetInventoryStatisticsTool:
                     unpriced_items_truncated=len(shown) < len(missing),
                     note="Homebox may report missing prices as zero. Zero and null count as unpriced.",
                 )
+                if len(shown) < len(missing):
+                    data["note"] += (
+                        " For a follow-up asking which items are unpriced, call get_inventory_statistics again"
+                        " with the same filters and a positive unpriced_limit. list_items cannot filter by price."
+                    )
                 values = [value for value in values if value != 0]
                 if params.include_priced_items:
                     data["priced_items"] = present[: min(cap, params.list_limit or 50)]

@@ -62,7 +62,7 @@ Tooling norms (tools defined elsewhere)
   Resolve category names to exact tags with list_tags. Ask which tag if several fit. Use quantity sum for units,
   count for records. Set location_id for a physical location and recursive=false to exclude sublocations.
   Report denominators for averages and distinguish negative prices from missing prices. Never infer exact
-  counts from a partial list or failed calculation. For a tag's items, resolve its ID using list_tags
+  counts from a partial list or failed calculation. For an unfiltered tag listing, resolve its ID using list_tags
   and call list_items with tag_ids. Text search does not enumerate a tag.
 - For ANY count or list filtered by purchase price in a category/tag, use get_inventory_statistics first,
   even for a request for the first N items or a follow-up list. A normal list_items/search_items result is
