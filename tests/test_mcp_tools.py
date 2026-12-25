@@ -14,6 +14,7 @@ from pydantic import ValidationError
 
 from homebox_companion import HomeboxClient, ItemCreate
 from homebox_companion.mcp.tools import (
+    CreateItemTool,
     GetInventoryStatisticsTool,
     GetItemTool,
     GetLocationTool,
@@ -989,3 +990,36 @@ async def test_quantity_change_reports_actual_before_and_saved_units(mock_client
     result = await tool.execute(mock_client, "token", tool.Params(item_id="i", quantity=8))
     assert result.to_dict()["metadata"]["quantity_change"] == {"before": 10, "saved": 7, "unit_delta": -3}
     mock_client.get_item.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [None, "get_item", "update_item"])
+async def test_chat_create_extended_fields_preserves_created_record(failure):
+    client = AsyncMock()
+    client.create_item.return_value = {"id": "new", "name": "Hinges"}
+    client.get_item.return_value = {
+        "id": "new",
+        "name": "Hinges",
+        "parent": {"id": "loc"},
+        "quantity": 2,
+        "tags": [{"id": "hardware"}],
+    }
+    client.update_item.return_value = {"id": "new", "purchasePrice": 0}
+    if failure:
+        getattr(client, failure).side_effect = TimeoutError()
+    tool = CreateItemTool()
+    result = await tool.execute(
+        client,
+        "token",
+        tool.Params(
+            name="Hinges", location_id="loc", quantity=2, purchase_price=0, manufacturer="ACME", tag_ids=["hardware"]
+        ),
+    )
+    client.create_item.assert_awaited_once()
+    assert result.success and result.data["id"] == "new"
+    if failure:
+        assert result.metadata and "Item created" in result.metadata["warning"]
+    else:
+        saved = client.update_item.await_args.args[2]
+        assert saved["purchasePrice"] == 0 and saved["manufacturer"] == "ACME"
+        assert saved["parentId"] == "loc" and saved["tagIds"] == ["hardware"] and saved["quantity"] == 2

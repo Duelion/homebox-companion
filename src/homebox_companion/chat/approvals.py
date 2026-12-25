@@ -124,6 +124,7 @@ class ApprovalService:
             edited = sorted(key for key in (modified_params or {}) if final_params[key] != approval.parameters.get(key))
             result_message = {
                 "user_edited_fields": edited,
+                **({"warning": result.metadata["warning"]} if result.metadata and "warning" in result.metadata else {}),
                 **(
                     {"quantity_change": result.metadata["quantity_change"]}
                     if result.success and result.metadata and "quantity_change" in result.metadata

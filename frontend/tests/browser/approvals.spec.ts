@@ -53,6 +53,25 @@ test('approving a proposed item creates it once', async ({ page, api }) => {
 	).toHaveLength(1);
 });
 
+test('creating an item submits a converted per-unit price', async ({ page, api }) => {
+	const proposal = proposedCreate('hinges', 'Hinges');
+	proposal.params.quantity = 2;
+	let submitted: unknown;
+	api.on('POST', '/api/chat/approve/hinges', (request) => {
+		submitted = request.postDataJSON();
+		return json({ success: true, confirmation: 'Hinges created' });
+	});
+	await sendProposedCreate(page, api, proposal);
+	const dialog = page.getByRole('dialog');
+	await dialog.getByRole('button', { name: 'Edit', exact: true }).click();
+	await dialog.getByText('Extended Fields', { exact: true }).click();
+	await dialog.getByLabel('Purchase Price', { exact: true }).fill('15');
+	await dialog.getByRole('button', { name: /as the total for 2 instead/ }).click();
+	await dialog.getByRole('button', { name: 'Approve All' }).click();
+	await expect(page.getByText('Hinges created')).toBeVisible();
+	expect(submitted).toEqual({ parameters: { purchase_price: 7.5 } });
+});
+
 test('rejecting a proposed item leaves it uncreated', async ({ page, api }) => {
 	const approval = proposedCreate('approval-backup-battery', 'Backup Battery');
 	const createdItems: string[] = [];

@@ -1099,10 +1099,8 @@ class CreateItemTool:
 
     name: str = "create_item"
     description: str = (
-        "Create a new item in Homebox with basic fields only (name, description, "
-        "quantity, location, tags). Does NOT support: notes, purchase_price, "
-        "manufacturer, model_number, or serial_number - inform the user if they "
-        "request these, and offer to update the items afterward."
+        "Create an item with optional extended fields. Use purchase_price per inventory unit. "
+        "If extended fields fail, update the created item instead of creating it again."
     )
     permission: ToolPermission = ToolPermission.WRITE
 
@@ -1111,6 +1109,14 @@ class CreateItemTool:
         location_id: str = Field(description="ID of the location to place the item")
         description: str = Field(default="", description="Optional description")
         quantity: int = Field(default=1, ge=1, description="Quantity of the item (default: 1)")
+        purchase_price: float | None = Field(
+            default=None, ge=0, allow_inf_nan=False, description="Purchase price per inventory unit"
+        )
+        notes: str | None = None
+        manufacturer: str | None = None
+        model_number: str | None = None
+        serial_number: str | None = None
+        purchase_from: str | None = None
         tag_ids: list[str] | None = Field(
             default=None,
             description="Optional list of tag IDs to apply",
@@ -1132,6 +1138,22 @@ class CreateItemTool:
             tag_ids=params.tag_ids or [],
         )
         result = await client.create_item(token, item_data)
+        extended = params.model_dump(
+            include={"notes", "manufacturer", "model_number", "serial_number", "purchase_from", "purchase_price"},
+            exclude_none=True,
+        )
+        if extended:
+            # The POST has committed. Never invite a second creation after a failed PUT.
+            try:
+                update = UpdateItemTool.Params(item_id=result["id"], **extended)
+                return await UpdateItemTool().execute(client, token, update)
+            except Exception as exc:
+                logger.warning("Item created but extended fields unconfirmed ({})", type(exc).__name__)
+                return ToolResult(
+                    success=True,
+                    data=result,
+                    metadata={"warning": "Item created. Check the item to confirm which extended fields were saved."},
+                )
         logger.info("create_item succeeded")
         return ToolResult(success=True, data=result)
 
