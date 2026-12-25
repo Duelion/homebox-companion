@@ -215,6 +215,10 @@ test('price stays visible and edits survive collapse before approval @cross-brow
 	await price.fill('0');
 	await expect(dialog.getByText('0.00', { exact: true })).toBeVisible();
 	await price.fill('18.95');
+	await dialog.getByRole('button', { name: 'Close' }).click();
+	await expect(dialog).toBeHidden();
+	await page.getByRole('button', { name: '1 action requires approval' }).click();
+	await expect(price).toHaveValue('18.95');
 	await edit.click();
 	await expect(dialog.getByText('18.95')).toBeVisible();
 	await dialog.getByRole('button', { name: 'Approve with your changes' }).click();

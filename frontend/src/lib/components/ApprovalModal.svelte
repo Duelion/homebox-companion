@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { fromAction } from 'svelte/attachments';
 	/**
 	 * ApprovalModal - Modal for batch approval of pending actions
 	 *
@@ -63,6 +62,13 @@
 		}
 	}
 
+	// Keep keyed editors alive while the dialog is closed. Never reuse a resolved proposal's edits.
+	$effect(() => {
+		const pending = new Set(approvals.map((a) => a.id));
+		for (const id of userModifications.keys()) if (!pending.has(id)) userModifications.delete(id);
+		for (const id of invalidDrafts) if (!pending.has(id)) invalidDrafts.delete(id);
+	});
+
 	// Live countdown timer
 	$effect(() => {
 		if (!open || approvals.length === 0) return;
@@ -76,9 +82,6 @@
 
 	function handleClose() {
 		open = false;
-		// Clear user modifications when closing
-		userModifications.clear();
-		invalidDrafts.clear();
 		onclose?.();
 	}
 
@@ -201,11 +204,13 @@
 	});
 </script>
 
-{#if open && approvals.length > 0}
+{#if approvals.length > 0}
 	<dialog
-		{@attach fromAction(modalDialog)}
+		{@attach (dialog) => (open ? modalDialog(dialog).destroy : undefined)}
 		aria-label="Actions Require Approval"
-		class="fixed inset-0 z-50 m-0 flex size-full max-h-none max-w-none animate-fade-in items-center justify-center bg-neutral-950/70 p-4 backdrop-blur-sm backdrop:bg-transparent"
+		class="fixed inset-0 z-50 m-0 {open
+			? 'flex'
+			: 'hidden'} size-full max-h-none max-w-none animate-fade-in items-center justify-center bg-neutral-950/70 p-4 backdrop-blur-sm backdrop:bg-transparent"
 		onclick={handleBackdropClick}
 		oncancel={handleCancel}
 	>
