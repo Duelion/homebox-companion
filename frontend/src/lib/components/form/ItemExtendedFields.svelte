@@ -13,6 +13,7 @@
 	import { getInputClass, getLabelClass } from './types';
 
 	interface Props {
+		quantity: number | undefined;
 		manufacturer: string | null | undefined;
 		modelNumber: string | null | undefined;
 		serialNumber: string | null | undefined;
@@ -27,6 +28,7 @@
 	}
 
 	let {
+		quantity,
 		manufacturer = $bindable(),
 		modelNumber = $bindable(),
 		serialNumber = $bindable(),
@@ -40,6 +42,12 @@
 		onToggle,
 	}: Props = $props();
 
+	let conversion = $state<{ total: number; quantity: number } | null>(null);
+	const canUndo = $derived(
+		conversion &&
+			conversion.quantity === quantity &&
+			purchasePrice === conversion.total / conversion.quantity
+	);
 	const priceError = $derived(itemPriceError(purchasePrice));
 
 	// Check if any extended field has data
@@ -118,9 +126,10 @@
 					<input
 						type="number"
 						id="{idPrefix}-price"
-						step="0.01"
+						step="any"
 						min="0"
 						bind:value={purchasePrice}
+						oninput={() => (conversion = null)}
 						aria-invalid={!!priceError}
 						aria-describedby={priceError ? `${idPrefix}-price-error` : undefined}
 						placeholder="0.00"
@@ -148,6 +157,41 @@
 				</div>
 			</div>
 
+			{#if quantity && quantity > 1 && Number.isInteger(quantity)}
+				<div class="text-body-sm text-neutral-300">
+					<p>
+						Enter the price per unit. {#if purchasePrice != null && !priceError}
+							<strong class="tabular-nums">
+								Total for {quantity}: {(purchasePrice * quantity).toLocaleString(undefined, {
+									minimumFractionDigits: 2,
+									maximumFractionDigits: 2,
+								})}
+							</strong>
+						{/if}
+					</p>
+					{#if purchasePrice != null && purchasePrice > 0 && !priceError}
+						<button
+							type="button"
+							class="min-h-touch text-primary-400 underline"
+							{disabled}
+							onclick={() => {
+								if (canUndo && conversion) {
+									purchasePrice = conversion.total;
+									conversion = null;
+								} else if (purchasePrice && quantity) {
+									conversion = { total: purchasePrice, quantity };
+									purchasePrice = purchasePrice / quantity;
+								}
+							}}
+						>
+							{#if canUndo}Undo pack conversion{:else}Use {purchasePrice.toLocaleString(undefined, {
+									minimumFractionDigits: 2,
+									maximumFractionDigits: 8,
+								})} as the total for {quantity} instead{/if}
+						</button>
+					{/if}
+				</div>
+			{/if}
 			<div>
 				<label for="{idPrefix}-notes" class={labelClass}>Notes</label>
 				<textarea

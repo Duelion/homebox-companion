@@ -144,7 +144,10 @@ def build_extended_fields_schema(customizations: dict[str, str]) -> str:
     mfr_instr = customizations.get("manufacturer", "brand name when visible")
     model_instr = customizations.get("model_number", "product code when visible")
     serial_instr = customizations.get("serial_number", "S/N when visible")
-    price_instr = customizations.get("purchase_price", "price from tag, just the number")
+    price_instr = customizations.get(
+        "purchase_price",
+        "price per inventory unit. Divide a known pack total by the number of units recorded. Return null if unclear",
+    )
     from_instr = customizations.get("purchase_from", "store name when visible")
     notes_instr = customizations.get("notes", "ONLY for defects/damage")
     return f"""

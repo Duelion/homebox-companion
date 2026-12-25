@@ -554,6 +554,7 @@
 						/>
 
 						<ItemExtendedFields
+							quantity={editedQuantity}
 							bind:manufacturer={editedManufacturer}
 							bind:modelNumber={editedModelNumber}
 							bind:serialNumber={editedSerialNumber}

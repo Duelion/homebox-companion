@@ -335,11 +335,11 @@
 
 	{#if fieldsBeingChanged.includes('purchase_price')}
 		<div>
-			<label for="{idPrefix}-price" class={labelClass}>New Purchase Price</label>
+			<label for="{idPrefix}-price" class={labelClass}>New Purchase Price (per unit)</label>
 			<input
 				type="number"
 				id="{idPrefix}-price"
-				step="0.01"
+				step="any"
 				min="0"
 				bind:value={purchasePrice}
 				placeholder="0.00"

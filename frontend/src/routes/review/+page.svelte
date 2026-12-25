@@ -459,32 +459,35 @@
 				<TagSelector selectedIds={[...(editedItem.tag_ids ?? [])]} onToggle={toggleTag} />
 
 				<!-- Extended fields panel -->
-				<ItemExtendedFields
-					bind:manufacturer={
-						() => editedItem!.manufacturer,
-						(manufacturer) => workflow.updateReviewDraft({ manufacturer })
-					}
-					bind:modelNumber={
-						() => editedItem!.model_number,
-						(model_number) => workflow.updateReviewDraft({ model_number })
-					}
-					bind:serialNumber={
-						() => editedItem!.serial_number,
-						(serial_number) => workflow.updateReviewDraft({ serial_number })
-					}
-					bind:purchasePrice={
-						() => editedItem!.purchase_price,
-						(purchase_price) => workflow.updateReviewDraft({ purchase_price })
-					}
-					bind:purchaseFrom={
-						() => editedItem!.purchase_from,
-						(purchase_from) => workflow.updateReviewDraft({ purchase_from })
-					}
-					bind:notes={() => editedItem!.notes, (notes) => workflow.updateReviewDraft({ notes })}
-					expanded={showExtendedFields}
-					onToggle={toggleExtendedFields}
-					idPrefix="review"
-				/>
+				{#key currentItem?.reviewId}
+					<ItemExtendedFields
+						quantity={editedItem.quantity}
+						bind:manufacturer={
+							() => editedItem!.manufacturer,
+							(manufacturer) => workflow.updateReviewDraft({ manufacturer })
+						}
+						bind:modelNumber={
+							() => editedItem!.model_number,
+							(model_number) => workflow.updateReviewDraft({ model_number })
+						}
+						bind:serialNumber={
+							() => editedItem!.serial_number,
+							(serial_number) => workflow.updateReviewDraft({ serial_number })
+						}
+						bind:purchasePrice={
+							() => editedItem!.purchase_price,
+							(purchase_price) => workflow.updateReviewDraft({ purchase_price })
+						}
+						bind:purchaseFrom={
+							() => editedItem!.purchase_from,
+							(purchase_from) => workflow.updateReviewDraft({ purchase_from })
+						}
+						bind:notes={() => editedItem!.notes, (notes) => workflow.updateReviewDraft({ notes })}
+						expanded={showExtendedFields}
+						onToggle={toggleExtendedFields}
+						idPrefix="review"
+					/>
+				{/key}
 
 				<!-- Custom fields panel (only when custom fields are configured) -->
 				{#if editedItem.custom_fields && Object.keys(editedItem.custom_fields).length > 0}
