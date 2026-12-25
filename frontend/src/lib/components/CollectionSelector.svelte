@@ -87,7 +87,7 @@
 				aria-labelledby="collection-selector"
 			>
 				{#each collectionStore.groups as group (group.id)}
-					{@const isSelected = group.id === collectionStore.selectedId}
+					{const isSelected = $derived(group.id === collectionStore.selectedId)}
 					<button
 						type="button"
 						role="option"

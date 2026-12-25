@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	/**
 	 * ApprovalModal - Modal for batch approval of pending actions
 	 *
@@ -195,7 +196,7 @@
 
 {#if open && approvals.length > 0}
 	<dialog
-		use:modalDialog
+		{@attach fromAction(modalDialog)}
 		aria-label="Actions Require Approval"
 		class="fixed inset-0 z-50 m-0 flex size-full max-h-none max-w-none animate-fade-in items-center justify-center bg-neutral-950/70 p-4 backdrop-blur-sm backdrop:bg-transparent"
 		onclick={handleBackdropClick}

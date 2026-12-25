@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	/**
 	 * ItemCoreFields - Shared form fields for name, quantity, and description
 	 *
@@ -62,7 +63,7 @@
 				rows="1"
 				placeholder="Item name"
 				class="input-expandable"
-				use:expandable
+				{@attach fromAction(expandable, () => ({}))}
 				{disabled}></textarea>
 		{/if}
 		{#if nameError}<p
@@ -114,7 +115,7 @@
 				rows="1"
 				placeholder="Optional description"
 				class="input-expandable"
-				use:expandable
+				{@attach fromAction(expandable, () => ({}))}
 				{disabled}></textarea>
 		{/if}
 	</div>

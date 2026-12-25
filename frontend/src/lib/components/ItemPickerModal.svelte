@@ -264,7 +264,7 @@
 			</div>
 		{:else if includeItems}
 			{#each filteredItems as item (item.id)}
-				{@const thumbnailUrl = getThumbnailUrl(item)}
+				{const thumbnailUrl = $derived(getThumbnailUrl(item))}
 				<button
 					type="button"
 					class="selectable-item {selectedItemId === item.id ? 'selectable-item-selected' : ''}"

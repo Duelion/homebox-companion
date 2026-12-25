@@ -626,7 +626,7 @@
 		{#if progress && showAnalyzingUI}
 			<div class="mb-4">
 				{#key workflow.analysisAttemptId}
-					{@const analysisAttemptId = workflow.analysisAttemptId}
+					{const analysisAttemptId = $derived(workflow.analysisAttemptId)}
 					<AnalysisProgressBar
 						current={progress.current}
 						total={progress.total}
@@ -764,8 +764,8 @@
 		{#if images.length > 0}
 			<div class="mb-4 space-y-3">
 				{#each images as image, index (image.dataUrl)}
-					{@const photoCount = 1 + (image.additionalFiles?.length ?? 0)}
-					{@const description = image.extraInstructions.trim()}
+					{const photoCount = $derived(1 + (image.additionalFiles?.length ?? 0))}
+					{const description = $derived(image.extraInstructions.trim())}
 					<div
 						role="group"
 						aria-label={'Photo group ' + (images.length - index)}
@@ -1020,7 +1020,9 @@
 										</div>
 										<div class="-mx-1 flex scrollbar-thin gap-2 overflow-x-auto px-1 pb-2">
 											{#each image.additionalDataUrls as additionalUrl (additionalUrl)}
-												{@const additionalIndex = image.additionalDataUrls.indexOf(additionalUrl)}
+												{const additionalIndex = $derived(
+													image.additionalDataUrls.indexOf(additionalUrl)
+												)}
 												<div
 													class="group relative size-20 shrink-0 overflow-hidden rounded-xl bg-neutral-800 ring-1 ring-neutral-700"
 												>

@@ -234,7 +234,7 @@
 	<!-- Items list with improved cards -->
 	<div class="mb-6 space-y-3">
 		{#each confirmedItems as item, index (`${item.name}-${index}`)}
-			{@const thumbnail = getThumbnail(item)}
+			{const thumbnail = $derived(getThumbnail(item))}
 			<div
 				class="flex items-start gap-4 rounded-xl border bg-neutral-900 p-4 shadow-md transition-all {item.duplicate_match
 					? 'border-warning-500/70 hover:border-warning-400'

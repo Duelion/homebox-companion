@@ -27,8 +27,8 @@
 <!-- Desktop/Tablet header navigation - icons with labels -->
 <nav class="flex items-center gap-1" aria-label="Main navigation">
 	{#each navItems as item (item.id)}
-		{@const active = isNavItemActive(item, currentPath)}
-		{@const disabled = item.disabled ?? false}
+		{const active = $derived(isNavItemActive(item, currentPath))}
+		{const disabled = $derived(item.disabled ?? false)}
 		{#if disabled}
 			<button
 				type="button"

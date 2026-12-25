@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	import { modalDialog } from '#lib/actions/dialog';
 	import { onMount, tick } from 'svelte';
 	import X from '@lucide/svelte/icons/x';
@@ -188,7 +189,7 @@
 </script>
 
 <dialog
-	use:modalDialog
+	{@attach fromAction(modalDialog)}
 	aria-label={title}
 	oncancel={(event) => {
 		event.preventDefault();

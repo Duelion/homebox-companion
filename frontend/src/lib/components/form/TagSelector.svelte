@@ -40,7 +40,7 @@
 		<span class={labelClass}>Tags</span>
 		<div class="flex flex-wrap gap-2" role="group" aria-label="Select tags">
 			{#each tagStore.tags as tag (tag.id)}
-				{@const isSelected = selectedIds.includes(tag.id)}
+				{const isSelected = $derived(selectedIds.includes(tag.id))}
 				<button
 					type="button"
 					class={isSelected ? 'label-chip-selected' : 'label-chip'}

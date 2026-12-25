@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	import { onNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { onMount, onDestroy, untrack } from 'svelte';
@@ -378,7 +379,7 @@
 	/>
 
 	{#if editedItem}
-		{@const thumbnail = displayThumbnail}
+		{const thumbnail = $derived(displayThumbnail)}
 
 		<div
 			class="mb-4 overflow-hidden rounded-2xl border border-neutral-700 bg-neutral-900 shadow-md"
@@ -567,10 +568,10 @@
 				{/if}
 				<div
 					class="flex flex-1 items-center gap-1"
-					use:longpress={{
+					{@attach fromAction(longpress, () => ({
 						onLongPress: handleLongPressConfirm,
 						disabled: isProcessing || workflow.isEditingFailedItem,
-					}}
+					}))}
 				>
 					<Button variant="primary" full onclick={confirmItem} disabled={isProcessing}>
 						<Check size={20} strokeWidth={2} />

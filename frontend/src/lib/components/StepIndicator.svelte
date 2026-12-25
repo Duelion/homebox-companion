@@ -13,14 +13,18 @@
 
 <div class="mb-6 flex items-center justify-center gap-2">
 	{#each steps as step (step)}
-		{@const index = step - 1}
+		{const index = $derived(step - 1)}
 		{#if index > 0}
 			<!-- Connecting line between steps -->
 			<span
-				class="h-[3px] max-w-12 flex-1 rounded-full transition-colors duration-300"
-				class:bg-success-600={step < currentStep}
-				class:bg-primary-600={step === currentStep}
-				class:bg-neutral-700={step > currentStep}
+				class={[
+					'h-[3px] max-w-12 flex-1 rounded-full transition-colors duration-300',
+					{
+						'bg-success-600': step < currentStep,
+						'bg-primary-600': step === currentStep,
+						'bg-neutral-700': step > currentStep,
+					},
+				]}
 			></span>
 		{/if}
 		<!-- Step circle -->

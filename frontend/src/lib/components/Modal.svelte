@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	import type { Snippet } from 'svelte';
 	import X from '@lucide/svelte/icons/x';
 	import { modalDialog } from '#lib/actions/dialog';
@@ -48,7 +49,7 @@
 
 {#if open}
 	<dialog
-		use:modalDialog
+		{@attach fromAction(modalDialog)}
 		aria-labelledby={title && !compact ? `${dialogId}-title` : undefined}
 		aria-label={title && !compact ? undefined : ariaLabel}
 		class="fixed inset-0 z-50 m-0 flex size-full max-h-none max-w-none animate-fade-in items-center justify-center bg-neutral-950/60 p-4 backdrop-blur-sm backdrop:bg-transparent"

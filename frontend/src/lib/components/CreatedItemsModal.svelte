@@ -137,7 +137,7 @@
 		{:else}
 			<div class="max-h-80 space-y-2 overflow-y-auto">
 				{#each items as item (item.id)}
-					{@const itemUrl = getItemUrl(item.id)}
+					{const itemUrl = $derived(getItemUrl(item.id))}
 					<div class="rounded-xl border border-neutral-700 bg-neutral-800 p-3 transition-all">
 						<div class="flex items-center gap-3">
 							<!-- Thumbnail or fallback icon -->
@@ -217,7 +217,7 @@
 							<div class="mt-2 flex flex-wrap items-center gap-1.5 pl-13">
 								{#if item.tag_ids}
 									{#each item.tag_ids as tagId (tagId)}
-										{@const tagName = getTagName(tagId)}
+										{const tagName = $derived(getTagName(tagId))}
 										{#if tagName}
 											<span
 												class="rounded-lg border border-neutral-700 bg-neutral-900 px-2 py-0.5 text-caption text-neutral-300"

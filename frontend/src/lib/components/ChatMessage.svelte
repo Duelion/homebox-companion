@@ -277,12 +277,12 @@
 						{/each}
 						<!-- Executed action badges -->
 						{#each groupedExecutedActions as action (action.toolName + (action.entityName || ''))}
-							{@const hasSuccess = action.successCount > 0}
-							{@const hasFail = action.failCount > 0}
-							{@const hasReject = action.rejectCount > 0}
-							{@const displayText = action.entityName
-								? `${action.toolName}: ${action.entityName}`
-								: action.toolName}
+							{const hasSuccess = $derived(action.successCount > 0)}
+							{const hasFail = $derived(action.failCount > 0)}
+							{const hasReject = $derived(action.rejectCount > 0)}
+							{const displayText = $derived(
+								action.entityName ? `${action.toolName}: ${action.entityName}` : action.toolName
+							)}
 							<!-- Show success badge if any succeeded -->
 							{#if hasSuccess}
 								<div class="chat-tool-badge {badgeStyles.success}">

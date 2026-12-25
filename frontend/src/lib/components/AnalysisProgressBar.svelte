@@ -151,14 +151,17 @@
 	<div class="relative">
 		<!-- Track -->
 		<div
-			class="h-2 overflow-hidden rounded-full bg-neutral-700 transition-all duration-300"
-			class:complete-pop={isComplete}
+			class={[
+				'h-2 overflow-hidden rounded-full bg-neutral-700 transition-all duration-300',
+				{ 'complete-pop': isComplete },
+			]}
 		>
 			<!-- Fill bar with smooth transition -->
 			<div
-				class="h-full transition-all duration-300 ease-out"
-				class:bg-primary-500={!isComplete}
-				class:bg-success-500={isComplete}
+				class={[
+					'h-full transition-all duration-300 ease-out',
+					{ 'bg-primary-500': !isComplete, 'bg-success-500': isComplete },
+				]}
 				style="width: {Math.max(0, Math.min(100, displayProgress))}%"
 			></div>
 		</div>
@@ -167,10 +170,14 @@
 		<div class="pointer-events-none absolute inset-0">
 			{#each notches as notch (notch.position)}
 				<div
-					class="absolute top-1/2 h-3 w-0.5 -translate-y-1/2 transition-colors duration-300"
-					class:bg-primary-500={notch.completed && !isComplete}
-					class:bg-success-500={notch.completed && isComplete}
-					class:bg-neutral-600={!notch.completed}
+					class={[
+						'absolute top-1/2 h-3 w-0.5 -translate-y-1/2 transition-colors duration-300',
+						{
+							'bg-primary-500': notch.completed && !isComplete,
+							'bg-success-500': notch.completed && isComplete,
+							'bg-neutral-600': !notch.completed,
+						},
+					]}
 					style="left: {notch.position}%"
 				></div>
 			{/each}

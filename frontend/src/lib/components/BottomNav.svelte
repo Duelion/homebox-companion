@@ -34,8 +34,8 @@
 	<AppContainer class="px-2">
 		<ul class="flex h-16 items-center justify-around" role="menubar">
 			{#each navItems as item (item.id)}
-				{@const active = isNavItemActive(item, currentPath)}
-				{@const disabled = item.disabled ?? false}
+				{const active = $derived(isNavItemActive(item, currentPath))}
+				{const disabled = $derived(item.disabled ?? false)}
 				<li role="none" class="flex-1">
 					{#if disabled}
 						<!-- Disabled nav item - shows toast on click explaining why -->

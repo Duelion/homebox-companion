@@ -697,7 +697,7 @@
 						</button>
 
 						{#each locationStore.path as pathItem (pathItem.id)}
-							{@const index = locationStore.path.indexOf(pathItem)}
+							{const index = $derived(locationStore.path.indexOf(pathItem))}
 							<ChevronRight class="shrink-0 text-neutral-600" size={16} strokeWidth={1.5} />
 							<button
 								type="button"

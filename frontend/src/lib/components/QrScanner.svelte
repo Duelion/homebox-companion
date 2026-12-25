@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	import { modalDialog } from '#lib/actions/dialog';
 	import { onMount, onDestroy } from 'svelte';
 	import QrScanner from 'qr-scanner';
@@ -329,7 +330,7 @@
 </script>
 
 <dialog
-	use:modalDialog
+	{@attach fromAction(modalDialog)}
 	aria-label={title}
 	oncancel={(event) => {
 		event.preventDefault();
