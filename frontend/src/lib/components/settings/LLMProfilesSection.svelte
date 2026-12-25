@@ -331,7 +331,11 @@
 							</span>
 						</div>
 						<p class="mt-0.5 truncate text-body-sm text-neutral-400">{profile.model}</p>
-						{#if profile.key_review_required}
+						{#if profile.fallback_unavailable}
+							<p class="text-caption text-warning-400">
+								Fallback unavailable. Check the endpoint, key and model options.
+							</p>
+						{:else if profile.key_review_required}
 							<p class="text-caption text-warning-400">
 								Edit to verify the API destination after upgrade.
 							</p>

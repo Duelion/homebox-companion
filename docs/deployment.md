@@ -44,6 +44,13 @@ blank only if you intend to use the provider default. See
 [shared LLM profile credentials](../README.md#shared-llm-profile-credentials)
 for key inheritance and reuse options.
 
+### Unavailable fallback after upgrade
+
+A fallback that cannot inherit the primary key safely is skipped. The primary
+still works. In **Settings**, edit the flagged fallback, verify its API base
+and options, then enter a key for that endpoint. Clear the key only for an
+intentionally keyless provider. Save and test the fallback before relying on it.
+
 ### Shortened QR labels
 
 Companion blocks both public and private short links by default to prevent

@@ -76,6 +76,7 @@ class ProfileResponse(BaseModel):
     invalid_options: bool = False
     invalid_destination: bool = False
     key_review_required: bool = False
+    fallback_unavailable: bool = False
     has_api_key: bool
     reasoning_effort: str | None
     advanced: dict[str, Any]
@@ -165,7 +166,7 @@ def _effective_selector(profile: ModelProfile) -> str | None:
     return effort
 
 
-def _profile_to_response(profile: ModelProfile) -> ProfileResponse:
+def _profile_to_response(profile: ModelProfile, settings: PersistentSettings | None = None) -> ProfileResponse:
     """Convert internal profile to safe frontend response."""
     # Files can be edited outside the API. Only validated inference settings
     # may cross the profile-list boundary, even for inactive profiles.
@@ -180,7 +181,14 @@ def _profile_to_response(profile: ModelProfile) -> ProfileResponse:
     except ValueError:
         # A legacy URL may contain sensitive query parameters.
         root = ""
+    unavailable = False
+    if settings and profile.status == ProfileStatus.FALLBACK:
+        try:
+            unavailable = not _resolve(settings, profile)
+        except ValueError:
+            unavailable = True
     return ProfileResponse(
+        fallback_unavailable=unavailable,
         invalid_destination=not root,
         key_review_required=profile.key_origin == UNVERIFIED_ORIGIN,
         invalid_options=invalid,
@@ -378,7 +386,7 @@ async def list_profiles() -> ProfileListResponse:
     clear_settings_cache()
     settings = load_settings()
 
-    profiles = [_profile_to_response(p) for p in settings.llm_profiles]
+    profiles = [_profile_to_response(p, settings) for p in settings.llm_profiles]
     return ProfileListResponse(profiles=profiles)
 
 
@@ -433,7 +441,7 @@ async def create_profile(request: ProfileCreateRequest) -> ProfileResponse:
 
     settings = _mutate_profiles(mutate)
     logger.info("LLM profile mutation saved: create_profile")
-    return _profile_to_response(_find_profile(settings, request.name)[1])
+    return _profile_to_response(_find_profile(settings, request.name)[1], settings)
 
 
 @router.put("/llm/profiles/{name}", response_model=ProfileResponse)
@@ -462,7 +470,9 @@ async def update_profile(name: str, request: ProfileUpdateRequest) -> ProfileRes
 
     settings = _mutate_profiles(mutate)
     logger.info("LLM profile mutation saved: update_profile")
-    return _profile_to_response(_find_profile(settings, request.new_name if request.new_name is not None else name)[1])
+    return _profile_to_response(
+        _find_profile(settings, request.new_name if request.new_name is not None else name)[1], settings
+    )
 
 
 @router.delete("/llm/profiles/{name}", status_code=204)
@@ -502,7 +512,7 @@ async def activate_profile(name: str) -> ProfileResponse:
 
     settings = _mutate_profiles(mutate)
     logger.info("LLM profile mutation saved: activate_profile")
-    return _profile_to_response(_find_profile(settings, name)[1])
+    return _profile_to_response(_find_profile(settings, name)[1], settings)
 
 
 @router.post("/llm/test-draft")

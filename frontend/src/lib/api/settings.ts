@@ -299,6 +299,7 @@ export interface LLMProfile {
 	invalid_options?: boolean;
 	invalid_destination?: boolean;
 	key_review_required?: boolean;
+	fallback_unavailable?: boolean;
 	disable_workers_ai_gemma_thinking?: boolean;
 	key_cleared?: boolean;
 	destination?: string;

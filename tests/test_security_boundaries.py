@@ -294,9 +294,25 @@ def test_fallback_rejects_primary_key_for_different_destination(monkeypatch):
     )
     router = Mock()
     monkeypatch.setattr(llm_router, "Router", router)
-    with pytest.raises(ValueError):
-        llm_router._build_router_from_profiles()
-    router.assert_not_called()
+    llm_router._build_router_from_profiles()
+    params = router.call_args.kwargs
+    assert params["fallbacks"] == []
+    assert [m["model_name"] for m in params["model_list"]] == ["primary"]
+    assert params["model_list"][0]["litellm_params"]["api_base"] == "https://provider.test/v1"
+
+
+@pytest.mark.asyncio
+async def test_blocked_fallback_is_flagged_until_repaired(profile_store):
+    profile_store[0].llm_profiles.append(
+        ModelProfile(
+            name="backup", model="gpt-5-nano", api_base="https://different.test/v1", status=ProfileStatus.FALLBACK
+        )
+    )
+    async with security_client() as (client, _, _):
+        listed = (await client.get("/api/llm/profiles")).json()["profiles"]
+        assert not listed[0]["fallback_unavailable"] and listed[1]["fallback_unavailable"]
+        saved = await client.put("/api/llm/profiles/backup", json={"api_key": "synthetic-backup-key"})
+        assert saved.status_code == 200 and not saved.json()["fallback_unavailable"]
 
 
 @pytest.mark.asyncio

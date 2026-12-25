@@ -198,12 +198,19 @@ def _build_router_from_profiles() -> Router:
     # Add fallback deployment if configured
     fallback = get_fallback_profile()
     if fallback:
-        fallback_params = _profile_to_params(
-            fallback,
-            inherit_key=primary_creds.api_key,
-            origin=primary_creds.key_origin or destination(primary_creds.model, primary_creds.api_base),
-        )
-        fallback_params.update(profile_options(fallback))
+        try:
+            fallback_params = _profile_to_params(
+                fallback,
+                inherit_key=primary_creds.api_key,
+                origin=primary_creds.key_origin or destination(primary_creds.model, primary_creds.api_base),
+            )
+            fallback_params.update(profile_options(fallback))
+            if not fallback_params["api_key"]:
+                raise ValueError("Missing fallback credentials")
+        except ValueError:
+            logger.warning("Fallback disabled. Review its destination, credentials and options in Settings.")
+            fallback = None
+    if fallback:
         model_list.append(
             {
                 "model_name": "fallback",
