@@ -376,13 +376,16 @@
 			)
 				return [];
 			const label = key.replace(/_ids?$/, '').replaceAll('_', ' ');
-			const display = Array.isArray(value)
-				? value.join(', ') || 'None'
-				: value === true
-					? 'Yes'
-					: value === false
-						? 'No'
-						: String(value ?? '') || 'Clear';
+			const display =
+				key === 'location_override_id' && value === null
+					? 'Keep current override'
+					: Array.isArray(value)
+						? value.join(', ') || 'None'
+						: value === true
+							? 'Yes'
+							: value === false
+								? 'No'
+								: String(value ?? '') || 'Clear';
 			return [
 				{
 					key,

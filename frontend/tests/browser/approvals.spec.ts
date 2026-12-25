@@ -135,6 +135,10 @@ for (const selected of ['loc-1', '']) {
 		await expect(
 			page.getByText('Keeps the parent item; changes this item’s physical location.')
 		).toBeVisible();
+		if (!selected) {
+			await page.getByRole('button', { name: 'Edit', exact: true }).click();
+			await expect(page.getByRole('dialog')).toContainText('Keep current override');
+		}
 		await page.getByRole('button', { name: 'Approve with your changes', exact: true }).click();
 		await expect(page.getByText('Camera updated')).toBeVisible();
 		expect(submitted).toEqual({ parameters: { location_override_id: selected || null } });
