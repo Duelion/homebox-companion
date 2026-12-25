@@ -943,6 +943,14 @@ async def test_tag_union_weights_each_shared_item_once_and_rejects_quantity_chan
     assert data["union"]["average_price"] == pytest.approx(121.45 / 9)
     assert data["union"]["priced_items_truncated"]
     assert mock_client.list_items.await_count == 2
+    assert data["shared_by_all_tags"]["truncated"]
+    rows[1]["purchasePrice"] = 0
+    result = await tool.execute(mock_client, "token", tool.Params(tag_names=["Vinyl", "Jazz"], operation="sum"))
+    shared = result.data["shared_by_all_tags"]
+    assert [item["id"] for item in shared["items"]] == ["0", "1"]
+    assert shared["unit_count"] == 3 and not shared["truncated"]
+    assert result.data["union"]["total_spend"] == 102.5
+    assert mock_client.list_items.await_count == 4
     jazz[0] = dict(jazz[0], quantity=99)
     assert not (await tool.execute(mock_client, "token", params)).success
     mock_client.get_item.assert_not_awaited()

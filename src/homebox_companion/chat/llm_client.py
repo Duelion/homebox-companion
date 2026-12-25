@@ -85,6 +85,7 @@ Tooling norms (tools defined elsewhere)
   Use the exact returned counts, names, prices and URLs. When a requested list is truncated, say how many are shown.
   For combined totals, read union.unit_count, union.priced_units, union.total_spend and union.average_price
   from the same call. Tags overlap. Never sum separate tag totals or mix a single tag's counts with the union.
+  For overlapping titles use shared_by_all_tags.items, which includes unpriced entries. Report truncation.
   If the price scan fails, do not report exact totals from a partial result or infer them from earlier searches.
   Never infer prices from compact summaries.
 - update_item fetches current state internally; do not call get_item just to update.

@@ -744,8 +744,14 @@ class GetInventoryStatisticsTool:
             cache: dict[str, dict[str, Any]] = {}
             observed: dict[str, dict[str, Any]] = {}
             results = []
+            common_ids: set[str] | None = None
             for tag in selected or [None]:
                 rows = await self._read(client, token, params, tag, scope, cache, observed)
+                if len(selected) > 1:
+                    if common_ids is None:
+                        common_ids = {row["id"] for row in rows}
+                    else:
+                        common_ids.intersection_update(row["id"] for row in rows)
                 data = self._summary(rows, params, scope)
                 if tag:
                     data.update(tag=tag["name"], tag_url=f"{settings.effective_link_base_url}/items?tags={tag['id']}")
@@ -753,11 +759,27 @@ class GetInventoryStatisticsTool:
             if params.tag_names is None:
                 return ToolResult(success=True, data=results[0])
             union = self._summary(list(cache.values()), params, scope)
+            shared = {}
+            if common_ids is not None:
+                common = [row for key, row in cache.items() if key in common_ids]
+                sample = [
+                    {k: row[k] for k in ("id", "name", "url", "quantity") if k in row}
+                    for row in common[: min(params.list_limit or 20, 50)]
+                ]
+                shared = {
+                    "shared_by_all_tags": {
+                        "record_count": len(common),
+                        "unit_count": self._unit_count(common),
+                        "items": sample,
+                        "truncated": len(common) > len(sample),
+                    }
+                }
             return ToolResult(
                 success=True,
                 data={
                     "tags": results,
                     "union": union,
+                    **shared,
                     "unique_total": union["record_count"],
                     "unique_units": union["unit_count"],
                     "unique_priced_units": union.get("priced_units"),
