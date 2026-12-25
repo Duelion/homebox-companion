@@ -179,3 +179,28 @@ test('first location is selectable while summaries wait and a warm return shares
 	await expect(page.getByText('42 direct units')).toBeVisible();
 	expect(calls).toBe(1);
 });
+
+test('navigation refreshes picker membership and paths without a manual refresh', async ({
+	page,
+	api,
+}) => {
+	const moved = { ...location('box', 'Moved box'), type: 'location' };
+	api.on('GET', '/api/locations/tree', () =>
+		json([
+			{ ...location(), children: [{ ...location('old', 'Gone'), type: 'location' }] },
+			{ ...location('other', 'Other'), children: [moved] },
+		])
+	);
+	api.on('GET', '/api/locations/loc-1', () =>
+		json({ ...location(), children: [location('box', 'Moved box'), location('new', 'New box')] })
+	);
+	await page.goto('/location');
+	await page.getByRole('button', { name: /Storage/ }).click();
+	await page.getByRole('button', { name: 'Select current location' }).click();
+	await page.getByRole('button', { name: 'Place Inside a Container' }).click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog.getByText('New box')).toBeVisible();
+	await expect(dialog.getByText('Gone')).toHaveCount(0);
+	await dialog.getByText('Moved box').click();
+	await expect(page.getByText('Storage / Moved box', { exact: true })).toBeVisible();
+});

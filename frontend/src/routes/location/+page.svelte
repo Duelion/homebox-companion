@@ -56,12 +56,16 @@
 
 	// Item picker modal state
 	let showItemPicker = $state(false);
-	let availableContainers = $derived(
-		(
-			locationStore.flatList.find(({ location }) => location.id === locationStore.selected?.id)
-				?.location.children ?? []
-		).filter((child) => child.type === 'location')
-	);
+	let availableContainers = $derived.by(() => {
+		// Navigation returns current direct children, often without a type.
+		// The tree supplies type and deeper descendants, never membership.
+		const selected = locationStore.selected;
+		if (!selected?.children?.length) return [];
+		const indexed = new Map(locationStore.flatList.map(({ location }) => [location.id, location]));
+		return selected.children
+			.filter((child) => (child.type ?? indexed.get(child.id)?.type) !== 'item')
+			.map((child) => ({ ...indexed.get(child.id), ...child }));
+	});
 
 	// QR Scanner state
 	let showQrScanner = $state(false);
@@ -397,7 +401,13 @@
 
 	function selectContainer(container: Location) {
 		scanWorkflow.clearParentItem();
-		const path = locationStore.getPathTo(container.id);
+		const parent = locationStore.selected;
+		if (!parent) return;
+		const current = locationStore.path;
+		const path =
+			current.at(-1)?.id === parent.id ? [...current] : locationStore.getPathTo(parent.id);
+		if (!path.length) path.push({ id: parent.id, name: parent.name });
+		path.push({ id: container.id, name: container.name });
 		locationStore.setPath(path);
 		locationNavigator.selectLocation(container, path.map((item) => item.name).join(' / '));
 		showItemPicker = false;
