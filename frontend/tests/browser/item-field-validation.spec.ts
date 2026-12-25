@@ -69,4 +69,6 @@ test('a pack total is saved per unit and scales with quantity @cross-browser', a
 	await page.getByRole('button', { name: /as the total for 10/ }).click();
 	await qty.fill('4');
 	await expect(page.getByText('Total for 4: 5.00')).toBeVisible();
+	await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+	await expect(page.getByText('1.25 per unit · Total 5.00')).toBeVisible();
 });

@@ -42,7 +42,7 @@ test('saves two views of a reviewed item through Companion to Homebox', async ({
 	await page.getByLabel('Notes', { exact: true }).fill('Recovered notes — 日本語');
 	await page.getByRole('button', { name: /Custom Fields/ }).click();
 	await page.getByLabel('Smoke Material', { exact: true }).fill('Steel — verified');
-	await expect(page.getByRole('status').filter({ hasText: /^Saved$/ })).toBeVisible();
+	await expect(page.getByRole('status').filter({ hasText: /^Draft saved$/ })).toBeVisible();
 	await page.reload();
 	await page.getByRole('button', { name: 'Resume Session', exact: true }).click();
 	await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Smoke desk lamp');
@@ -52,7 +52,7 @@ test('saves two views of a reviewed item through Companion to Homebox', async ({
 	await confirmItems(page, 1);
 	await page.getByRole('button', { name: 'Edit item', exact: true }).click();
 	await page.getByLabel('Name', { exact: true }).fill('Smoke desk lamp recovered');
-	await expect(page.getByRole('status').filter({ hasText: /^Saved$/ })).toBeVisible();
+	await expect(page.getByRole('status').filter({ hasText: /^Draft saved$/ })).toBeVisible();
 	await page.reload();
 	await page.getByRole('button', { name: 'Resume Session', exact: true }).click();
 	await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Smoke desk lamp recovered');

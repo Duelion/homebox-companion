@@ -265,6 +265,17 @@
 							×{item.quantity}
 						</span>
 					</div>
+					{#if item.purchase_price != null}
+						<p class="mb-2 text-body-sm text-neutral-300 tabular-nums">
+							{item.purchase_price.toLocaleString(undefined, {
+								minimumFractionDigits: 2,
+								maximumFractionDigits: 8,
+							})} per unit · Total {(item.purchase_price * item.quantity).toLocaleString(
+								undefined,
+								{ minimumFractionDigits: 2, maximumFractionDigits: 2 }
+							)}
+						</p>
+					{/if}
 					{#if item.description}
 						<p class="mb-2 line-clamp-2 text-body-sm text-neutral-400">
 							{item.description}

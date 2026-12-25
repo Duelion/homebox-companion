@@ -8,7 +8,7 @@ import { readDrafts } from './helpers/recovery';
 
 async function saved(page: Page) {
 	await expect(
-		page.getByRole('status', { name: '', exact: true }).filter({ hasText: /^Saved$/ })
+		page.getByRole('status', { name: '', exact: true }).filter({ hasText: /^Draft saved$/ })
 	).toBeVisible();
 }
 async function resume(page: Page) {

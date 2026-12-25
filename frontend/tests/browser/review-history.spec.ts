@@ -34,7 +34,7 @@ test('Back and Forward preserve the original review entry, rich draft, and confi
 	await dialog.getByRole('button', { name: 'Rotate 90° right' }).click();
 	await dialog.getByRole('button', { name: 'Save Thumbnail' }).click();
 	await expect(page.getByLabel('Quantity', { exact: true })).toHaveValue('3');
-	await expect(page.getByRole('status').filter({ hasText: /^Saved$/ })).toBeVisible();
+	await expect(page.getByRole('status').filter({ hasText: /^Draft saved$/ })).toBeVisible();
 	const before = (await readDrafts(page, 'deployment:user:g1'))[0];
 	expect(before.currentReviewIndex).toBe(1);
 	expect(before.confirmedItems).toHaveLength(1);

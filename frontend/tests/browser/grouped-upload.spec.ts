@@ -202,7 +202,7 @@ test('independent source after removing the middle failure and reloading', async
 	const expected = 'c';
 	await expect(item).toHaveValue(expected);
 	await item.fill('Edited');
-	await expect(page.getByRole('status').filter({ hasText: /^Saved$/ })).toBeVisible();
+	await expect(page.getByRole('status').filter({ hasText: /^Draft saved$/ })).toBeVisible();
 	await page.reload();
 	await page.getByRole('button', { name: 'Resume Session' }).click();
 	await expect(item).toHaveValue('Edited');
@@ -270,7 +270,7 @@ test(
 			.getByRole('button', { name: /Image 2/ })
 			.click();
 		await page.getByRole('button', { name: 'Save Thumbnail' }).click();
-		await expect(page.getByRole('status').filter({ hasText: /^Saved$/ })).toBeVisible();
+		await expect(page.getByRole('status').filter({ hasText: /^Draft saved$/ })).toBeVisible();
 		await page.reload();
 		await page.getByRole('button', { name: 'Resume Session' }).click();
 		await page.getByRole('button', { name: 'AI Correction', exact: true }).click();

@@ -361,9 +361,9 @@
 	{#if !workflow.isEditingFailedItem}
 		<p class="mb-4 text-caption text-neutral-400" role="status" aria-live="polite">
 			{workflow.saveState === 'saving'
-				? 'Saving…'
+				? 'Saving draft…'
 				: workflow.saveState === 'saved'
-					? 'Saved'
+					? 'Draft saved'
 					: 'Unable to save. Keep this page open and retry.'}
 		</p>
 		{#if workflow.saveState === 'error'}
