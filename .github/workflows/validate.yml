@@ -1,13 +1,15 @@
 name: Validate
 
 on:
+  workflow_dispatch:
+  workflow_call:
   pull_request:
   push:
     branches: [dev]
 
 concurrency:
-  group: validate-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: validate-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -58,27 +60,32 @@ jobs:
         run: npm ci
       - name: Verify frontend
         run: npm run verify
+      # A called workflow inherits the Docker caller's release or manual event.
       - name: Build frontend
+        if: &full github.base_ref == 'main' || github.event_name == 'workflow_dispatch' || github.event_name == 'release'
         run: npm run build
       - name: Install Playwright browsers
+        if: *full
         run: npx playwright install --with-deps chromium webkit
       - name: Run mocked browser tests
+        id: browser
+        if: *full
         run: npm run test:browser:run
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        if: github.event_name == 'push'
+        if: *full
         with:
           python-version: "3.14.10"
       - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
-        if: github.event_name == 'push'
+        if: *full
         with:
           version: "0.12.5"
           enable-cache: true
       - name: Verify scan and chat against disposable Homebox
-        if: github.event_name == 'push'
+        if: *full
         working-directory: .
         run: uv run --locked --all-groups pytest -m live tests/test_fullstack_smoke.py
       - name: Upload browser test reports
-        if: always()
+        if: always() && steps.browser.outcome != 'skipped'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: browser-test-reports
@@ -89,6 +96,7 @@ jobs:
           retention-days: 7
 
   homebox-live:
+    if: *full
     name: Homebox ${{ matrix.homebox-version }} live checks
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -123,6 +131,7 @@ jobs:
           tests/test_item_relationships_live.py
 
   production-container:
+    if: *full
     name: Production container storage
     runs-on: ubuntu-latest
     timeout-minutes: 25

@@ -42,7 +42,7 @@ Homebox container, and volume. Diagnostics are in `frontend/test-results/`,
 including a server log and browser traces/screenshots on failure. Docker
 unavailability skips locally and fails in CI, matching the other live tests.
 
-CI runs this journey on pushes to `dev`. Pull requests, default pytest and the
+Full CI includes this journey. Quick checks, default pytest and the
 mocked browser suite skip it. Both vision passes must receive the same two
 distinct views in order, and the corrected name must appear in the review form.
 Focused tests exercise retries and failure recovery.
@@ -206,11 +206,22 @@ LLM/provider, nor do mobile emulation and screenshot comparisons replace
 real-device checks. Backend contract and live behavior remain covered by the
 appropriate Python suites.
 
-The validation workflow runs on pull requests and `dev` pushes. Python checks use
-the committed `uv.lock`; frontend checks use `npm ci`. Docker-backed Homebox tests
-run in a separate bounded job with a sentinel LLM key and the explicit seven-file
-allowlist above. Do not broaden that job to all live tests: other live tests may
-require a real LLM account.
+## GitHub Actions
+
+| Trigger | Checks |
+| --- | --- |
+| Push to `dev` or pull request targeting a branch other than `main` | Python quality checks and default pytest, plus frontend type checks, lint, formatting and unit tests |
+| Pull request targeting `main` or manual **Validate** run | Quick checks plus the frontend build, browser and visual tests, full-stack smoke test, both Homebox versions and production container storage |
+| Release, prerelease or manual Docker build | Full validation of the same commit before the Docker job can run |
+
+For changes to capture, storage, or Homebox integration, run **Actions → Validate →
+Run workflow** on the working branch for early integration feedback. This workflow
+does not publish images. The Docker workflow runs after GitHub publishes a release,
+so use the `main` pull request or manual validation to catch failures before tagging.
+
+Python checks use the committed `uv.lock` and frontend checks use `npm ci`.
+The Homebox matrix uses a sentinel key and the seven-file allowlist above.
+Paid AI tests stay opt-in.
 
 CI runs `ty check --error-on-warning` so both type errors and warnings fail the
 job. Keep the type-check baseline free of diagnostics; validate dynamic inputs
