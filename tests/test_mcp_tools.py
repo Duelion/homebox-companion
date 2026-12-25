@@ -864,3 +864,48 @@ async def test_unit_counts_distinguish_zero_missing_and_multiple_copies(mock_cli
     assert incomplete["unit_count"] is None and incomplete["unpriced_units"] is None
     assert incomplete["record_count"] == 4 and incomplete["priced_units"] == 3
     mock_client.get_item.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_room_spend_includes_shelf_once_with_same_tag_and_unit_prices(mock_client):
+    mock_client.get_version = AsyncMock(return_value="0.26.2")
+    mock_client.list_locations.return_value = [
+        {"id": "room", "name": "Music Room"},
+        {"id": "shelf", "name": "Walnut Shelf", "parent": {"id": "room"}},
+        {"id": "attic", "name": "Attic"},
+    ]
+    locations = ListLocationsTool()
+    listed = await locations.execute(mock_client, "token", locations.Params())
+    assert listed.data[1]["parentId"] == "room"
+    mock_client.list_tags.return_value = [{"name": "Vinyl", "id": "v"}]
+    rows = [
+        {"id": str(i), "name": str(i), "parent": {"id": parent}, "quantity": qty, "purchasePrice": price}
+        for i, (parent, qty, price) in enumerate(
+            [("room", 1, 25), ("shelf", 2, 12.50), ("shelf", 3, 7.50), ("attic", 1, 10), ("room", 10, 2)]
+        )
+    ]
+
+    async def items(token, **kwargs):
+        batch = rows[:-1] if kwargs.get("tag_ids") else rows
+        return {"items": batch, "total": len(batch)}
+
+    mock_client.list_items.side_effect = items
+    tool = GetInventoryStatisticsTool()
+    for location, recursive, total, children in [
+        ("room", True, 72.5, 1),
+        ("room", False, 25, 0),
+        ("shelf", True, 47.5, 0),
+    ]:
+        result = await tool.execute(
+            mock_client,
+            "token",
+            tool.Params(tag_name="Vinyl", location_id=location, recursive=recursive, operation="sum"),
+        )
+        assert result.success and result.data["total_spend"] == total
+        assert result.data["sublocations_included"] == children
+    mock_client.list_locations.return_value = [
+        {"id": "room", "name": "Music Room", "parent": {"id": "shelf"}},
+        *mock_client.list_locations.return_value[1:],
+    ]
+    result = await tool.execute(mock_client, "token", tool.Params(location_id="room", operation="sum"))
+    assert not result.success and not result.data

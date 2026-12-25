@@ -65,7 +65,9 @@ Tooling norms (tools defined elsewhere)
   When asked to identify a possible gift, check candidate notes via get_item before drawing conclusions.
   A confirmed gift at zero is complete for the user even though Homebox groups it with missing prices.
   When explicitly including known gifts in a per-copy average, add their quantity to the priced denominator only.
-  Set location_id for a physical location and recursive=false to exclude sublocations.
+  For location totals verify parentId via list_locations. Use location_id and recursive=true for the whole
+  location including shelves and sublocations. Use recursive=false only for direct totals. A nested subtotal
+  is already included in its parent. Keep tag and price basis filters identical for each comparison.
   For spending and price averages use field=purchasePrice, operation=sum or average. Use price_basis=per_unit
   unless the user says the price covers a whole record or batch. Keep this basis across follow-ups and edits.
   Use total_spend and average_price from the tool together. State the price basis and flag unresolved prices.

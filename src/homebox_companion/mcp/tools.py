@@ -154,7 +154,7 @@ class ListLocationsTool:
 
     name: str = "list_locations"
     description: str = (
-        "List all locations in Homebox inventory. Returns name, id, itemCount, and url "
+        "List all locations in Homebox inventory. Returns name, id, parentId, itemCount, and url "
         "for each location. Use this for listing/displaying locations - do NOT call "
         "get_location for each result."
     )
@@ -177,7 +177,13 @@ class ListLocationsTool:
             filter_children=params.filter_children or None,
         )
         # Convert to LocationView for URL generation
-        locations = [LocationView.from_dict(loc).model_dump(by_alias=True) for loc in locations]
+        locations = [
+            {
+                **LocationView.from_dict(loc).model_dump(by_alias=True),
+                "parentId": (loc.get("parent") or {}).get("id", loc.get("parentId")),
+            }
+            for loc in locations
+        ]
         logger.debug(f"list_locations returned {len(locations)} locations")
         return ToolResult(success=True, data=locations)
 
@@ -635,6 +641,8 @@ async def _read_detail(client: HomeboxClient, token: str, key: str) -> dict[str,
 
 @dataclass
 class PhysicalScope:
+    name: str
+    sublocations: int
     inventory: dict[str, dict[str, Any]]
     selected: set[str]
 
@@ -663,7 +671,12 @@ async def physical_scope(client: HomeboxClient, token: str, location_id: str, re
                 child = children.pop()
                 selected.add(child["id"])
                 children.extend(child["children"])
-            return PhysicalScope(inventory, {key for key, target in placements.items() if target in selected})
+            return PhysicalScope(
+                row["name"],
+                len(selected) - 1,
+                inventory,
+                {key for key, target in placements.items() if target in selected},
+            )
         stack.extend(row["children"])
     raise ValueError("Unknown location")
 
@@ -732,13 +745,13 @@ class GetInventoryStatisticsTool:
             results = []
             for tag in selected or [None]:
                 rows = await self._read(client, token, params, tag, scope, cache, observed)
-                data = self._summary(rows, params)
+                data = self._summary(rows, params, scope)
                 if tag:
                     data.update(tag=tag["name"], tag_url=f"{settings.effective_link_base_url}/items?tags={tag['id']}")
                 results.append(data)
             if params.tag_names is None:
                 return ToolResult(success=True, data=results[0])
-            union = self._summary(list(cache.values()), params)
+            union = self._summary(list(cache.values()), params, scope)
             return ToolResult(
                 success=True,
                 data={
@@ -864,7 +877,7 @@ class GetInventoryStatisticsTool:
         return float(sum((cls._units(r) for r in rows), Decimal(0)))
 
     @classmethod
-    def _summary(cls, rows: list[dict[str, Any]], params: Params) -> dict[str, Any]:
+    def _summary(cls, rows: list[dict[str, Any]], params: Params, scope: PhysicalScope | None = None) -> dict[str, Any]:
         field = params.field
         ordered = sorted(rows, key=lambda row: (row["name"].casefold(), row["id"]))
         present = [r for r in ordered if r[field] is not None and str(r[field]).strip()]
@@ -876,8 +889,13 @@ class GetInventoryStatisticsTool:
             "archive": params.archive,
             "operation": params.operation,
         }
-        if params.location_id:
-            data.update(location_id=params.location_id, recursive=params.recursive)
+        if scope is not None:
+            data.update(
+                location_id=params.location_id,
+                location_name=scope.name,
+                recursive=params.recursive,
+                sublocations_included=scope.sublocations,
+            )
         if field in {"purchasePrice", "quantity"}:
             values = [Decimal(str(r[field])) for r in present]
             if any(not v.is_finite() for v in values):
