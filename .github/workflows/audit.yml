@@ -37,7 +37,8 @@ jobs:
           # https://github.com/advisories/GHSA-rr9w-vmjp-9cg9 has no patched release yet.
           args=()
           if [[ "$(uv run --no-sync python -c 'from PIL import __version__; print(__version__)')" == 13.0.0 && "$(date -u +%F)" < 2027-02-01 ]]; then
-            echo "::warning::Pillow 13.0.0 CVE-2026-137940 is exempt until February 1, 2027. Review if adding ImageMath."
+            uv run --no-sync ruff check --select TID251 --ignore-noqa src server
+            echo "::warning::Pillow 13.0.0 CVE-2026-137940 is exempt until February 1, 2027. Direct ImageMath imports are blocked by Ruff."
             args+=(--ignore-vuln CVE-2026-137940)
           fi
           uv run --no-sync pip-audit --local --skip-editable "${args[@]}"

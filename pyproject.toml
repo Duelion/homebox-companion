@@ -79,10 +79,16 @@ select = [
     "B",
     "UP",
     "I",
+    "TID251",
 ]
 ignore = [
     "B008",  # FastAPI Depends() in function defaults is idiomatic
 ]
+
+# Remove with the temporary Pillow audit exception once a patched release is locked.
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"PIL.ImageMath".msg = "Avoid ImageMath while Pillow is affected by CVE-2026-137940."
+"PIL._imagingmath".msg = "Avoid the native ImageMath extension affected by CVE-2026-137940."
 
 [tool.pytest.ini_options]
 # Default: run unit + integration tests (fast, reliable)
