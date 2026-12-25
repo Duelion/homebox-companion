@@ -101,7 +101,11 @@ class LocationNavigator {
 					})
 				: await locationsApi.update(selected!.id, {
 						name: data.name,
-						description: data.description,
+						// Tree rows may omit descriptions. Leave untouched text to Homebox.
+						description:
+							data.description === (selected!.description ?? '').trim()
+								? undefined
+								: data.description,
 					});
 		if (!valid()) return;
 
@@ -377,6 +381,7 @@ class LocationNavigator {
 	async clearSelection(): Promise<void> {
 		const valid = this.guardOperation();
 		const previousPath = [...locationStore.path];
+		const selected = locationStore.selected;
 		locationStore.setSelected(null);
 		scanWorkflow.clearLocation();
 
@@ -387,6 +392,11 @@ class LocationNavigator {
 
 			// Fetch the location details to get current children
 			const lastPathItem = previousPath[previousPath.length - 1];
+			// A picker selection may have changed the path without navigating into it.
+			if (this._currentLocation?.id !== lastPathItem.id) {
+				this._currentLocation = selected?.id === lastPathItem.id ? selected : lastPathItem;
+				locationStore.setCurrentLevel(this._currentLocation.children ?? []);
+			}
 			this._isLoading = true;
 			try {
 				const details = await locationsApi.get(lastPathItem.id);

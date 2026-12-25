@@ -166,7 +166,7 @@ async def update_location(
         return await gateway.update_location(
             location_id=location_id,
             name=data.name,
-            description=data.description,
+            description=data.description if "description" in data.model_fields_set else None,
             parent_id=data.parent_id,
             preserve_parent="parent_id" not in data.model_fields_set,
         )

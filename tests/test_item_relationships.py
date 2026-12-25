@@ -378,7 +378,10 @@ LOCATION = {
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("parent_id", "expected_parent"), [("house", "house"), (None, None), ("", None)])
-async def test_location_update_keeps_existing_entity_fields(parent_id, expected_parent):
+@pytest.mark.parametrize(("description", "expected_description"), [(None, "Detached"), ("", ""), ("New", "New")])
+async def test_location_update_keeps_existing_entity_fields(
+    parent_id, expected_parent, description, expected_description
+):
     puts: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -389,13 +392,13 @@ async def test_location_update_keeps_existing_entity_fields(parent_id, expected_
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
         client = HomeboxClient(base_url="http://homebox.test/api/v1", client=http_client)
-        await client.update_location("token", "garage", name="Workshop", description="", parent_id=parent_id)
+        await client.update_location("token", "garage", name="Workshop", description=description, parent_id=parent_id)
 
     [put] = puts
     assert put.url.path == "/api/v1/entities/garage"
     body = httpx.Response(200, content=put.content).json()
     assert body["name"] == "Workshop"
-    assert body["description"] == ""
+    assert body["description"] == expected_description
     assert body["parentId"] == expected_parent
     assert body["notes"] == "Key under the mat"
     assert body["insured"] is True

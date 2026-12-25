@@ -221,3 +221,44 @@ test('incomplete counts leave configured-key location selection usable', async (
 	await page.getByRole('button', { name: 'Continue to Capture' }).click();
 	await expect(page).toHaveURL(/\/capture$/);
 });
+
+test('changing a picker selection keeps the child selectable if its refresh fails', async ({
+	page,
+	api,
+}) => {
+	const box = { ...location('child', 'Little box'), type: 'location' };
+	const storage = { ...location(), children: [box] };
+	api.on('GET', '/api/locations/tree', () => json([storage]));
+	api.on('GET', '/api/locations/loc-1', () => json(storage));
+	api.on('GET', '/api/locations/child', () => json({ detail: 'Unavailable' }, 503));
+	api.on('GET', '/api/items', () => json([]));
+	await page.goto('/location');
+	await page.getByRole('button', { name: /Storage/ }).click();
+	const use = page.getByRole('button', { name: 'Select current location' });
+	await use.click();
+	await page.getByRole('button', { name: 'Place Inside a Container' }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Little box', exact: true }).click();
+	await page.getByRole('link', { name: 'Choose a different location' }).click();
+	await expect(use).toContainText('Little box');
+	await use.click();
+	await expect(page.getByText('Little box', { exact: true })).toBeVisible();
+	await page.getByRole('button', { name: 'Continue to Capture' }).click();
+	await expect(page.getByText('Storage / Little box', { exact: true })).toBeVisible();
+});
+
+test('renaming a location leaves an untouched description out of the update', async ({
+	page,
+	api,
+}) => {
+	api.on('PUT', '/api/locations/loc-1', () => json(location('loc-1', 'Office')));
+	await page.goto('/location');
+	await page.getByRole('button', { name: /Storage/ }).click();
+	await page.getByRole('button', { name: 'Select current location' }).click();
+	await page.getByTitle('Edit location').click();
+	await page.locator('#location-name').fill('Office');
+	const update = page.waitForRequest(
+		(r) => r.method() === 'PUT' && r.url().endsWith('/api/locations/loc-1')
+	);
+	await page.getByRole('button', { name: 'Save Changes' }).click();
+	expect((await update).postDataJSON()).toEqual({ name: 'Office' });
+});

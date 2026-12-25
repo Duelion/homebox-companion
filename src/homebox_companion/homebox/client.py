@@ -768,7 +768,7 @@ class HomeboxClient:
         token: str,
         location_id: str,
         name: str,
-        description: str = "",
+        description: str | None = None,
         parent_id: str | None = None,
         *,
         preserve_parent: bool = False,
@@ -796,7 +796,7 @@ class HomeboxClient:
             **item_update_payload(current),
             "id": location_id,
             "name": name,
-            "description": description,
+            "description": (current.get("description") or "") if description is None else description,
             "parentId": parent_id or None,
         }
 
