@@ -1,0 +1,32 @@
+# Homebox Companion - Unreleased
+
+## Breaking change for shortened QR labels
+
+Companion now blocks public and private QR short links by default. Previously a scanned link could cause the Companion server to contact unintended destinations on its network. Direct Homebox asset and location links and plain IDs continue to work without configuration.
+
+### Keep using existing short links
+
+1. Read the URL on a trusted label. For `http://kutt:3000/lamp`, the origin is `http://kutt:3000`. Use the scheme, hostname and port on the label, even if Kutt also has a different internal address.
+2. Set `HBC_QR_TRUSTED_SHORTENERS` in Companion's environment. List only services you trust. Each entry permits requests to any path on that origin. Include every intermediate shortener, without paths, credentials or wildcards. Companion reads the ID from a Homebox destination without fetching it, so you can leave the final Homebox origin out.
+
+   ```dotenv
+   HBC_QR_TRUSTED_SHORTENERS=http://kutt:3000
+   ```
+
+   For multiple services, use a comma-separated list such as `https://links.example.org,http://kutt:3000`.
+
+3. Restart Companion. With Docker Compose, put the value in the Compose `.env` file and ensure the service passes it through under `environment`, as in the updated sample.
+
+   ```yaml
+   - HBC_QR_TRUSTED_SHORTENERS=${HBC_QR_TRUSTED_SHORTENERS:-}
+   ```
+
+   Run `docker compose up -d --force-recreate homebox-companion` and scan a known label to verify the expected item or location. Existing labels can stay in use if their origin is reachable and supported.
+
+### Local Kutt
+
+Private LAN addresses (RFC 1918 and IPv6 ULA), local DNS names and custom ports are supported. The hostname must resolve from Companion. For `http://kutt:3000`, the containers can share a Docker network with Kutt named `kutt`. For a printed HTTPS domain, configure that domain and ensure Companion trusts its certificate.
+
+Loopback, link-local, cloud metadata addresses and mixed public/private DNS answers remain blocked even for listed origins. If labels use `localhost` or a blocked address, switch to a reachable LAN hostname or direct Homebox links and replace those labels.
+
+Thanks to Ugur Celik (@ucsurf) for reporting the server-side request forgery (SSRF) risk in QR link resolution.

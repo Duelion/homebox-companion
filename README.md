@@ -82,6 +82,7 @@ services:
       - HBC_LLM_API_KEY=sk-your-api-key-here
       - HBC_HOMEBOX_URL=http://your-homebox-ip:7745
       - HBC_HOMEBOX_API_KEY=${HBC_HOMEBOX_API_KEY:-}
+      - HBC_QR_TRUSTED_SHORTENERS=${HBC_QR_TRUSTED_SHORTENERS:-}
       - HBC_LLM_TIMEOUT=${HBC_LLM_TIMEOUT:-120}
       - HBC_AI_REQUEST_TIMEOUT=${HBC_AI_REQUEST_TIMEOUT:-}
     ports:
@@ -313,6 +314,7 @@ For a quick setup, you only need to provide your OpenAI API key. All other setti
 | `HBC_LLM_API_KEY` | **Yes** | Your OpenAI API key |
 | `HBC_HOMEBOX_URL` | No | Your Homebox instance URL (defaults to `http://localhost:7745`) |
 | `HBC_HOMEBOX_API_KEY` | No | Homebox-issued key for direct entry; empty retains legacy login. Server-only; restart after changing. |
+| `HBC_QR_TRUSTED_SHORTENERS` | No | Comma-separated HTTP(S) origins for QR short links, including nonstandard ports. Empty disables short links. |
 | `HBC_LINK_BASE_URL` | No | Public URL for Homebox links in chat (defaults to `HBC_HOMEBOX_URL`) |
 
 <details>
@@ -504,7 +506,7 @@ Customize how AI formats detected item fields. Set via environment variables or 
 - **Include receipts in your photos** – AI can extract purchase price and retailer from receipt images.
 - **Multiple angles = better results** – Include close-ups of labels, serial numbers, or barcodes for more accurate detection.
 - **Asset IDs** – Enter or scan a numeric Homebox ID, such as `032-303`; leave it blank for automatic assignment. Hyphens and leading zeros are accepted. See [Homebox compatibility](docs/homebox-compatibility.md#asset-ids) for ID limits.
-- **Shortened QR links** – Companion follows public HTTP and HTTPS links on ports 80 and 443 respectively. Private shorteners are unsupported. Direct Homebox codes work on a LAN. A redirect to the host in `HBC_HOMEBOX_URL` or `HBC_LINK_BASE_URL` stops resolution there so the scanner can read the ID without requesting that destination.
+- **Shortened QR links** - Direct Homebox labels work without configuration. To keep using short links, including local Kutt, set `HBC_QR_TRUSTED_SHORTENERS` to the exact trusted origins printed on your labels and any intermediate shorteners. See the [QR migration guide](RELEASE_NOTES.md#breaking-change-for-shortened-qr-labels).
 - **HTTPS required for QR scanning** – Native camera QR detection only works over HTTPS. On HTTP, a "Take Photo" fallback is available.
 - **Webcam on desktop browsers** – Desktop browsers have no camera app to hand off to, so the Camera buttons open a camera view in the page. It needs HTTPS (or `localhost`); on plain HTTP the buttons open the file chooser as before. If the camera is blocked or missing, the view offers the file chooser instead.
 - **Use the Settings page** – Customize AI behavior, define custom fields, and manage LLM profiles without restarting.
@@ -588,3 +590,5 @@ With **Separate into multiple items** off, Companion analyzes all views of the c
 ### Contributor credits for the next release
 
 Thanks to Oleg Kostin (@kostinos) for the location, inventory statistics, grouped capture and Workers AI contributions in #203, #207, #208 and #202, and to Peter Wilfahrt (@p-w) for the credential protection fix in #205.
+
+Thanks to Ugur Celik (@ucsurf) for reporting the server-side request forgery (SSRF) risk in QR link resolution.

@@ -11,6 +11,7 @@
 	import { onDestroy } from 'svelte';
 	import QrCode from '@lucide/svelte/icons/qr-code';
 	import QrScanner from '$lib/components/QrScanner.svelte';
+	import { showToast } from '$lib/stores/ui.svelte';
 	import { resolveQrUrl } from '$lib/utils/qrUrl';
 
 	interface Props {
@@ -60,7 +61,7 @@
 	function parseAssetIdFromUrl(scannedText: string): string {
 		// Try to parse Homebox asset URL format: https://homebox.duelion.com/a/{asset_id}
 		// Also supports variations like /a/000-001 or just the raw ID
-		const urlPattern = /\/a\/([^/\s]+)/;
+		const urlPattern = /\/a\/([^/\s]+)/i;
 		const match = scannedText.match(urlPattern);
 
 		if (match && match[1]) {
@@ -80,7 +81,7 @@
 		const change = onChange;
 		const controller = new AbortController();
 		scanController = controller;
-		const resolvedUrl = await resolveQrUrl(scannedText, controller.signal);
+		const result = await resolveQrUrl(scannedText, controller.signal);
 		if (
 			disposed ||
 			controller.signal.aborted ||
@@ -90,7 +91,12 @@
 			identity !== initialIdentity
 		)
 			return;
-		const assetId = parseAssetIdFromUrl(resolvedUrl);
+		if ('error' in result) {
+			showScanner = false;
+			showToast(result.error, 'warning');
+			return;
+		}
+		const assetId = parseAssetIdFromUrl(result.url);
 		change(assetId || null);
 		showScanner = false;
 	}

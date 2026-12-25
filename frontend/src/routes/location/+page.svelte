@@ -318,7 +318,12 @@
 
 		try {
 			// Resolve shortened URLs (bit.ly, etc.) to their final destination
-			const resolvedUrl = await resolveQrUrl(decodedText);
+			const result = await resolveQrUrl(decodedText);
+			if ('error' in result) {
+				showToast(result.error, 'warning');
+				return;
+			}
+			const resolvedUrl = result.url;
 
 			// Parse the QR code URL to extract location ID
 			// Expected format: https://homebox.example.com/location/{uuid}

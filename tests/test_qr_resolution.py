@@ -23,9 +23,6 @@ def answers(*ips):
 @pytest.fixture
 def resolver(monkeypatch):
     app = FastAPI()
-    app.state.settings = Settings(
-        _env_file=None, homebox_url="http://inventory.lan:7745", link_base_url="https://home.test"
-    )
     app.include_router(qr.router)
     app.dependency_overrides[require_auth] = lambda: None
     sent = []
@@ -42,7 +39,8 @@ def resolver(monkeypatch):
     monkeypatch.setattr(httpx, "AsyncHTTPTransport", transport)
     lookup = AsyncMock(return_value=answers(PUBLIC))
 
-    async def resolve(url="https://short.test/x"):
+    async def resolve(url="https://short.test/x", trusted="https://short.test, http://internal.test"):
+        app.state.settings = Settings(_env_file=None, qr_trusted_shorteners=trusted)
         monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", lookup)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://app.test") as client:
             return await client.post(
@@ -57,9 +55,6 @@ def resolver(monkeypatch):
     "address",
     [
         "127.0.0.1",
-        "10.0.0.1",
-        "172.16.1.1",
-        "192.168.1.2",
         "169.254.169.254",
         "168.63.129.16",
         "100.64.0.1",
@@ -69,8 +64,8 @@ def resolver(monkeypatch):
         "192.0.2.1",
         "::1",
         "::",
-        "fc00::1",
         "fe80::1",
+        "fd00:ec2::254",
         "ff02::1",
         "::ffff:127.0.0.1",
         "::ffff:8.8.8.8",
@@ -79,7 +74,7 @@ def resolver(monkeypatch):
         "2001:db8::1",
     ],
 )
-async def test_nonpublic_or_mixed_answers_never_connect(resolver, address):
+async def test_special_addresses_never_connect(resolver, address):
     resolve, lookup, sent, _ = resolver
     for ips in [(address,), (PUBLIC, address), (address, PUBLIC_V6)]:
         lookup.return_value = answers(*ips)
@@ -95,7 +90,6 @@ async def test_nonpublic_or_mixed_answers_never_connect(resolver, address):
         "",
         "file:///abc",
         "https://user:pass@short.test",
-        "https://short.test:8443/",
         "//short.test/path",
         "https://[fe80::1%25eth0]/",
         "https://short.test/" + ("x" * 4096),
@@ -121,9 +115,9 @@ async def test_redirect_validates_dns_again_even_for_same_name(resolver, status)
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("target", ["http://inventory.lan:7745/location/abc", "https://home.test/a/001"])
-async def test_configured_homebox_is_parse_only(resolver, target):
+async def test_homebox_is_parse_only(resolver, target):
     resolve, lookup, sent, replies = resolver
-    assert (await resolve(target)).json() == {"resolved_url": target}
+    assert (await resolve(target, trusted="")).json() == {"resolved_url": target}
     assert not sent and not lookup.called
     replies.append(httpx.Response(302, headers={"location": target}))
     assert (await resolve()).json() == {"resolved_url": target}
@@ -133,13 +127,12 @@ async def test_configured_homebox_is_parse_only(resolver, target):
 @pytest.mark.asyncio
 async def test_pinned_head_and_get_with_relative_redirect_and_no_credentials(resolver):
     resolve, lookup, sent, replies = resolver
-    lookup.side_effect = [answers(PUBLIC), answers(PUBLIC_V6), answers(PUBLIC)]
+    lookup.side_effect = [answers(PUBLIC, PUBLIC_V6), answers(PUBLIC_V6, PUBLIC)]
     replies.extend(
         [
             httpx.Response(405, headers={"set-cookie": "untrusted=1"}),
             httpx.Response(302, headers={"location": "next"}),
             httpx.Response(308, headers={"location": "//final.test/a/123"}),
-            httpx.Response(200),
         ]
     )
     result = await resolve()
@@ -148,12 +141,11 @@ async def test_pinned_head_and_get_with_relative_redirect_and_no_credentials(res
         ("HEAD", PUBLIC, "/x"),
         ("GET", PUBLIC, "/x"),
         ("HEAD", PUBLIC_V6, "/next"),
-        ("HEAD", PUBLIC, "/a/123"),
     ]
-    for req, host in zip(sent, ["short.test"] * 3 + ["final.test"], strict=True):
+    for req, host in zip(sent, ["short.test"] * 3, strict=True):
         assert req.headers["host"] == req.extensions["sni_hostname"] == host
         assert not ({"cookie", "authorization", "proxy-authorization"} & set(req.headers))
-    assert lookup.await_count == 3
+    assert lookup.await_count == 2
 
 
 @pytest.mark.asyncio
@@ -184,7 +176,7 @@ async def test_total_timeout_includes_dns_and_redirects(resolver, monkeypatch):
 @pytest.mark.parametrize("host", ["127.0.0.1", "[::1]", "169.254.169.254", "[::ffff:8.8.8.8]"])
 async def test_literal_private_or_mapped_address_is_rejected_before_dns(resolver, host):
     resolve, lookup, sent, _ = resolver
-    assert (await resolve(f"http://{host}/")).status_code == 422
+    assert (await resolve(f"http://{host}/", f"http://{host}")).status_code == 422
     assert not sent and not lookup.called
 
 
@@ -198,14 +190,16 @@ async def test_http_transport_connects_only_to_checked_ip_and_verifies_original_
     stream.start_tls = AsyncMock(return_value=stream)
     stream.write = AsyncMock()
     stream.aclose = AsyncMock()
-    stream.read = AsyncMock(side_effect=[b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"])
+    stream.read = AsyncMock(
+        side_effect=[b"HTTP/1.1 302 Found\r\nLocation: http://home.lan/a/1\r\nContent-Length: 0\r\n\r\n"]
+    )
     connect = AsyncMock(return_value=stream)
     monkeypatch.setattr("httpcore._backends.auto.AutoBackend.connect_tcp", connect)
     lookup = AsyncMock(return_value=answers(PUBLIC))
     monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", lookup)
     async with httpx.AsyncHTTPTransport(trust_env=False) as transport:
         url = httpx.URL("https://short.test/label")
-        assert await qr._resolve(url, set(), transport) == str(url)
+        assert await qr._resolve(url, frozenset({("https", b"short.test", None)}), transport) == "http://home.lan/a/1"
     lookup.assert_awaited_once()
     connect.assert_awaited_once()
     assert connect.await_args and connect.await_args.kwargs["host"] == PUBLIC
@@ -214,3 +208,90 @@ async def test_http_transport_connects_only_to_checked_ip_and_verifies_original_
     assert stream.start_tls.await_args.kwargs["ssl_context"].check_hostname
     assert b"Host: short.test" in stream.write.await_args_list[0].args[0]
     stream.aclose.assert_awaited()
+
+
+def test_shortener_environment(monkeypatch):
+    monkeypatch.delenv("HBC_QR_TRUSTED_SHORTENERS", raising=False)
+    assert not Settings(_env_file=None).qr_shortener_origins
+    monkeypatch.setenv("HBC_QR_TRUSTED_SHORTENERS", "https://LINKS.test:443/, http://kutt:3000")
+    assert Settings(_env_file=None).qr_shortener_origins == {("https", b"links.test", None), ("http", b"kutt", 3000)}
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "*",
+        "https://*.test",
+        "ftp://kutt",
+        "http://kutt/path",
+        "https://kutt/..",
+        "https://u:p@kutt",
+        "http://kutt?x",
+        "http://kutt#x",
+        "http://kutt:0",
+    ],
+)
+def test_invalid_shortener_config(entry):
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, qr_trusted_shorteners=entry)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://short.test/x",
+        "http://kutt:3000/x",
+        "http://short.test/x",
+        "https://sub.short.test/x",
+        "https://short.test:8443/x",
+    ],
+)
+async def test_exact_origins_required_before_dns(resolver, url):
+    resolve, lookup, sent, _ = resolver
+    assert (await resolve(url, "")).status_code == 403
+    if url != "https://short.test/x":
+        assert (await resolve(url, "https://short.test")).status_code == 403
+    assert not lookup.called and not sent
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("origin", "ip"),
+    [
+        ("http://kutt:3000", "172.18.0.7"),
+        ("https://links.home.lan", "10.0.1.4"),
+        ("http://192.168.1.12:8080", "192.168.1.12"),
+        ("http://[fd12::1]:3000", "fd12::1"),
+    ],
+)
+async def test_local_kutt_redirect(resolver, origin, ip):
+    resolve, lookup, sent, replies = resolver
+    lookup.return_value = answers(ip)
+    target = "http://inventory.lan:7745/location/abc?from=label"
+    replies.append(httpx.Response(302, headers={"Location": target}))
+    assert (await resolve(origin + "/lamp", origin)).json() == {"resolved_url": target}
+    assert len(sent) == 1 and sent[0].url.host == ip
+    assert sent[0].headers["host"] == origin.split("//")[1]
+
+
+@pytest.mark.asyncio
+async def test_each_intermediate_origin_requires_opt_in(resolver):
+    resolve, lookup, sent, replies = resolver
+    hop = httpx.Response(302, headers={"Location": "http://kutt:3000/lamp"})
+    replies.append(hop)
+    assert (await resolve()).status_code == 403
+    assert lookup.await_count == len(sent) == 1
+    target = "http://home.lan/a/123"
+    lookup.side_effect = [answers(PUBLIC), answers("172.18.0.7")]
+    replies.extend([hop, httpx.Response(302, headers={"Location": target})])
+    assert (await resolve(trusted="https://short.test,http://kutt:3000")).json() == {"resolved_url": target}
+    assert lookup.await_count == len(sent) == 3
+
+
+@pytest.mark.asyncio
+async def test_mixed_public_lan_dns_rejected(resolver):
+    resolve, lookup, sent, _ = resolver
+    lookup.return_value = answers(PUBLIC, "10.0.0.3")
+    assert (await resolve()).status_code == 422
+    assert not sent

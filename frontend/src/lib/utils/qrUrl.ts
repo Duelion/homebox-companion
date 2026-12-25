@@ -1,55 +1,33 @@
-/**
- * QR URL resolution utility.
- *
- * Resolves shortened URLs (bit.ly, etc.) by following redirects server-side,
- * then returns the final URL for local parsing of location/asset IDs.
- *
- * Direct Homebox URLs are returned as-is (no server call needed).
- */
+import { ApiError, request } from '$lib/api/client';
 
-import { request } from '$lib/api/client';
-import { createLogger } from '$lib/utils/logger';
+type ScanResult = { url: string } | { error: string };
 
-const log = createLogger({ prefix: 'QrUrl' });
-
-/** Patterns that indicate a direct Homebox URL (no resolution needed) */
-const HOMEBOX_PATTERNS = [/\/location\/[a-f0-9-]+/i, /\/a\/[^\s/]+/];
-
-/**
- * Resolve a QR code URL, following redirects if needed.
- *
- * - If the text already matches a Homebox URL pattern, returns it as-is.
- * - If it looks like a URL, calls the server to follow redirects.
- * - Otherwise, returns the raw text unchanged.
- */
-export async function resolveQrUrl(rawText: string, signal?: AbortSignal): Promise<string> {
-	const trimmed = rawText.trim();
-
-	// Already a Homebox URL — no resolution needed
-	if (HOMEBOX_PATTERNS.some((pattern) => pattern.test(trimmed))) {
-		log.debug('URL already matches Homebox pattern, skipping resolution');
-		return trimmed;
-	}
-
-	// Not a URL at all — return as-is
-	if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
-		log.debug('Not a URL, returning raw text');
-		return trimmed;
-	}
-
-	// Likely a shortened URL — resolve via server
-	log.info('Resolving shortened URL');
+/** Raw labels and Homebox paths are local. Only configured shorteners need a server request. */
+export async function resolveQrUrl(rawText: string, signal?: AbortSignal): Promise<ScanResult> {
+	const text = rawText.trim();
+	if (!/^https?:\/\//i.test(text)) return { url: text };
 	try {
+		const path = new URL(text).pathname;
+		if (/\/(?:location\/[a-f0-9-]+|a\/[^/]+)(?:\/|$)/i.test(path)) return { url: path };
 		const result = await request<{ resolved_url: string }>('/qr/resolve', {
 			method: 'POST',
 			signal,
-			body: JSON.stringify({ url: trimmed }),
+			body: JSON.stringify({ url: text }),
 		});
-		log.info('Resolved shortened URL');
-		return result.resolved_url;
-	} catch {
-		log.warn('Failed to resolve URL, using original');
-		// Fall back to original text — let the caller's parser handle it
-		return trimmed;
+		return { url: new URL(result.resolved_url).pathname };
+	} catch (error) {
+		if (
+			error instanceof ApiError &&
+			error.status === 403 &&
+			error.message.includes('HBC_QR_TRUSTED_SHORTENERS')
+		)
+			return {
+				error: 'Short link blocked. Only add services you trust to HBC_QR_TRUSTED_SHORTENERS.',
+			};
+		if (error instanceof ApiError && error.status === 401)
+			return { error: 'Session expired. Please log in again.' };
+		return {
+			error: 'Could not resolve this link. Check the shortener or scan a direct Homebox label.',
+		};
 	}
 }

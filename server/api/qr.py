@@ -1,8 +1,9 @@
-"""Resolve public short links without requesting private Homebox destinations."""
+"""Resolve explicitly allowed short links. Homebox destinations are parsed without contacting them."""
 
 import asyncio
+import re
 import socket
-from ipaddress import IPv4Address, IPv6Address, ip_address
+from ipaddress import IPv4Address, IPv6Address, ip_address, ip_network
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -15,6 +16,8 @@ router = APIRouter(prefix="/qr", dependencies=[Depends(require_auth)])
 RESOLVE_TIMEOUT_SECONDS = 5
 MAX_REDIRECTS = 10
 MAX_URL_LENGTH = 4096
+LAN_NETWORKS = tuple(ip_network(cidr) for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"))
+HOMEBOX_PATH = re.compile(rb"/(?:location/[a-f0-9-]+|a/[^/?#]+)(?:/|[?]|$)", re.I)
 
 
 class ResolveRequest(BaseModel):
@@ -35,14 +38,23 @@ def _public(address: IPv4Address | IPv6Address) -> bool:
     return address != IPv4Address("168.63.129.16")
 
 
+def _lan(address: IPv4Address | IPv6Address) -> bool:
+    # AWS reserves this ULA range for instance-local services, including metadata.
+    if isinstance(address, IPv6Address) and address in ip_network("fd00:ec2::/32"):
+        return False
+    return any(address.version == net.version and address in net for net in LAN_NETWORKS)
+
+
 async def _addresses(host: str, port: int) -> list[str]:
     try:
         addresses = [ip_address(host)]
     except ValueError:
         answers = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
         addresses = list(dict.fromkeys(ip_address(str(answer[4][0])) for answer in answers))
-    if not addresses or not all(_public(address) for address in addresses):
-        raise ValueError("Non-public destination")
+    # A configured service may be local. Reject mixed public/private DNS,
+    # loopback, metadata, link-local and other special-purpose networks.
+    if not addresses or not (all(map(_public, addresses)) or all(map(_lan, addresses))):
+        raise ValueError("Unsafe destination")
     return [str(address) for address in addresses]
 
 
@@ -76,15 +88,20 @@ async def _headers(
         await response.aclose()
 
 
-async def _resolve(url: httpx.URL, homebox_hosts: set[bytes], transport: httpx.AsyncBaseTransport) -> str:
+async def _resolve(
+    url: httpx.URL, trusted: frozenset[tuple[str, bytes, int | None]], transport: httpx.AsyncBaseTransport
+) -> str:
+    previous: dict[tuple[str, bytes, int | None], set[str]] = {}
     for _ in range(MAX_REDIRECTS + 1):
-        if url.raw_host in homebox_hosts:
-            # The scanner only needs the URL to extract the location or asset ID.
+        if HOMEBOX_PATH.search(url.raw_path.partition(b"?")[0]):
             return str(url)
-        if url.port is not None:
-            # HTTPX normalizes the scheme's default port to None.
-            raise ValueError("Nonstandard port")
-        addresses = await _addresses(url.raw_host.decode("ascii"), 443 if url.scheme == "https" else 80)
+        origin = (url.scheme, url.raw_host, url.port)
+        if origin not in trusted:
+            raise HTTPException(403, detail="Short link blocked. Add the trusted origin to HBC_QR_TRUSTED_SHORTENERS.")
+        addresses = await _addresses(url.raw_host.decode("ascii"), url.port or (443 if url.scheme == "https" else 80))
+        if origin in previous and set(addresses) != previous[origin]:
+            raise ValueError("Shortener addresses changed during resolution")
+        previous[origin] = set(addresses)
         for address in addresses:
             try:
                 status, location = await _headers(transport, url, address, "HEAD")
@@ -96,7 +113,7 @@ async def _resolve(url: httpx.URL, homebox_hosts: set[bytes], transport: httpx.A
         else:
             raise ValueError("No reachable destination")
         if status not in {301, 302, 303, 307, 308} or not location:
-            return str(url)
+            raise ValueError("No Homebox destination")
         url = _parse(location, url)
     raise ValueError("Redirect limit")
 
@@ -106,13 +123,12 @@ async def resolve_url(body: ResolveRequest, request: Request) -> ResolveResponse
     """Follow a bounded chain of short links, validating every hop before connecting."""
     settings = request.app.state.settings
     try:
-        hosts = {httpx.URL(base).raw_host for base in (settings.homebox_url, settings.effective_link_base_url)}
         async with asyncio.timeout(RESOLVE_TIMEOUT_SECONDS):
             # Do not reuse a TLS connection across different names sharing an IP.
             async with httpx.AsyncHTTPTransport(
                 trust_env=False, limits=httpx.Limits(max_keepalive_connections=0)
             ) as transport:
-                resolved = await _resolve(_parse(body.url.strip()), hosts, transport)
+                resolved = await _resolve(_parse(body.url.strip()), settings.qr_shortener_origins, transport)
                 return ResolveResponse(resolved_url=resolved)
     except httpx.HTTPError, httpx.InvalidURL, ValueError, OSError:
         # Keep scanned URLs, redirect tokens and network errors out of logs and responses.
