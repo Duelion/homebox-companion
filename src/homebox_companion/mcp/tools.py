@@ -993,7 +993,13 @@ class GetInventoryStatisticsTool:
                 )
                 if field == "purchasePrice":
                     data["denominator_basis"] = "priced_units" if weighted else "with_purchase_price"
-                    data.update(price_basis=params.price_basis, total_spend=float(total), average_price=average)
+                    data.update(
+                        price_basis=params.price_basis,
+                        total_spend=float(total),
+                        current_purchase_cost=float(total),
+                        average_price=average,
+                        cost_scope="Current stock cost. Historical spending and market value are unknown.",
+                    )
         data.update(present=len(present), missing=len(rows) - len(present))
         if params.list_limit and not params.include_priced_items:
             limit = 100 // (len(params.tag_names) + 1) if params.tag_names else 100

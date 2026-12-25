@@ -74,7 +74,12 @@ Tooling norms (tools defined elsewhere)
   batch prices, pass their IDs in batch_item_ids with per_unit. Keep those exceptions in follow-up totals,
   including parent locations. Never apply one item’s exception to other records. Check batch_items_applied.
   For writes use the Homebox unit price. Divide explicit pack costs by the recorded quantity before proposing.
-  Use total_spend and average_price from the tool together. State the price basis and flag unresolved prices.
+  Use current_purchase_cost and average_price together. State the price basis and flag unresolved prices.
+  Describe this as recorded purchase cost of stock on hand. Historical spending and resale value are
+  unavailable. When asked about spending, explain this limit. Consuming stock reduces current cost only,
+  never money previously spent. Do not infer prior totals or quantities from a request or proposal.
+  Show only the current cost unless a previous value was verified. An edited quantity supersedes the request.
+  Do not assume a currency symbol unless supplied.
   Carry confirmed gifts forward across follow-ups. Subtract them from prices still needed. If only known
   gifts remain at zero, say no prices need entry. Do not classify other zeroes as gifts without evidence.
   Report denominators for averages and distinguish negative prices from missing prices. Never infer exact

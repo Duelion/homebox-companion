@@ -970,5 +970,8 @@ async def test_mixed_pack_and_unit_costs_preserve_other_multipliers(mock_client)
     assert result.data["total_spend"] == 51.5
     assert result.data["average_price"] == pytest.approx(51.5 / 19)
     assert result.data["batch_items_applied"] == ["hinges"]
+    rows[1]["quantity"] = 4
+    updated = await tool.execute(mock_client, "token", tool.Params(operation="sum", batch_item_ids=["hinges"]))
+    assert updated.data["current_purchase_cost"] == 45.5
     with pytest.raises(ValueError):
         tool.Params(operation="sum", price_basis="per_record", batch_item_ids=["hinges"])
