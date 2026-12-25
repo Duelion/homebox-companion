@@ -1,5 +1,12 @@
 # Homebox Companion - Unreleased
 
+## Using the updated Docker Compose example
+
+If you adopt the new Compose file, set `HBC_HOMEBOX_URL` in the shell or in
+`.env` beside the file unless Homebox is reachable at the new default
+`http://homebox:7745`. Move any inline `HBC_LLM_API_KEY` to the same environment and keep
+your existing data volume. Existing deployments can keep their own Compose file.
+
 ## Check upgraded AI profiles that used an environment proxy
 
 If you set `HBC_LLM_API_BASE` and the active profile inherited its endpoint, Companion now saves the effective proxy URL during upgrade. Some version 3 profiles stored a key without enough information to identify its original endpoint. Companion blocks these keys until you open Settings, edit the flagged profile, verify the API base and enter a replacement key or clear it. Leave the base blank only if you intend to use the provider default.

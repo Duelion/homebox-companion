@@ -3,6 +3,24 @@
 See the [Quick Start](../README.md#-quick-start) for a basic Docker deployment and
 [`.env.example`](../.env.example) for configuration variables.
 
+## Compose configuration
+
+The repository Compose file reads `HBC_HOMEBOX_URL` from the environment or a
+`.env` file next to `docker-compose.yml`. The default `http://homebox:7745` assumes a Homebox service named `homebox` on the same Docker network. For
+the default AI profile, set `HBC_LLM_API_KEY` there too. Preserve your existing
+data mount when updating a deployment. The repository file uses
+`./homebox-companion-data` and the README example uses a named volume.
+
+Keep the internal port at 8000 for the image health check. To serve Companion
+on port 8080, change the Compose mapping to `8080:8000`. Validate the file with
+`docker compose config --quiet` and apply environment changes with
+`docker compose up -d --force-recreate homebox-companion`.
+
+Two optional settings control different destinations.
+
+- `HBC_QR_TRUSTED_SHORTENERS` accepts origins **without paths**. List every shortener hop. See the [local Kutt example](../RELEASE_NOTES.md#local-kutt).
+- `HBC_LLM_TRUSTED_ENDPOINTS` accepts full API roots **including paths**. See [shared credentials](../README.md#shared-llm-profile-credentials) before allowing a key to be reused.
+
 ## Connecting to host services
 
 Docker Desktop provides `host.docker.internal` to reach a service running on the

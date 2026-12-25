@@ -226,6 +226,11 @@ for a queued or running check. Failure, cancellation, timeout or a lookup error
 blocks Docker publishing. After validation succeeds, rerun the Docker workflow
 from the release event. A manual Docker build publishes a different test tag.
 
+The separate **Dependency audit** runs weekly, on dependency pull requests and
+on manual dispatch. To see all findings locally, run `uv run pip-audit --local --skip-editable`
+and `npm --prefix frontend audit --package-lock-only`. The [audit workflow](../.github/workflows/audit.yml)
+documents any temporary exceptions and their expiry dates.
+
 Python checks use the committed `uv.lock` and frontend checks use `npm ci`.
 The Homebox matrix uses a sentinel key and the seven-file allowlist above.
 Paid AI tests stay opt-in.

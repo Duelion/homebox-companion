@@ -4,18 +4,22 @@ services:
     container_name: homebox-companion
     restart: always
     environment:
-      - HBC_LLM_API_KEY=sk-your-api-key-here
+      - HBC_LLM_API_KEY=${HBC_LLM_API_KEY:-}
       # Use your Homebox URL with port (e.g., http://192.168.1.100:7745)
       # Or domain if behind reverse proxy (e.g., https://homebox.example.com)
-      - HBC_HOMEBOX_URL=http://192.168.1.100:7745
+      - HBC_HOMEBOX_URL=${HBC_HOMEBOX_URL:-http://homebox:7745}
       # Optional Homebox-issued key from .env; empty preserves legacy login.
       - HBC_HOMEBOX_API_KEY=${HBC_HOMEBOX_API_KEY:-}
+      - HBC_LINK_BASE_URL
       - HBC_QR_TRUSTED_SHORTENERS=${HBC_QR_TRUSTED_SHORTENERS:-}
-      - HBC_LLM_MODEL=gpt-5.6-luna
+      - HBC_LLM_MODEL=${HBC_LLM_MODEL:-gpt-5.6-luna}
+      - HBC_LLM_API_BASE
+      - HBC_LLM_ALLOW_UNSAFE_MODELS=${HBC_LLM_ALLOW_UNSAFE_MODELS:-false}
+      - HBC_LLM_TRUSTED_ENDPOINTS=${HBC_LLM_TRUSTED_ENDPOINTS:-}
       - HBC_LLM_TIMEOUT=${HBC_LLM_TIMEOUT:-120}
       # Blank uses the backend timeout plus 60 seconds for browser AI requests.
       - HBC_AI_REQUEST_TIMEOUT=${HBC_AI_REQUEST_TIMEOUT:-}
-      - HBC_LOG_LEVEL=INFO
+      - HBC_LOG_LEVEL=${HBC_LOG_LEVEL:-INFO}
     ports:
       - 8000:8000
     volumes:

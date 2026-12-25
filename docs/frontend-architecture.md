@@ -1,9 +1,17 @@
 # Frontend architecture
 
-The frontend is a SvelteKit app using Svelte 5 runes and Tailwind CSS 4. Pages
+The frontend is a SvelteKit 3 app using Svelte 5 runes and Tailwind CSS 4. Pages
 coordinate user interaction and delegate durable workflow state and operations
 to services. This guide records conventions visible in the current code; it is
 intended for contributors changing the frontend.
+
+## Build and imports
+
+`frontend/vite.config.ts` configures SvelteKit and the static adapter. The
+production build writes an `index.html` fallback for routes served by Companion.
+Use `#lib/...` for imports from `src/lib`. Keep the import mapping in
+`package.json` aligned with the TypeScript paths in `tsconfig.json`.
+Read the current page from `$app/state` and browser flags from `$app/env`.
 
 ## Workflow state and ownership
 
