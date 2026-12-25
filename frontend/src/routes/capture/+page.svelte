@@ -2,7 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { onDestroy, onMount, untrack } from 'svelte';
-	import { SvelteSet } from 'svelte/reactivity';
+	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import { slide } from 'svelte/transition';
 	import { prefersReducedMotion } from 'svelte/motion';
 	import { resetLocationState } from '#lib/stores/locations.svelte';
@@ -56,7 +56,17 @@
 		await tick();
 		if (!disposed) emptyCard?.focus();
 	}
-	let pendingBatches = $state(0);
+	// Each card imports in selection order. Invalidating a card also detaches
+	// any browser decode that cannot itself be aborted.
+	const imports = new SvelteMap<string, { controller: AbortController; tail: Promise<unknown> }>();
+
+	function cancelImports(id?: string | null) {
+		for (const [key, batch] of imports) {
+			if (id && key !== id) continue;
+			batch.controller.abort();
+			imports.delete(key);
+		}
+	}
 	let pickerTarget: string | null = null;
 	let fileInput = $state<HTMLInputElement>();
 	let cameraInput = $state<HTMLInputElement>();
@@ -201,6 +211,7 @@
 
 	onDestroy(() => {
 		disposed = true;
+		cancelImports();
 		clearScrollTimeout();
 	});
 
@@ -228,44 +239,68 @@
 		cardId?: string;
 	};
 
-	async function acceptFiles(files: File[], options: FileOptions = {}) {
-		pendingBatches++;
-		try {
-			return await processFiles(files, options);
-		} finally {
-			pendingBatches--;
-		}
-	}
-
-	/**
-	 * Validate before mutating workflow state; recheck scope, identity and limits after every await.
-	 * Return the last rejection reason, if any.
-	 */
-	async function processFiles(
-		files: File[],
-		{ cameraSignal, cardId }: FileOptions
-	): Promise<string | undefined> {
-		let rejection: string | undefined;
+	async function acceptFiles(files: File[], options: FileOptions) {
+		const { cardId, cameraSignal } = options;
+		if (!cardId || !files.length || cameraSignal?.aborted) return;
+		const previous = imports.get(cardId);
+		const controller = previous?.controller ?? new AbortController();
+		const { signal } = controller;
 		const scope = JSON.stringify(captureSessionScope());
 		const locationId = workflow.state.locationId;
 		const attemptId = workflow.analysisAttemptId;
 		const isCurrent = () =>
 			!disposed &&
+			!signal.aborted &&
 			!cameraSignal?.aborted &&
 			scope !== 'null' &&
 			JSON.stringify(captureSessionScope()) === scope &&
 			workflow.state.locationId === locationId &&
 			workflow.analysisAttemptId === attemptId &&
 			['idle', 'capturing'].includes(workflow.state.status) &&
-			!!cardId &&
 			(cardId === emptyId || workflow.state.images.some((image) => image.cardId === cardId));
+
+		const run = async () => {
+			if (!isCurrent()) return;
+			let cancel!: () => void;
+			const cancelled = new Promise<void>((resolve) => {
+				cancel = () => resolve();
+			});
+			signal.addEventListener('abort', cancel, { once: true });
+			cameraSignal?.addEventListener('abort', cancel, { once: true });
+			try {
+				return await Promise.race([
+					processFiles(files, cardId, !!cameraSignal, isCurrent),
+					cancelled,
+				]);
+			} finally {
+				signal.removeEventListener('abort', cancel);
+				cameraSignal?.removeEventListener('abort', cancel);
+			}
+		};
+		const tail = previous ? previous.tail.then(run, run) : run();
+		imports.set(cardId, { controller, tail });
+		try {
+			return (await tail) || undefined;
+		} finally {
+			if (imports.get(cardId)?.tail === tail) imports.delete(cardId);
+		}
+	}
+
+	async function processFiles(
+		files: File[],
+		cardId: string,
+		fromCamera: boolean,
+		isCurrent: () => boolean
+	): Promise<string | undefined> {
+		let rejection: string | undefined;
 		for (const file of files) {
 			let validated: File;
 			try {
 				validated = await validateCaptureImage(file, maxFileSizeMb);
 			} catch (error) {
 				rejection = error instanceof Error ? error.message : 'Unable to read this image.';
-				if (isCurrent()) showToast(rejection, 'warning');
+				if (!isCurrent()) return;
+				showToast(rejection, 'warning');
 				continue;
 			}
 			if (!isCurrent()) return 'The scan has changed.';
@@ -279,7 +314,7 @@
 				showToast(rejection, 'warning');
 				return rejection;
 			}
-			if (cameraSignal) acceptedPhotos.set(file, validated);
+			if (fromCamera) acceptedPhotos.set(file, validated);
 			const previewUrl = createTrackedObjectUrl(validated);
 			const currentIndex = current.findIndex((image) => image.cardId === cardId);
 			if (currentIndex >= 0) {
@@ -406,6 +441,7 @@
 		// Revoke object URLs before removing to free memory
 		const imageToRemove = images[index];
 		if (imageToRemove) {
+			if (imageToRemove.cardId) cancelImports(imageToRemove.cardId);
 			revokeObjectUrl(imageToRemove.dataUrl);
 			// Also revoke any additional image URLs
 			if (imageToRemove.additionalDataUrls) {
@@ -462,7 +498,7 @@
 		log.info('Analyze button clicked');
 
 		// Prevent double-clicks
-		if (isStartingAnalysis || isAnalyzing) {
+		if (imports.size > 0 || isStartingAnalysis || isAnalyzing) {
 			log.debug('Analysis already starting or in progress, ignoring click');
 			return;
 		}
@@ -705,7 +741,10 @@
 						type="button"
 						aria-label="Delete empty item"
 						class="flex min-h-touch min-w-touch items-center justify-center rounded-lg text-neutral-400 hover:bg-error-500/10 hover:text-error-400"
-						onclick={() => (emptyId = null)}><Trash2 size={18} /></button
+						onclick={() => {
+							cancelImports(emptyId);
+							emptyId = null;
+						}}><Trash2 size={18} /></button
 					>
 				</div>
 			{:else}
@@ -1027,7 +1066,7 @@
 	{/if}
 </div>
 
-{#if reviewPreview || images.length > 0 || pendingBatches > 0}
+{#if reviewPreview || images.length > 0 || imports.size > 0}
 	<div
 		class="bottom-nav-offset fixed z-40 border-t border-neutral-800 bg-neutral-950/95 p-4 backdrop-blur-lg inset-x-0"
 	>
@@ -1042,20 +1081,20 @@
 					<X size={20} strokeWidth={1.5} />
 					<span>Cancel Analysis</span>
 				</Button>
+			{:else if !showAnalyzingUI && imports.size > 0}
+				<Button variant="secondary" full onclick={() => cancelImports()}>
+					<X size={20} strokeWidth={1.5} />
+					<span>Cancel photo import</span>
+				</Button>
 			{:else if !showAnalyzingUI}
 				<Button
 					variant="primary"
 					full
-					disabled={status === 'partial_analysis' ||
-						images.length === 0 ||
-						isStartingAnalysis ||
-						pendingBatches > 0}
+					disabled={status === 'partial_analysis' || images.length === 0 || isStartingAnalysis}
 					onclick={startAnalysis}
 				>
 					{#if isStartingAnalysis}
 						<span>Starting...</span>
-					{:else if pendingBatches > 0}
-						<span>Reading photos…</span>
 					{:else}
 						<span>Analyze with AI</span>
 					{/if}

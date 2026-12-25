@@ -51,6 +51,7 @@ async function startDelayedImport(page: Page) {
 		const gate = new Promise<void>((resolve) => (release = resolve));
 		Object.assign(window, { releaseImageValidation: release });
 		window.createImageBitmap = (async (...args: Parameters<typeof createImageBitmap>) => {
+			window.createImageBitmap = original;
 			Object.assign(window, { imageValidationStarted: true });
 			await gate;
 			const bitmap = await original(...args);
@@ -138,4 +139,64 @@ test('async primary and additional batches cannot exceed the total image limit',
 	).toBeVisible();
 	await page.locator('input[type="file"]').nth(-2).setInputFiles(tiny);
 	await expect(page.getByAltText('Captured 2', { exact: true })).toHaveCount(0);
+});
+
+test('deleting a pending card releases analysis before decode finishes @cross-browser', async ({
+	page,
+}) => {
+	await selectLocation(page);
+	await uploadPhoto(page);
+	await page.getByRole('button', { name: 'Add Item' }).click();
+	await startDelayedImport(page);
+	await page.getByRole('button', { name: 'Delete empty item' }).click();
+	const analyze = page.getByRole('button', { name: 'Analyze with AI' });
+	await expect(analyze).toBeEnabled();
+	await finishDelayedImport(page);
+	await expect(page.getByAltText('Captured 2', { exact: true })).toHaveCount(0);
+});
+
+test('a second upload cannot claim the last slot before the first finishes', async ({
+	page,
+	api,
+}) => {
+	api.on('GET', '/api/config', () => json({ ...config(), capture_max_images: 1 }));
+	await selectLocation(page);
+	await startDelayedImport(page);
+	const chooser = page.waitForEvent('filechooser');
+	await page
+		.getByRole('group', { name: 'New item' })
+		.getByRole('button', { name: 'Upload' })
+		.click();
+	await (
+		await chooser
+	).setFiles({
+		name: 'tiny.png',
+		mimeType: 'image/png',
+		buffer: Buffer.from(
+			'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aOuQAAAAASUVORK5CYII=',
+			'base64'
+		),
+	});
+	await finishDelayedImport(page);
+	await expect
+		.poll(() =>
+			page
+				.getByAltText('Captured 1', { exact: true })
+				.evaluate((img: HTMLImageElement) => img.naturalWidth)
+		)
+		.toBeGreaterThan(1);
+	await expect(page.getByRole('button', { name: 'Analyze with AI' })).toBeEnabled();
+});
+
+test('cancelling an additional photo unblocks the card and ignores a late decode', async ({
+	page,
+}) => {
+	await selectLocation(page);
+	await uploadPhoto(page);
+	await page.getByRole('button', { name: 'Expand options' }).click();
+	await startDelayedImport(page);
+	await page.getByRole('button', { name: 'Cancel photo import' }).click();
+	await expect(page.getByRole('button', { name: 'Analyze with AI' })).toBeEnabled();
+	await finishDelayedImport(page);
+	await expect(page.getByText('1 photo', { exact: true })).toBeVisible();
 });
