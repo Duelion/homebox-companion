@@ -1,5 +1,9 @@
 # Homebox Companion - Unreleased
 
+## Check upgraded AI profiles that used an environment proxy
+
+If you set `HBC_LLM_API_BASE` and the active profile inherited its endpoint, Companion now saves the effective proxy URL during upgrade. Some version 3 profiles stored a key without enough information to identify its original endpoint. Companion blocks these keys until you open Settings, edit the flagged profile, verify the API base and enter a replacement key or clear it. Leave the base blank only if you intend to use the provider default.
+
 ## Breaking change for shortened QR labels
 
 Companion now blocks public and private QR short links by default. Previously a scanned link could cause the Companion server to contact unintended destinations on its network. Direct Homebox asset and location links and plain IDs continue to work without configuration.

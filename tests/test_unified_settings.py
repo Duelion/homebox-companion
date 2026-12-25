@@ -345,8 +345,8 @@ def test_old_full_yaml_snapshot_preserves_null_without_affecting_json() -> None:
     assert preferences.load_field_preferences().default_tag_id is None
 
 
-@pytest.mark.parametrize("saved_key", [True, False])
-def test_upgrade_pins_only_legacy_primary_proxy(monkeypatch, saved_key):
+@pytest.mark.parametrize(("version", "saved_key"), [(2, True), (3, False), (3, True)])
+def test_upgrade_pins_only_legacy_primary_proxy(monkeypatch, version, saved_key):
     from homebox_companion.core import config, llm_utils
 
     proxy = "https://proxy.test/v1"
@@ -355,18 +355,29 @@ def test_upgrade_pins_only_legacy_primary_proxy(monkeypatch, saved_key):
         "settings",
         config.Settings(_env_file=None, llm_api_base=proxy, llm_api_key="env-test", llm_model="gpt-5.6-luna"),
     )
-    data = yaml.safe_load(existing_yaml(3))
+    data = yaml.safe_load(existing_yaml(version))
     if not saved_key:
         del data["llm_profiles"][0]["api_key"]
     storage.SETTINGS_FILE.write_text(yaml.safe_dump(data))
     loaded = storage.load_settings()
     storage.clear_settings_cache()
+    if version == 3 and saved_key:
+        with pytest.raises(ValueError, match="upgraded profile"):
+            llm_utils.resolve_llm_credentials()
+        assert storage.load_settings().llm_profiles[0].key_origin == storage.UNVERIFIED_ORIGIN
+        assert llm_profiles._profile_to_response(loaded.llm_profiles[0]).key_review_required
+        llm_profiles._draft(loaded, loaded.llm_profiles[0], llm_profiles.ProfileUpdateRequest(api_key="replacement"))
+        storage.save_settings(loaded)
+        storage.clear_settings_cache()
     creds = llm_utils.resolve_llm_credentials()
     assert creds.api_base == proxy
-    assert creds.api_key == ("saved-secret" if saved_key else "env-test")
+    expected = "replacement" if version == 3 else "saved-secret"
+    assert creds.api_key == (expected if saved_key else "env-test")
     assert storage.load_settings().llm_profiles[0].api_base == proxy
 
     # A later intentional selection of the provider default must survive reload.
-    loaded.llm_profiles[0].api_base = None
+    llm_profiles._draft(
+        loaded, loaded.llm_profiles[0], llm_profiles.ProfileUpdateRequest(api_base="", api_key="default-key")
+    )
     storage.save_settings(loaded)
     assert storage.load_settings().llm_profiles[0].api_base is None

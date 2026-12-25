@@ -331,6 +331,11 @@
 							</span>
 						</div>
 						<p class="mt-0.5 truncate text-body-sm text-neutral-400">{profile.model}</p>
+						{#if profile.key_review_required}
+							<p class="text-caption text-warning-400">
+								Edit to verify the API destination after upgrade.
+							</p>
+						{/if}
 						{#if profile.api_base}
 							<p class="truncate text-caption text-neutral-500">{profile.api_base}</p>
 						{/if}
@@ -509,6 +514,12 @@
 			/>
 		</div>
 
+		{#if editingProfile?.key_review_required}
+			<p role="alert" class="text-caption text-warning-400">
+				The original destination of this saved key is unknown. Check the API base, then enter a new
+				key or clear it. The saved key is blocked until you do.
+			</p>
+		{/if}
 		{#if editingProfile?.invalid_destination}
 			<p role="alert" class="text-caption text-warning-400">
 				The saved destination is invalid and its URL was hidden. Check the model and API base, then

@@ -17,6 +17,7 @@ from pydantic import BaseModel, SecretStr, ValidationError
 from homebox_companion.core.inference import OptionError, capabilities, inference_options, parse_options
 from homebox_companion.core.llm_utils import profile_options, workers_ai_gemma_options
 from homebox_companion.core.persistent_settings import (
+    UNVERIFIED_ORIGIN,
     ModelProfile,
     PersistentSettings,
     ProfileStatus,
@@ -67,6 +68,7 @@ class ProfileResponse(BaseModel):
     model: str
     invalid_options: bool = False
     invalid_destination: bool = False
+    key_review_required: bool = False
     has_api_key: bool
     reasoning_effort: str | None
     advanced: dict[str, Any]
@@ -173,6 +175,7 @@ def _profile_to_response(profile: ModelProfile) -> ProfileResponse:
         root = ""
     return ProfileResponse(
         invalid_destination=not root,
+        key_review_required=profile.key_origin == UNVERIFIED_ORIGIN,
         invalid_options=invalid,
         name=profile.name,
         model=profile.model,
@@ -387,6 +390,8 @@ async def create_profile(request: ProfileCreateRequest) -> ProfileResponse:
             disable_workers_ai_gemma_thinking=request.disable_workers_ai_gemma_thinking,
         )
 
+        if new_profile.api_key:
+            new_profile.key_origin = destination(new_profile.model, new_profile.api_base)
         _normalize_legacy(new_profile)
         key = _resolve(settings, new_profile)
         if request.api_key is None:

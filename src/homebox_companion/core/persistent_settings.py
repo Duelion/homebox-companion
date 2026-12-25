@@ -34,6 +34,8 @@ SETTINGS_FILE = DATA_DIR / "settings.yaml"
 
 # Current schema version for migrations
 CURRENT_VERSION = 4
+# A v3 saved key without a recorded destination cannot be safely rebound.
+UNVERIFIED_ORIGIN = "unverified-v3"
 
 # Serialize reads and writes within the process. An RLock is required because a
 # first load or migration persists settings while the load lock is held.
@@ -340,6 +342,10 @@ def migrate_settings(data: dict) -> dict:
                 and settings.llm_api_base
             ):
                 profile["api_base"] = settings.llm_api_base
+                # Both pre-scoping and interim v3 builds omitted the root for
+                # different destinations. Never guess where to send a saved key.
+                if version == 3 and profile.get("api_key"):
+                    profile["key_origin"] = UNVERIFIED_ORIGIN
 
     data["version"] = CURRENT_VERSION
     return data

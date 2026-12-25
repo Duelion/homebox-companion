@@ -4,7 +4,7 @@ import re
 from urllib.parse import urlsplit
 
 from . import config
-from .persistent_settings import ModelProfile
+from .persistent_settings import UNVERIFIED_ORIGIN, ModelProfile
 
 KEYLESS = "hbc-no-api-key"
 
@@ -80,6 +80,8 @@ def credentials(
             if provider != target.partition("|")[0] or selected not in (None, KEYLESS):
                 raise ValueError("Use an explicit provider prefix for this API root")
     if profile.api_key:
+        if profile.key_origin == UNVERIFIED_ORIGIN:
+            raise ValueError("Review the upgraded profile endpoint and replace or clear the API key")
         key = profile.api_key.get_secret_value()
         literal(key)
         origin = profile.key_origin if isinstance(profile.key_origin, str) and profile.key_origin else target

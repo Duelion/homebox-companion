@@ -298,6 +298,7 @@ export interface LLMProfile {
 	has_api_key: boolean;
 	invalid_options?: boolean;
 	invalid_destination?: boolean;
+	key_review_required?: boolean;
 	disable_workers_ai_gemma_thinking?: boolean;
 	key_cleared?: boolean;
 	destination?: string;
