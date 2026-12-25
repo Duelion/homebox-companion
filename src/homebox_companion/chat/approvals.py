@@ -81,7 +81,6 @@ class ApprovalService:
         final_params = {**approval.parameters}
         if modified_params:
             final_params.update(modified_params)
-            logger.info(f"User modified parameters for {approval.tool_name}: {modified_params}")
 
         # Validate before claiming, so an invalid edit leaves the approval pending
         # for the user to correct instead of consuming it.
@@ -90,7 +89,9 @@ class ApprovalService:
             try:
                 tool.Params(**final_params)
             except ValidationError as e:
-                logger.warning(f"Rejected edited parameters for {approval.tool_name}: {e}")
+                logger.warning(
+                    f"Rejected edited parameters for {approval.tool_name}: {e.error_count()} validation errors"
+                )
                 return ToolResult(success=False, error=f"Invalid parameters: {e}"), approval
 
         # No await occurs between validation and claim. Even if execution is
@@ -99,7 +100,7 @@ class ApprovalService:
             raise ValueError(f"Approval not found or expired: {approval_id}")
 
         # 3. Execute the tool
-        logger.info(f"Executing approved action: {approval.tool_name} with params {final_params}")
+        logger.info(f"Executing approved action: {approval.tool_name} ({len(final_params)} parameters)")
         try:
             result = await self._executor.execute(approval.tool_name, final_params, token)
         except BaseException:
@@ -116,7 +117,7 @@ class ApprovalService:
             raise
 
         # Log execution result for debugging
-        logger.debug(f"Approved action result: {approval.tool_name} success={result.success}, error={result.error}")
+        logger.debug(f"Approved action result: {approval.tool_name} success={result.success}")
 
         # 4. Update the tool message in history (use tool_call_id directly from approval)
         if approval.tool_call_id:

@@ -432,3 +432,21 @@ async def test_edited_price_reaches_followup_as_user_approved(monkeypatch: pytes
     history = json.loads(session.messages[-1].content or "{}")
     assert history["user_edited_fields"] == ["purchase_price"]
     assert history["data"]["purchasePrice"] == 18.94
+
+
+@pytest.mark.asyncio
+async def test_approval_logs_omit_private_edit_values(monkeypatch: pytest.MonkeyPatch) -> None:
+    from loguru import logger
+
+    session = _pending_session()
+    executor = ToolExecutor()
+    monkeypatch.setattr(executor, "execute", AsyncMock(return_value=ToolResult(success=True)))
+    records: list[str] = []
+    sink = logger.add(lambda event: records.append(str(event)), level="INFO")
+    try:
+        service = ApprovalService(session, executor)
+        await service.execute("approval-1", "", modified_params={"name": "private-edit"})
+    finally:
+        logger.remove(sink)
+    assert "create_tag" in "".join(records)
+    assert "private-edit" not in "".join(records)
