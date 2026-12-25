@@ -110,7 +110,7 @@ export class CaptureService {
 				...img,
 				file,
 				dataUrl: i === 0 ? img.dataUrl : img.additionalDataUrls![i - 1],
-				assetId: null,
+				// Keep card metadata for regrouping. Analysis excludes the ID from separate results.
 				additionalFiles: [],
 				additionalDataUrls: [],
 			}));

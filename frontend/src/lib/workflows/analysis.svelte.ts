@@ -340,7 +340,7 @@ export class AnalysisService {
 			return { success: false, items: [], error: 'No images to analyze', failedCount: 0 };
 		}
 
-		if (images.some((image) => assetIdError(image.assetId))) {
+		if (images.some((image) => !image.separateItems && assetIdError(image.assetId))) {
 			return {
 				success: false,
 				items: [],
@@ -480,7 +480,7 @@ export class AnalysisService {
 			return { success: false, items: [], error: 'No images to analyze', failedCount: 0 };
 		}
 
-		if (images.some((image) => assetIdError(image.assetId))) {
+		if (images.some((image) => !image.separateItems && assetIdError(image.assetId))) {
 			return {
 				success: false,
 				items: [],

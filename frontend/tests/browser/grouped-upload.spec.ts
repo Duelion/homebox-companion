@@ -222,14 +222,21 @@ test('Back to Capture regroups independent views before editing and reanalysis',
 	await selectLocation(page);
 	await choose(page, 'Upload');
 	await page.getByRole('button', { name: 'Expand options' }).click();
+	await page.getByLabel('Asset ID', { exact: true }).fill('032-001');
 	await page.getByText('Separate into multiple items', { exact: true }).click();
 	await analyzePhotos(page);
+	await expect(page.getByLabel('Asset ID', { exact: true })).toHaveValue('');
 	await page.getByRole('link', { name: 'Back to Capture' }).click();
 	await expect(page.getByText('2 photos', { exact: true })).toBeVisible();
 	await expect(page.getByAltText('Captured 2', { exact: true })).toHaveCount(0);
 	await page.reload();
 	await page.getByRole('button', { name: 'Resume Session' }).click();
 	await expect(page.getByText('2 photos', { exact: true })).toBeVisible();
+	await page.getByRole('button', { name: 'Expand options' }).click();
+	await page.getByText('Separate into multiple items', { exact: true }).click();
+	await expect(page.getByLabel('Asset ID', { exact: true })).toHaveValue('032-001');
+	await analyzePhotos(page);
+	await expect(page.getByLabel('Asset ID', { exact: true })).toHaveValue('032-001');
 });
 
 test(
