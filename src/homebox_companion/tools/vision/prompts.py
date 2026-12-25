@@ -258,6 +258,7 @@ def build_analysis_system_prompt(
     field_preferences: dict[str, str] | None = None,
     output_language: str | None = None,
     custom_fields: list[CustomFieldDefinition] | None = None,
+    quantity: int | None = None,
 ) -> str:
     """Build system prompt for detailed item analysis from multiple images.
 
@@ -267,6 +268,7 @@ def build_analysis_system_prompt(
     Args:
         item_name: The name of the item being analyzed.
         item_description: Optional initial description of the item.
+        quantity: Recorded inventory units covered by the item, if known.
         tags: Optional list of tag dicts for assignment.
         field_preferences: Optional dict of field customization instructions.
         output_language: Target language for output (default: English).
@@ -287,6 +289,9 @@ def build_analysis_system_prompt(
     if item_description:
         item_context += f" - {item_description}"
 
+    if quantity is not None:
+        item_context += f"\nRecorded inventory quantity: {quantity}."
+
     # Build extended field schema for analysis (always include extended fields)
     name_instr = field_preferences.get(
         "name", "Brief Title Case item type with one distinguishing detail, max 255 characters"
@@ -297,7 +302,9 @@ def build_analysis_system_prompt(
     mfr_instr = field_preferences.get("manufacturer", "brand name when visible")
     price_instr = field_preferences.get(
         "purchase_price",
-        "Visible unit price. Divide pack cost by recorded quantity if clear, else null.",
+        "Visible price per inventory unit. Divide a pack total only when it clearly covers the recorded "
+        "inventory quantity. If the quantity is missing or the pack conversion is ambiguous, return null "
+        "for a pack total.",
     )
     notes_instr = field_preferences.get("notes", "ONLY for defects/damage")
 

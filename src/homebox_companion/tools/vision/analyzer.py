@@ -23,6 +23,7 @@ async def analyze_item_details_from_images(
     field_preferences: dict[str, str] | None = None,
     output_language: str | None = None,
     custom_fields: list[CustomFieldDefinition] | None = None,
+    quantity: int | None = None,
 ) -> DetectedItem:
     """Analyze multiple images of an item to extract detailed information.
 
@@ -30,6 +31,7 @@ async def analyze_item_details_from_images(
         image_data_uris: List of data URI strings for each image.
         item_name: The name of the item being analyzed.
         item_description: Optional initial description of the item.
+        quantity: Recorded inventory units covered by the item, if known.
         tags: Optional list of Homebox tags to suggest.
         field_preferences: Optional dict of field customization instructions.
         output_language: Target language for AI output (default: English).
@@ -47,6 +49,7 @@ async def analyze_item_details_from_images(
     system_prompt = build_analysis_system_prompt(
         item_name=item_name,
         item_description=item_description,
+        quantity=quantity,
         tags=tags,
         field_preferences=field_preferences,
         output_language=output_language,
@@ -67,6 +70,6 @@ async def analyze_item_details_from_images(
     adapter = get_single_item_adapter(custom_fields)
     item = adapter.validate_python(parsed_content)
 
-    logger.info(f"Analysis complete. Fields: {list(item.model_fields.keys())}")
+    logger.info(f"Analysis complete. Fields: {list(type(item).model_fields.keys())}")
 
     return item

@@ -171,3 +171,35 @@ async def test_multipart_correction_retains_order_at_completion(monkeypatch):
         with Image.open(io.BytesIO(base64.b64decode(uri.split(",")[1]))) as frame:
             pixels.append(frame.convert("RGB").tobytes()[:3])
     assert [max(range(3), key=lambda i: rgb[i]) for rgb in pixels] == [2, 0, 1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("quantity", [None, 1, 6, 0])
+async def test_analysis_passes_inventory_quantity_to_vision(monkeypatch, quantity):
+    from homebox_companion.tools.vision import analyzer
+
+    app = FastAPI()
+    app.state.settings = Settings()
+    app.include_router(vision.router)
+    app.dependency_overrides[get_vision_context] = lambda: SimpleNamespace(
+        tags=[], custom_fields=[], default_tag_id=None, output_language=None, field_preferences={}
+    )
+    app.dependency_overrides[require_llm_configured] = lambda: "test"
+    completion = AsyncMock(return_value={"name": "Bolts", "description": "Sealed bag", "quantity": 1})
+    monkeypatch.setattr(analyzer, "vision_completion", completion)
+    data = {"item_name": "Bolts"}
+    if quantity is not None:
+        data["quantity"] = str(quantity)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+        response = await client.post("/analyze", files={"images": ("bolts.jpg", photo(), "image/jpeg")}, data=data)
+    if quantity == 0:
+        assert response.status_code == 422
+        completion.assert_not_called()
+        return
+    assert response.status_code == 200
+    assert completion.await_args is not None
+    prompt = completion.await_args.kwargs["system_prompt"]
+    if quantity is None:
+        assert "Recorded inventory quantity:" not in prompt
+    else:
+        assert f"Recorded inventory quantity: {quantity}." in prompt

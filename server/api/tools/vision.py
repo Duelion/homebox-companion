@@ -215,6 +215,7 @@ async def analyze_item_advanced(
     ctx: Annotated[VisionContext, Depends(get_vision_context)],
     api_key: Annotated[str, Depends(require_llm_configured)],
     item_description: Annotated[str | None, Form()] = None,
+    quantity: Annotated[int | None, Form(ge=1)] = None,
 ) -> AdvancedItemDetails:
     """Analyze multiple images to extract detailed item information."""
     logger.info(f"Advanced analysis for item: {item_name}")
@@ -237,6 +238,7 @@ async def analyze_item_advanced(
         image_data_uris=image_data_uris,
         item_name=item_name,
         item_description=item_description,
+        quantity=quantity,
         tags=ctx.tags,
         field_preferences=ctx.field_preferences,
         output_language=ctx.output_language,
