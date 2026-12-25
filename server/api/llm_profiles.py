@@ -66,6 +66,7 @@ class ProfileResponse(BaseModel):
     name: str
     model: str
     invalid_options: bool = False
+    invalid_destination: bool = False
     has_api_key: bool
     reasoning_effort: str | None
     advanced: dict[str, Any]
@@ -156,16 +157,22 @@ def _profile_to_response(profile: ModelProfile) -> ProfileResponse:
         invalid = False
     except ValueError, TypeError:
         invalid = True
+    try:
+        root = destination(profile.model, profile.api_base)
+    except ValueError:
+        # A legacy URL may contain sensitive query parameters.
+        root = ""
     return ProfileResponse(
+        invalid_destination=not root,
         invalid_options=invalid,
         name=profile.name,
         model=profile.model,
         has_api_key=profile.api_key is not None,
         reasoning_effort=None if invalid else profile.reasoning_effort,
         advanced={} if invalid else profile.advanced,
-        destination=destination(profile.model, profile.api_base),
+        destination=root,
         key_cleared=profile.key_cleared,
-        api_base=profile.api_base,
+        api_base=profile.api_base if root else None,
         status=profile.status.value,
         disable_workers_ai_gemma_thinking=profile.disable_workers_ai_gemma_thinking,
     )
@@ -217,7 +224,12 @@ def _draft(
     role_changed = request.status is not None and request.status != profile.status
     if request.status is not None:
         profile.status = request.status
-    old = destination(profile.model, profile.api_base)
+    try:
+        old = destination(profile.model, profile.api_base)
+    except ValueError:
+        if request.api_key is None:
+            raise
+        old = ""
     if profile.api_key and not profile.key_origin:
         profile.key_origin = old
     if request.model is not None:

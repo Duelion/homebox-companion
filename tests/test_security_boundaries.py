@@ -430,3 +430,26 @@ async def test_indirect_role_changes_do_not_silently_rebind_keys(profile_store, 
         )
         assert confirmed.status_code == 200
         save.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("replacement", ["", "fresh-test"])
+async def test_invalid_legacy_root_repair_requires_key_decision(profile_store, replacement):
+    store, save, _ = profile_store
+    store.llm_profiles.append(
+        ModelProfile(
+            name="old", model="gpt-5-nano", api_key=SecretStr("old-test"), api_base="https://proxy.test/?sensitive=1"
+        )
+    )
+    path = "/api/llm/profiles"
+    async with security_client() as (client, _, _):
+        listing = await client.get(path)
+        assert listing.status_code == 200 and "sensitive" not in listing.text
+        good, old = listing.json()["profiles"]
+        assert not good["invalid_destination"] and old["invalid_destination"]
+        draft = {"api_base": "https://proxy.test/v1"}
+        assert (await client.put(path + "/old", json=draft)).status_code == 400
+        save.assert_not_called()
+        repaired = await client.put(path + "/old", json={**draft, "api_key": replacement})
+        assert repaired.status_code == 200 and not repaired.json()["invalid_destination"]
+        assert repaired.json()["key_cleared"] is (not replacement)

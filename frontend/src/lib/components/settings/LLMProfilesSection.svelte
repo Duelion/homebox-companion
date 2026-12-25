@@ -509,6 +509,12 @@
 			/>
 		</div>
 
+		{#if editingProfile?.invalid_destination}
+			<p role="alert" class="text-caption text-warning-400">
+				The saved destination is invalid and its URL was hidden. Check the model and API base, then
+				enter a new key or clear the key to save.
+			</p>
+		{/if}
 		{#if editingProfile?.invalid_options}<p role="alert" class="text-caption text-warning-400">
 				Invalid stored options were hidden. Saving will replace them.
 			</p>{/if}
