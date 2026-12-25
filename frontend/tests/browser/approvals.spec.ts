@@ -184,7 +184,7 @@ test('price stays visible and edits survive collapse before approval @cross-brow
 		display_info: { item_name: 'Kind of Blue', action_type: 'update' },
 		expires_at: null,
 	};
-	let submitted: unknown;
+	const attempts: unknown[] = [];
 	api.on('POST', '/api/chat/messages', () =>
 		sse([
 			{ event: 'text', data: { content: 'I will set it to 18.75.' } },
@@ -193,7 +193,8 @@ test('price stays visible and edits survive collapse before approval @cross-brow
 		])
 	);
 	api.on('POST', '/api/chat/approve/price', (request) => {
-		submitted = request.postDataJSON();
+		attempts.push(request.postDataJSON());
+		if (attempts.length === 1) return json({ detail: 'Busy' }, 503);
 		return json({
 			success: true,
 			confirmation: 'Album updated',
@@ -228,11 +229,17 @@ test('price stays visible and edits survive collapse before approval @cross-brow
 	await expect(dialog.getByText('18.95')).toBeVisible();
 	await expect(dialog).toContainText('Quantity (edited) 7');
 	await dialog.getByRole('button', { name: 'Approve with your changes' }).click();
+	await expect.poll(() => attempts.length).toBe(1);
+	await dialog.getByRole('button', { name: 'Close' }).click();
+	await page.getByRole('button', { name: '1 action requires approval' }).click();
+	await expect(dialog.getByText('18.95')).toBeVisible();
+	await dialog.getByRole('button', { name: 'Approve All' }).click();
 	await expect(page.getByText('Original proposal')).toBeVisible();
 	await expect(page.getByText('Saved · Kind of Blue')).toBeVisible();
 	await expect(page.getByText('Purchase price 18.94')).toBeVisible();
 	await expect(page.getByText('Unrelated private notes')).toHaveCount(0);
-	expect(submitted).toEqual({ parameters: { quantity: 7, purchase_price: 18.95 } });
+	const edited = { parameters: { quantity: 7, purchase_price: 18.95 } };
+	expect(attempts).toEqual([edited, edited]);
 });
 
 test('opening an older proposal immediately shows its remaining time', async ({ page, api }) => {

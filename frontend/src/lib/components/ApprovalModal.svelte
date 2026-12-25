@@ -127,9 +127,10 @@
 		}
 		try {
 			await chatStore.approveAction(approvalId, modifiedParams);
+		} catch {
+			// The store reports the error. Keep the pending edits available for retry.
 		} finally {
 			removeProcessingId(approvalId);
-			userModifications.delete(approvalId);
 		}
 	}
 
@@ -161,7 +162,6 @@
 				// Error is already captured in chatStore.error - continue with remaining items
 			} finally {
 				processingIds.delete(id);
-				userModifications.delete(id);
 			}
 		}
 	}
