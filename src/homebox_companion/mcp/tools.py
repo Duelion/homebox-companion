@@ -675,7 +675,8 @@ class GetInventoryStatisticsTool:
     description: str = (
         "Exact inventory aggregates by exact tags or location including sublocations. "
         "Price totals and averages default to per-unit prices multiplied by quantity. Use per_record for batch prices. "
-        "Price zero or null means unpriced. Negative values are reported separately. "
+        "record_count counts entries, unit_count sums copies. Price zero or null means unpriced. "
+        "Negative values are reported separately. "
         "Use unpriced_limit for unpriced lists, include_priced_items for priced lists and list_limit for other fields."
     )
     permission: ToolPermission = ToolPermission.READ
@@ -855,14 +856,23 @@ class GetInventoryStatisticsTool:
             raise ValueError("Invalid quantity")
         return units
 
-    @staticmethod
-    def _summary(rows: list[dict[str, Any]], params: Params) -> dict[str, Any]:
+    @classmethod
+    def _unit_count(cls, rows: list[dict[str, Any]]) -> float | None:
+        # A partial sum would make incomplete summaries look authoritative.
+        if any(r.get("quantity") is None for r in rows):
+            return None
+        return float(sum((cls._units(r) for r in rows), Decimal(0)))
+
+    @classmethod
+    def _summary(cls, rows: list[dict[str, Any]], params: Params) -> dict[str, Any]:
         field = params.field
         ordered = sorted(rows, key=lambda row: (row["name"].casefold(), row["id"]))
         present = [r for r in ordered if r[field] is not None and str(r[field]).strip()]
         data: dict[str, Any] = {
             "field": field,
             "total": len(rows),
+            "record_count": len(rows),
+            "unit_count": cls._unit_count(rows),
             "archive": params.archive,
             "operation": params.operation,
         }
@@ -882,6 +892,8 @@ class GetInventoryStatisticsTool:
                     requested = 50 if params.operation == "completeness" and not params.tag_names else 0
                 shown = missing[: min(cap, requested)]
                 data.update(
+                    priced_units=cls._unit_count(present),
+                    unpriced_units=cls._unit_count(missing),
                     with_purchase_price=len(present),
                     without_purchase_price=len(missing),
                     positive=sum(v > 0 for v in values),
@@ -890,7 +902,10 @@ class GetInventoryStatisticsTool:
                     unpriced_items=shown,
                     unpriced_items_returned=len(shown),
                     unpriced_items_truncated=len(shown) < len(missing),
-                    note="Homebox may report missing prices as zero. Zero and null count as unpriced.",
+                    note=(
+                        "Homebox may report missing prices as zero. Zero and null count as unpriced. "
+                        "Exclude confirmed gifts from the number still needing a price."
+                    ),
                 )
                 if len(shown) < len(missing):
                     data["note"] += (
@@ -903,7 +918,7 @@ class GetInventoryStatisticsTool:
                     data["priced_items_truncated"] = len(data["priced_items"]) < len(present)
             if params.operation in {"sum", "average"}:
                 weighted = field == "purchasePrice" and params.price_basis == "per_unit"
-                weights = [GetInventoryStatisticsTool._units(r) if weighted else Decimal(1) for r in present]
+                weights = [cls._units(r) if weighted else Decimal(1) for r in present]
                 denominator = sum(weights, Decimal(0))
                 total = sum((v * w for v, w in zip(values, weights, strict=True)), Decimal(0))
                 average = float(total / denominator) if denominator else None
@@ -913,6 +928,7 @@ class GetInventoryStatisticsTool:
                     value=float(total) if params.operation == "sum" else average,
                 )
                 if field == "purchasePrice":
+                    data["denominator_basis"] = "priced_units" if weighted else "with_purchase_price"
                     data.update(price_basis=params.price_basis, total_spend=float(total), average_price=average)
         data.update(present=len(present), missing=len(rows) - len(present))
         if params.list_limit and not params.include_priced_items:

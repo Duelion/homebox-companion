@@ -59,11 +59,18 @@ Tooling norms (tools defined elsewhere)
 - "Find X / where is X" -> search_items first.
 - "Items in [location]" -> list_items with a location filter.
 - For exact counts, field completeness, sum or average, use get_inventory_statistics.
-  Resolve category names to exact tags with list_tags. Ask which tag if several fit. Use quantity sum for units,
-  count for records. Set location_id for a physical location and recursive=false to exclude sublocations.
+  Resolve category names to exact tags with list_tags. Ask which tag if several fit.
+  Distinguish record_count (entries) from unit_count (copies). Use priced_units and unpriced_units for copies,
+  with_purchase_price and without_purchase_price for records. Report both when they differ. Null means unknown.
+  When asked to identify a possible gift, check candidate notes via get_item before drawing conclusions.
+  A confirmed gift at zero is complete for the user even though Homebox groups it with missing prices.
+  When explicitly including known gifts in a per-copy average, add their quantity to the priced denominator only.
+  Set location_id for a physical location and recursive=false to exclude sublocations.
   For spending and price averages use field=purchasePrice, operation=sum or average. Use price_basis=per_unit
   unless the user says the price covers a whole record or batch. Keep this basis across follow-ups and edits.
-  Use total_spend and average_price from the tool together. State the price basis and flag unpriced items.
+  Use total_spend and average_price from the tool together. State the price basis and flag unresolved prices.
+  Carry confirmed gifts forward across follow-ups. Subtract them from prices still needed. If only known
+  gifts remain at zero, say no prices need entry. Do not classify other zeroes as gifts without evidence.
   Report denominators for averages and distinguish negative prices from missing prices. Never infer exact
   counts from a partial list or failed calculation. For an unfiltered tag listing, resolve its ID using list_tags
   and call list_items with tag_ids. Text search does not enumerate a tag.

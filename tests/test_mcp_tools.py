@@ -843,3 +843,24 @@ async def test_weighted_average_with_zero_and_fractional_quantities(mock_client)
     assert (await tool.execute(mock_client, "token", tool.Params(operation="average"))).data["value"] is None
     rows[0]["quantity"] = 0.5
     assert (await tool.execute(mock_client, "token", tool.Params(operation="sum"))).data["value"] == 4.5
+
+
+@pytest.mark.asyncio
+async def test_unit_counts_distinguish_zero_missing_and_multiple_copies(mock_client):
+    rows = [
+        {"id": str(i), "name": str(i), "purchasePrice": price, "quantity": qty}
+        for i, (qty, price) in enumerate([(3, 5), (2, 0), (1, None), (0, 10)])
+    ]
+    mock_client.list_items.return_value = {"items": rows, "total": len(rows)}
+    tool = GetInventoryStatisticsTool()
+    data = (await tool.execute(mock_client, "token", tool.Params(operation="average", unpriced_limit=1))).data
+    assert (data["record_count"], data["unit_count"]) == (4, 6)
+    assert (data["with_purchase_price"], data["priced_units"]) == (2, 3)
+    assert (data["without_purchase_price"], data["unpriced_units"]) == (2, 3)
+    assert data["denominator"] == data[data["denominator_basis"]] == 3
+    assert data["unpriced_items_truncated"]
+    del rows[1]["quantity"]
+    incomplete = (await tool.execute(mock_client, "token", tool.Params())).data
+    assert incomplete["unit_count"] is None and incomplete["unpriced_units"] is None
+    assert incomplete["record_count"] == 4 and incomplete["priced_units"] == 3
+    mock_client.get_item.assert_not_awaited()
