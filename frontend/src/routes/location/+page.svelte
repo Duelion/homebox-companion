@@ -64,7 +64,12 @@
 		const indexed = new Map(locationStore.flatList.map(({ location }) => [location.id, location]));
 		return selected.children
 			.filter((child) => (child.type ?? indexed.get(child.id)?.type) !== 'item')
-			.map((child) => ({ ...indexed.get(child.id), ...child }));
+			.map((child) => ({
+				...child,
+				// The detail response only guarantees one level. An empty
+				// child list on a summary does not mean the next level is empty.
+				children: child.children?.length ? child.children : indexed.get(child.id)?.children,
+			}));
 	});
 
 	// QR Scanner state

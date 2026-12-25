@@ -184,7 +184,11 @@ test('navigation refreshes picker membership and paths without a manual refresh'
 	page,
 	api,
 }) => {
-	const moved = { ...location('box', 'Moved box'), type: 'location' };
+	const moved = {
+		...location('box', 'Moved box'),
+		type: 'location',
+		children: [location('shelf', 'Top shelf')],
+	};
 	api.on('GET', '/api/locations/tree', () =>
 		json([
 			{ ...location(), children: [{ ...location('old', 'Gone'), type: 'location' }] },
@@ -203,6 +207,9 @@ test('navigation refreshes picker membership and paths without a manual refresh'
 	await expect(dialog.getByText('Gone')).toHaveCount(0);
 	await dialog.getByText('Moved box').click();
 	await expect(page.getByText('Storage / Moved box', { exact: true })).toBeVisible();
+	await page.getByRole('button', { name: 'Place Inside a Container' }).click();
+	await dialog.getByText('Top shelf').click();
+	await expect(page.getByText('Storage / Moved box / Top shelf', { exact: true })).toBeVisible();
 });
 
 test('incomplete counts leave configured-key location selection usable', async ({ page, api }) => {
