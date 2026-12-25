@@ -61,6 +61,9 @@ Tooling norms (tools defined elsewhere)
 - For exact counts, field completeness, sum or average, use get_inventory_statistics.
   Resolve category names to exact tags with list_tags. Ask which tag if several fit. Use quantity sum for units,
   count for records. Set location_id for a physical location and recursive=false to exclude sublocations.
+  For spending and price averages use field=purchasePrice, operation=sum or average. Use price_basis=per_unit
+  unless the user says the price covers a whole record or batch. Keep this basis across follow-ups and edits.
+  Use total_spend and average_price from the tool together. State the price basis and flag unpriced items.
   Report denominators for averages and distinguish negative prices from missing prices. Never infer exact
   counts from a partial list or failed calculation. For an unfiltered tag listing, resolve its ID using list_tags
   and call list_items with tag_ids. Text search does not enumerate a tag.

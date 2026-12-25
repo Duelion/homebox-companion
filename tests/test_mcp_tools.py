@@ -750,7 +750,7 @@ async def test_stats_bound_lists_and_parallel_detail_reads(mock_client):
         peak = max(active, peak)
         await asyncio.sleep(0)
         active -= 1
-        return {"id": key, "name": key, "purchasePrice": 0}
+        return {"id": key, "name": key, "quantity": 1, "purchasePrice": 0}
 
     mock_client.get_item.side_effect = detail
     results = await asyncio.gather(
@@ -796,7 +796,7 @@ async def test_stats_rate_limit_and_http_timeout(mock_client, monkeypatch):
     ("prices", "count", "average"), [([100, 0, None], 1, 100), ([0, 0], 0, None), ([-10, 0, 30], 2, 10)]
 )
 async def test_average_counts_only_priced_records(mock_client, prices, count, average):
-    rows = [{"id": str(i), "name": "Item", "purchasePrice": price} for i, price in enumerate(prices)]
+    rows = [{"id": str(i), "name": "Item", "quantity": 1, "purchasePrice": price} for i, price in enumerate(prices)]
     mock_client.list_items.return_value = {"items": rows, "total": len(rows)}
     tool = GetInventoryStatisticsTool()
     result = await tool.execute(mock_client, "token", tool.Params(field="purchasePrice", operation="average"))
@@ -804,3 +804,42 @@ async def test_average_counts_only_priced_records(mock_client, prices, count, av
     assert result.data["denominator"] == result.data["with_purchase_price"] == count
     assert result.data["value"] == average
     assert result.data["zero"] == prices.count(0)
+
+
+@pytest.mark.asyncio
+async def test_statistics_spending_uses_actual_copies_and_explicit_batch_prices(mock_client):
+    rows = [
+        {"id": str(i), "name": str(i), "quantity": q, "purchasePrice": price}
+        for i, (q, price) in enumerate([(2, 12.5), (3, 7.5), (1, 25), (1, 10), (1, 18.95), (1, 0), (4, None)])
+    ]
+    mock_client.list_items.return_value = {"items": rows, "total": len(rows)}
+    tool = GetInventoryStatisticsTool()
+    spend = await tool.execute(mock_client, "token", tool.Params(operation="sum", list_limit=1))
+    assert spend.data["value"] == spend.data["total_spend"] == 101.45
+    assert spend.data["denominator"] == 8
+    assert spend.data["average_price"] == pytest.approx(101.45 / 8)
+    batch = await tool.execute(mock_client, "token", tool.Params(operation="average", price_basis="per_record"))
+    assert batch.data["value"] == pytest.approx(73.95 / 5)
+    assert batch.data["total_spend"] == 73.95
+    mock_client.get_item.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("quantity", [None, -1, "NaN", "Infinity", "bad"])
+async def test_bad_quantity_cannot_produce_plausible_spending(mock_client, quantity):
+    mock_client.list_items.return_value = {
+        "items": [{"id": "a", "name": "a", "quantity": quantity, "purchasePrice": 5}],
+        "total": 1,
+    }
+    tool = GetInventoryStatisticsTool()
+    assert not (await tool.execute(mock_client, "token", tool.Params(operation="sum"))).success
+
+
+@pytest.mark.asyncio
+async def test_weighted_average_with_zero_and_fractional_quantities(mock_client):
+    rows: list[dict[str, object]] = [{"id": "a", "name": "A", "quantity": 0, "purchasePrice": 9}]
+    mock_client.list_items.return_value = {"items": rows, "total": 1}
+    tool = GetInventoryStatisticsTool()
+    assert (await tool.execute(mock_client, "token", tool.Params(operation="average"))).data["value"] is None
+    rows[0]["quantity"] = 0.5
+    assert (await tool.execute(mock_client, "token", tool.Params(operation="sum"))).data["value"] == 4.5

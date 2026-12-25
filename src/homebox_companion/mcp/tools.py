@@ -674,7 +674,7 @@ class GetInventoryStatisticsTool:
     name: str = "get_inventory_statistics"
     description: str = (
         "Exact inventory aggregates by exact tags or location including sublocations. "
-        "Counts records. Quantity sums units. Price sums and averages are per record, not quantity-weighted. "
+        "Price totals and averages default to per-unit prices multiplied by quantity. Use per_record for batch prices. "
         "Price zero or null means unpriced. Negative values are reported separately. "
         "Use unpriced_limit for unpriced lists, include_priced_items for priced lists and list_limit for other fields."
     )
@@ -688,6 +688,10 @@ class GetInventoryStatisticsTool:
         archive: Literal["active", "archived", "all"] = "active"
         field: Literal["purchasePrice", "quantity", "manufacturer", "modelNumber", "serialNumber"] = "purchasePrice"
         operation: Literal["count", "sum", "average", "completeness"] = "completeness"
+        price_basis: Literal["per_unit", "per_record"] = Field(
+            default="per_unit",
+            description="Use per_unit for spending and per_record for whole batch prices.",
+        )
         unpriced_limit: int | None = Field(default=None, ge=0)
         include_priced_items: bool = False
         list_limit: int = Field(default=0, ge=0)
@@ -769,7 +773,7 @@ class GetInventoryStatisticsTool:
             prior = observed.setdefault(row["id"], {})
             if len(observed) > 100000:
                 raise ValueError("Inventory too large")
-            values = {k: row[k] for k in ("name", field, "locationId") if k in row}
+            values = {k: row[k] for k in ("name", field, "quantity", "locationId") if k in row}
             if "parent" in row:
                 values["parent"] = (row["parent"] or {}).get("id")
             if summary or "archived" in row:
@@ -807,7 +811,10 @@ class GetInventoryStatisticsTool:
                 if params.archive != "all" and bool(item.get("archived")) != (params.archive == "archived"):
                     continue
                 batch.append(item)
-            missing = [r["id"] for r in batch if r["id"] not in cache and (field not in r or "name" not in r)]
+            required = {"name", field}
+            if field == "purchasePrice" and params.price_basis == "per_unit" and params.operation in {"sum", "average"}:
+                required.add("quantity")
+            missing = [r["id"] for r in batch if r["id"] not in cache and not required.issubset(r)]
             details = {}
             for start in range(0, len(missing), 10):
                 ids = missing[start : start + 10]
@@ -832,6 +839,7 @@ class GetInventoryStatisticsTool:
                         "name": row["name"],
                         "url": f"{settings.effective_link_base_url}/item/{key}",
                         field: row[field],
+                        **({"quantity": row["quantity"]} if "quantity" in row else {}),
                     }
                 rows.append(cache[key])
             if len(seen) == expected:
@@ -839,6 +847,13 @@ class GetInventoryStatisticsTool:
             if len(seen) > expected or not response["items"]:
                 break
         raise ValueError
+
+    @staticmethod
+    def _units(row: dict[str, Any]) -> Decimal:
+        units = Decimal(str(row["quantity"]))
+        if not units.is_finite() or units < 0:
+            raise ValueError("Invalid quantity")
+        return units
 
     @staticmethod
     def _summary(rows: list[dict[str, Any]], params: Params) -> dict[str, Any]:
@@ -887,12 +902,18 @@ class GetInventoryStatisticsTool:
                     data["priced_items"] = present[: min(cap, params.list_limit or 50)]
                     data["priced_items_truncated"] = len(data["priced_items"]) < len(present)
             if params.operation in {"sum", "average"}:
-                total = sum(values, Decimal(0))
+                weighted = field == "purchasePrice" and params.price_basis == "per_unit"
+                weights = [GetInventoryStatisticsTool._units(r) if weighted else Decimal(1) for r in present]
+                denominator = sum(weights, Decimal(0))
+                total = sum((v * w for v, w in zip(values, weights, strict=True)), Decimal(0))
+                average = float(total / denominator) if denominator else None
                 data.update(
-                    denominator=len(values),
-                    quantity_weighted=False,
-                    value=float(total) if params.operation == "sum" else float(total / len(values)) if values else None,
+                    denominator=float(denominator),
+                    quantity_weighted=weighted,
+                    value=float(total) if params.operation == "sum" else average,
                 )
+                if field == "purchasePrice":
+                    data.update(price_basis=params.price_basis, total_spend=float(total), average_price=average)
         data.update(present=len(present), missing=len(rows) - len(present))
         if params.list_limit and not params.include_priced_items:
             limit = 100 // (len(params.tag_names) + 1) if params.tag_names else 100
