@@ -1023,3 +1023,29 @@ async def test_chat_create_extended_fields_preserves_created_record(failure):
         saved = client.update_item.await_args.args[2]
         assert saved["purchasePrice"] == 0 and saved["manufacturer"] == "ACME"
         assert saved["parentId"] == "loc" and saved["tagIds"] == ["hardware"] and saved["quantity"] == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("ids", "revision", "consistent"), [(["b"], "one", False), (["b", "a"], "two", False), (["b", "a"], "one", True)]
+)
+async def test_tag_intersection_requires_consistent_membership_and_revision(mock_client, ids, revision, consistent):
+    tool = GetInventoryStatisticsTool()
+    mock_client.list_tags.return_value = [{"id": "a", "name": "A"}, {"id": "b", "name": "B"}]
+
+    def page(tags, updated):
+        item = {
+            "id": "lamp",
+            "name": "Lamp",
+            "quantity": 2,
+            "purchasePrice": 12,
+            "updatedAt": updated,
+            "tags": [{"id": i} for i in tags],
+        }
+        return {"items": [item], "total": 1}
+
+    mock_client.list_items.side_effect = [page(["a"] if ids == ["b"] else ["a", "b"], "one"), page(ids, revision)]
+    result = await tool.execute(mock_client, "token", tool.Params(tag_names=["A", "B"]))
+    assert result.success is consistent
+    if consistent:
+        assert result.data["shared_by_all_tags"]["unit_count"] == 2

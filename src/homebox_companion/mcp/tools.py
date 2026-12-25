@@ -836,7 +836,11 @@ class GetInventoryStatisticsTool:
             prior = observed.setdefault(row["id"], {})
             if len(observed) > 100000:
                 raise ValueError("Inventory too large")
-            values = {k: row[k] for k in ("name", field, "quantity", "locationId") if k in row}
+            values = {k: row[k] for k in ("name", field, "quantity", "locationId", "updatedAt") if k in row}
+            if "tags" in row:
+                values["tags"] = frozenset(tag["id"] for tag in row["tags"] or [])
+            elif "tagIds" in row:
+                values["tags"] = frozenset(row["tagIds"] or [])
             if "parent" in row:
                 values["parent"] = (row["parent"] or {}).get("id")
             if summary or "archived" in row:
