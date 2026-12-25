@@ -504,6 +504,7 @@ Customize how AI formats detected item fields. Set via environment variables or 
 - **Include receipts in your photos** – AI can extract purchase price and retailer from receipt images.
 - **Multiple angles = better results** – Include close-ups of labels, serial numbers, or barcodes for more accurate detection.
 - **Asset IDs** – Enter or scan a numeric Homebox ID, such as `032-303`; leave it blank for automatic assignment. Hyphens and leading zeros are accepted. See [Homebox compatibility](docs/homebox-compatibility.md#asset-ids) for ID limits.
+- **Shortened QR links** – Companion follows public HTTP and HTTPS links on ports 80 and 443 respectively. Private shorteners are unsupported. Direct Homebox codes work on a LAN. A redirect to the host in `HBC_HOMEBOX_URL` or `HBC_LINK_BASE_URL` stops resolution there so the scanner can read the ID without requesting that destination.
 - **HTTPS required for QR scanning** – Native camera QR detection only works over HTTPS. On HTTP, a "Take Photo" fallback is available.
 - **Webcam on desktop browsers** – Desktop browsers have no camera app to hand off to, so the Camera buttons open a camera view in the page. It needs HTTPS (or `localhost`); on plain HTTP the buttons open the file chooser as before. If the camera is blocked or missing, the view offers the file chooser instead.
 - **Use the Settings page** – Customize AI behavior, define custom fields, and manage LLM profiles without restarting.

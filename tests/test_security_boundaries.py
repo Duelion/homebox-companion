@@ -50,6 +50,18 @@ async def security_client(*, user_id="member", upstream_status=200, api_key=None
             yield client, app, requests
 
 
+@pytest.mark.asyncio
+async def test_qr_resolution_requires_verified_session(monkeypatch):
+    from server.api import qr
+
+    lookup = AsyncMock(side_effect=AssertionError("Unexpected DNS lookup"))
+    monkeypatch.setattr(qr, "_addresses", lookup)
+    async with security_client(upstream_status=401) as (client, _, _):
+        response = await client.post("/api/qr/resolve", json={"url": "https://short.test/x"})
+    assert response.status_code == 401
+    lookup.assert_not_called()
+
+
 @pytest.fixture
 def profile_store(monkeypatch):
     store = PersistentSettings(

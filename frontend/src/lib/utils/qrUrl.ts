@@ -38,17 +38,17 @@ export async function resolveQrUrl(rawText: string, signal?: AbortSignal): Promi
 	}
 
 	// Likely a shortened URL — resolve via server
-	log.info(`Resolving shortened URL: ${trimmed}`);
+	log.info('Resolving shortened URL');
 	try {
 		const result = await request<{ resolved_url: string }>('/qr/resolve', {
 			method: 'POST',
 			signal,
 			body: JSON.stringify({ url: trimmed }),
 		});
-		log.info(`Resolved to: ${result.resolved_url}`);
+		log.info('Resolved shortened URL');
 		return result.resolved_url;
-	} catch (error) {
-		log.warn('Failed to resolve URL, using original:', error);
+	} catch {
+		log.warn('Failed to resolve URL, using original');
 		// Fall back to original text — let the caller's parser handle it
 		return trimmed;
 	}
