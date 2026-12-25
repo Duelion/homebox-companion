@@ -361,19 +361,23 @@ def test_upgrade_pins_only_legacy_primary_proxy(monkeypatch, version, saved_key)
     storage.SETTINGS_FILE.write_text(yaml.safe_dump(data))
     loaded = storage.load_settings()
     storage.clear_settings_cache()
-    if version == 3 and saved_key:
-        with pytest.raises(ValueError, match="upgraded profile"):
-            llm_utils.resolve_llm_credentials()
-        assert storage.load_settings().llm_profiles[0].key_origin == storage.UNVERIFIED_ORIGIN
-        assert llm_profiles._profile_to_response(loaded.llm_profiles[0]).key_review_required
-        llm_profiles._draft(loaded, loaded.llm_profiles[0], llm_profiles.ProfileUpdateRequest(api_key="replacement"))
-        storage.save_settings(loaded)
-        storage.clear_settings_cache()
     creds = llm_utils.resolve_llm_credentials()
     assert creds.api_base == proxy
-    expected = "replacement" if version == 3 else "saved-secret"
-    assert creds.api_key == (expected if saved_key else "env-test")
-    assert storage.load_settings().llm_profiles[0].api_base == proxy
+    assert creds.api_key == ("saved-secret" if saved_key else "env-test")
+    primary = storage.load_settings().llm_profiles[0]
+    assert not llm_profiles._profile_to_response(primary).key_review_required
+    assert primary.key_origin == (llm_profiles.destination(primary.model, proxy) if saved_key else None)
+
+    # Restart with a different proxy. The migrated configuration must stay pinned.
+    monkeypatch.setattr(config.settings, "llm_api_base", "https://other.test/v1")
+    storage.clear_settings_cache()
+    if saved_key:
+        assert llm_utils.resolve_llm_credentials().api_base == proxy
+        with pytest.raises(ValueError, match="new API key"):
+            llm_profiles._draft(loaded, primary, llm_profiles.ProfileUpdateRequest(api_base="https://other.test/v1"))
+    else:
+        with pytest.raises(ValueError, match="new API key"):
+            llm_utils.resolve_llm_credentials()
 
     # A later intentional selection of the provider default must survive reload.
     llm_profiles._draft(
@@ -381,3 +385,25 @@ def test_upgrade_pins_only_legacy_primary_proxy(monkeypatch, version, saved_key)
     )
     storage.save_settings(loaded)
     assert storage.load_settings().llm_profiles[0].api_base is None
+
+
+def test_upgrade_binds_each_saved_key_to_its_own_route(monkeypatch):
+    from homebox_companion.core import config
+
+    monkeypatch.setattr(config.settings, "llm_api_base", "https://proxy.test/v1")
+    data = yaml.safe_load(existing_yaml(3))
+    first = data["llm_profiles"][0]
+    first["api_base"] = "https://custom.test/v1/"
+    data["llm_profiles"] += [
+        dict(first, name="backup", status="fallback", api_base=None),
+        dict(first, name="disabled", status="off", key_origin="openai|default"),
+        dict(first, name="invalid", status="off", api_base="https://invalid.test/v1?query=1"),
+    ]
+    storage.SETTINGS_FILE.write_text(yaml.safe_dump(data))
+    storage.load_settings()
+    primary, fallback, disabled, invalid = storage.load_settings().llm_profiles
+    assert primary.api_base == "https://custom.test/v1/"
+    assert primary.key_origin == "openai|https://custom.test:443/v1"
+    assert fallback.api_base is None and fallback.key_origin == "openai|default"
+    assert disabled.key_origin == "openai|default"
+    assert invalid.key_origin == storage.UNVERIFIED_ORIGIN

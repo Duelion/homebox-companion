@@ -34,13 +34,14 @@ steps to validate and apply the changes.
 
 ### AI profiles that used an environment proxy
 
-If the active profile inherited its endpoint from `HBC_LLM_API_BASE`, Companion
-saves the effective proxy URL during the upgrade. Some version 3 profiles lack
-the original endpoint for a stored key. Companion blocks use of that key until
-you review the flagged profile in **Settings**.
+When upgrading from v3.2.2, keep your existing environment settings for the
+first start. Companion saves the active profile's effective API base and
+associates each saved key with its provider and API endpoint. If the active
+profile had no API base, it uses the value of `HBC_LLM_API_BASE` at upgrade
+time. Fallback profiles keep their own routing.
 
-Verify the API base, then enter a replacement key or clear it. Leave the base
-blank only if you intend to use the provider default. See
+After upgrading, change the saved endpoint in **Settings**. Changing the
+environment variable alone won't redirect a saved key. See
 [shared LLM profile credentials](../README.md#shared-llm-profile-credentials)
 for key inheritance and reuse options.
 

@@ -328,23 +328,26 @@ def migrate_settings(data: dict) -> dict:
         data.setdefault("custom_fields", [])
         version = 2
 
-    # Before destination scoping, a primary without a base inherited the
-    # environment proxy. Pin that effective route once, before binding its key.
     if version < 4:
         from .config import settings
+        from .profile_credentials import destination
 
+        # Preserve v3.2.2 routing on first upgrade. Only the active profile
+        # inherited the environment API base, even when it had its own key.
         for profile in data.get("llm_profiles", []):
+            if profile.get("key_origin") or profile.get("key_cleared"):
+                continue
             if (
                 profile.get("status") == ProfileStatus.PRIMARY
                 and profile.get("api_base") is None
-                and not profile.get("key_origin")
-                and not profile.get("key_cleared")
                 and settings.llm_api_base
             ):
                 profile["api_base"] = settings.llm_api_base
-                # Both pre-scoping and interim v3 builds omitted the root for
-                # different destinations. Never guess where to send a saved key.
-                if version == 3 and profile.get("api_key"):
+            if profile.get("api_key"):
+                try:
+                    profile["key_origin"] = destination(profile["model"], profile.get("api_base"))
+                except ValueError:
+                    # Leave an invalid legacy route editable without trusting its key.
                     profile["key_origin"] = UNVERIFIED_ORIGIN
 
     data["version"] = CURRENT_VERSION
