@@ -7,6 +7,7 @@ from .client import HomeboxGateway
 
 Row = dict[str, Any]
 LIMIT = 100_000
+DETAIL_LIMIT = 20
 
 
 def _parent(row: Row) -> str | None:
@@ -110,17 +111,24 @@ async def location_totals(
     placement = (
         parents if legacy else _placements(await gateway.get_location_tree(with_items=True), set(nodes), parents)
     )
-    remaining = 20
-    for item in items:
-        if placement_map is None and item.get("archived"):
-            continue
+    # A nested item moved between reads looks like a physical override.
+    # For many overrides, check the structural snapshot again in pages instead
+    # of issuing a detail request per item. Only missing rows still need details.
+    relevant = [row for row in items if placement_map is not None or not row.get("archived")]
+    missing = sum(row["id"] not in placement for row in relevant)
+    if missing > DETAIL_LIMIT:
+        raise ValueError("Too many unresolved placements")
+    overrides = sum(row["id"] in placement and placement[row["id"]] != parents[row["id"]] for row in relevant)
+    bulk_check = missing + overrides > DETAIL_LIMIT
+    if bulk_check:
+        before = {row["id"]: (_parent(row), row.get("updatedAt")) for row in items}
+        after = await _inventory(gateway)
+        if len(after) != len(before) or {row["id"]: (_parent(row), row.get("updatedAt")) for row in after} != before:
+            raise ValueError("Placement changed during calculation")
+        del before, after
+    for item in relevant:
         key = item["id"]
-        # A nested item moved between reads looks exactly like an override
-        # in the tree. Confirm ambiguous rows within the same detail budget.
-        if key not in placement or placement[key] != parents[key]:
-            if not remaining:
-                raise ValueError("Too many unresolved placements")
-            remaining -= 1
+        if key not in placement or (not bulk_check and placement[key] != parents[key]):
             detail = await gateway.get_item(key)
             if detail["id"] != key or _parent(detail) != parents[key]:
                 raise ValueError("Placement changed during calculation")

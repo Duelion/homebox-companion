@@ -367,3 +367,34 @@ def test_move_during_inventory_read_never_splits_box_from_contents(parent):
         client.item_pages[0][0]["parent"] = {"id": "b"}
         a, b = http.get(path).json()
         assert a["totalItemQuantity"] == 0 and b["totalItemQuantity"] == 3
+
+
+@pytest.mark.parametrize("moved", [False, True])
+def test_many_physical_overrides_recheck_parents_in_bulk(moved, monkeypatch):
+    children = [{"id": f"nested-{i}", "type": "item"} for i in range(21)]
+    client = _LocationClient(
+        [
+            {"id": "a", "type": "location", "children": [{"id": "box", "type": "item"}]},
+            {"id": "b", "type": "location", "children": children},
+        ]
+    )
+    client.all_locations = [{"id": "a", "name": "A"}, {"id": "b", "name": "B"}]
+    client.item_pages = [
+        [{"id": "box", "parent": {"id": "a"}, "quantity": 1}],
+        [{"id": child["id"], "parent": {"id": "box"}, "quantity": 2} for child in children],
+    ]
+    original = client.get_location_tree
+
+    async def tree(*args, **kwargs):
+        if moved:
+            client.item_pages[1][0] = {**client.item_pages[1][0], "parent": {"id": "b"}}
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(client, "get_location_tree", tree)
+    with _http_client(client) as http:
+        response = http.get("/locations/tree?include_item_totals=true")
+    assert client.requested_item_pages == [1, 2, 1, 2]
+    if moved:
+        assert response.status_code == 503
+    else:
+        assert [row["totalItemQuantity"] for row in response.json()] == [1, 42]
