@@ -25,7 +25,14 @@ from homebox_companion.core.persistent_settings import (
     load_settings,
     mutate_settings,
 )
-from homebox_companion.core.profile_credentials import KEYLESS, credentials, destination, environment, literal
+from homebox_companion.core.profile_credentials import (
+    KEYLESS,
+    credentials,
+    destination,
+    environment,
+    literal,
+    primary_credentials,
+)
 
 from ..dependencies import require_auth
 
@@ -199,12 +206,13 @@ def _find_profile(settings: PersistentSettings, name: str) -> tuple[int, ModelPr
 
 
 def _inherited(settings: PersistentSettings, profile: ModelProfile) -> tuple[str | None, str]:
-    key, origin = environment()
-    if profile.status == ProfileStatus.FALLBACK and not profile.api_key and not profile.key_cleared:
+    if profile.api_key or profile.key_cleared:
+        return None, ""
+    if profile.status == ProfileStatus.FALLBACK:
         primary = next((p for p in settings.llm_profiles if p.status == ProfileStatus.PRIMARY), None)
         if primary:
-            key, origin = credentials(primary, key, origin)
-    return key, origin
+            return primary_credentials(primary)
+    return environment()
 
 
 def _resolve(settings: PersistentSettings, profile: ModelProfile) -> str:
@@ -289,10 +297,8 @@ def _mutate_profiles(mutate: Callable[[PersistentSettings], None]) -> Persistent
             for p in settings.llm_profiles:
                 if p.status != ProfileStatus.OFF:
                     try:
-                        destination(p.model, p.api_base)
+                        _resolve(settings, p)
                     except ValueError:
-                        blocked[id(p)] = p.status
-                    if p.key_origin == UNVERIFIED_ORIGIN:
                         blocked[id(p)] = p.status
                 if not p.api_key and not p.key_cleared:
                     try:
@@ -305,9 +311,14 @@ def _mutate_profiles(mutate: Callable[[PersistentSettings], None]) -> Persistent
                 # Saving a repair must not require repairing a second profile
                 # in the same request. Edited profiles are copies. Never exempt
                 # new objects or promotions, and keep dispatch checks intact.
-                if p.status == ProfileStatus.OFF or blocked.get(id(p)) == p.status:
+                if p.status == ProfileStatus.OFF:
                     continue
-                key = _resolve(settings, p)
+                try:
+                    key = _resolve(settings, p)
+                except ValueError:
+                    if blocked.get(id(p)) == p.status:
+                        continue
+                    raise
                 if id(p) in inherited and key != KEYLESS:
                     origin = _inherited(settings, p)[1]
                     if inherited[id(p)] != (p.status, origin) and origin != destination(p.model, p.api_base):

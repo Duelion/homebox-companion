@@ -489,3 +489,39 @@ async def test_repair_invalid_primary_and_fallback_in_stages(profile_store):
         completion.assert_not_called()
         assert (await client.put(path + "backup", json=repair)).status_code == 200
         assert all(not p["invalid_destination"] for p in (await client.get(path[:-1])).json()["profiles"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("replacement", ["fresh-key", ""])
+async def test_independent_profile_ignores_unused_invalid_environment(profile_store, monkeypatch, replacement):
+    store, _, completion = profile_store
+    monkeypatch.setattr(config.settings, "llm_api_base", "https://legacy.test/?version=1")
+    monkeypatch.setattr(llm_utils, "get_primary_profile", lambda: store.llm_profiles[0])
+    path = "/api/llm/profiles/primary"
+    async with security_client() as (client, _, _):
+        assert (await client.put(path, json={"api_key": replacement})).status_code == 200
+        assert (await client.post(path + "/test", json={})).status_code == 200
+        resolved = llm_utils.resolve_llm_credentials()
+        assert resolved.api_key == completion.call_args.kwargs["api_key"] == (replacement or llm_profiles.KEYLESS)
+        assert (await client.put(path, json={"inherit_key": True})).status_code == 400
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("problem", ["key", "options"])
+@pytest.mark.parametrize("first,second", [("primary", "backup"), ("backup", "primary")])
+async def test_repair_two_blocked_profiles_without_enabling_the_other(profile_store, problem, first, second):
+    store, _, completion = profile_store
+    store.llm_profiles.append(ModelProfile(name="backup", model="gpt-5-nano", status=ProfileStatus.FALLBACK))
+    for profile in store.llm_profiles:
+        profile.model = "gpt-5-nano"
+        profile.api_key = SecretStr("invalid " if problem == "key" else "saved")
+        if problem == "options":
+            profile.reasoning_effort = "none"
+    path = "/api/llm/profiles/"
+    repair = {"api_key": "replacement", "reasoning_effort": ""}
+    async with security_client() as (client, _, _):
+        assert (await client.put(path + first, json=repair)).status_code == 200
+        assert (await client.post(path + second + "/test", json={})).status_code == 400
+        completion.assert_not_called()
+        assert (await client.put(path + second, json=repair)).status_code == 200
+        assert (await client.post(path + second + "/test", json={})).status_code == 200

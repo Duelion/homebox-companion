@@ -98,3 +98,10 @@ def credentials(
 def environment() -> tuple[str, str]:
     env = config.settings
     return env.effective_llm_api_key, destination(env.effective_llm_model, env.llm_api_base)
+
+
+def primary_credentials(profile: ModelProfile) -> tuple[str, str]:
+    """Only consult the environment when this profile inherits a key."""
+    if profile.api_key or profile.key_cleared:
+        return credentials(profile)
+    return credentials(profile, *environment())

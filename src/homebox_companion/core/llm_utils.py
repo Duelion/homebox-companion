@@ -17,7 +17,7 @@ from typing import Any
 from . import config
 from .inference import inference_options
 from .persistent_settings import ModelProfile, get_primary_profile
-from .profile_credentials import credentials, environment
+from .profile_credentials import environment, primary_credentials
 
 
 @dataclass
@@ -65,8 +65,8 @@ def profile_options(profile: ModelProfile) -> dict[str, Any]:
 
 def resolve_llm_credentials() -> LLMCredentials:
     primary = get_primary_profile()
-    key, origin = environment()
     if primary:
-        key, origin = credentials(primary, key, origin)
+        key, origin = primary_credentials(primary)
         return LLMCredentials(primary.model, key, primary.api_base, primary.name, origin, profile_options(primary))
+    key, origin = environment()
     return LLMCredentials(config.settings.effective_llm_model, key, config.settings.llm_api_base, None, origin)
