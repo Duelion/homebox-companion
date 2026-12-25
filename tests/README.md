@@ -118,10 +118,10 @@ contracts, runs without a browser or build:
 npm run test:unit
 ```
 
-The browser `styling-contracts.spec.ts` also checks computed Tailwind utility
-values and saves diagnostic review screenshots. They are separate from the
-visual snapshot tests, whose canonical baselines use Linux Chromium. Update
-those baselines only on that platform after reviewing the rendered change.
+Unit tests check canvas palette synchronization and photo cache invalidation.
+Playwright checks compiled animation timing and review overflow on desktop and
+mobile. Visual snapshots use Linux Chromium. Update those baselines only on
+that platform after reviewing the rendered change.
 
 `frontend/playwright.config.ts` starts the preview server on
 `127.0.0.1:4173` with a strict port and does not build. Its `browser-test` mode

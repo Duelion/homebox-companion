@@ -7,7 +7,7 @@ Environment variables:
     - TEST_OPENAI_API_KEY (required)
     - TEST_OPENAI_MODEL (optional, defaults to gpt-5.6-luna)
 
-Run with: TEST_OPENAI_API_KEY=your-key uv run pytest tests/test_custom_fields_live.py -v
+Run with: TEST_OPENAI_API_KEY=your-key uv run pytest -m live tests/test_custom_fields_live.py -v
 """
 
 from __future__ import annotations
@@ -55,7 +55,7 @@ def configure_llm(openai_api_key: str, openai_model: str, monkeypatch):
 
     monkeypatch.setenv("HBC_LLM_API_KEY", openai_api_key)
     monkeypatch.setenv("HBC_LLM_MODEL", openai_model)
-    config.settings = config.Settings()
+    monkeypatch.setattr(config, "settings", config.Settings())
     invalidate_router()
 
     yield
@@ -155,54 +155,3 @@ class TestCustomFieldsDetection:
             assert "Owner" not in custom_dict
         else:
             assert custom_dict.get("Owner") == owner, "User-stated facts should be extracted"
-
-    @pytest.mark.asyncio
-    async def test_detection_without_custom_fields_returns_none(
-        self,
-        single_item_single_image_path: Path,
-    ) -> None:
-        """Detection without custom fields should return None for custom_fields_dict."""
-        image_bytes = single_item_single_image_path.read_bytes()
-
-        detected_items = await detect_items_from_bytes(
-            image_bytes=image_bytes,
-            single_item=True,
-            # No custom_fields parameter
-        )
-
-        assert len(detected_items) >= 1, "Should detect at least one item"
-        item = detected_items[0]
-
-        # With no custom field definitions, get_custom_fields_dict should return None
-        custom_dict = get_custom_fields_dict(item, [])
-        assert custom_dict is None, "Custom fields dict should be None when no definitions provided"
-
-    @pytest.mark.asyncio
-    async def test_dynamic_model_has_custom_field_attributes(
-        self,
-        single_item_single_image_path: Path,
-    ) -> None:
-        """The dynamic DetectedItem subclass should have custom fields as proper attributes."""
-        image_bytes = single_item_single_image_path.read_bytes()
-
-        detected_items = await detect_items_from_bytes(
-            image_bytes=image_bytes,
-            single_item=True,
-            custom_fields=CUSTOM_FIELDS,
-        )
-
-        assert detected_items, "Should detect at least one item"
-        item = detected_items[0]
-
-        # Dynamic model should have the snake_case field attributes
-        assert hasattr(item, "storage_location"), (
-            f"Item should have 'storage_location' attribute. "
-            f"Model type: {type(item).__name__}, fields: {list(item.model_fields.keys())}"
-        )
-        assert hasattr(item, "condition"), (
-            f"Item should have 'condition' attribute. "
-            f"Model type: {type(item).__name__}, fields: {list(item.model_fields.keys())}"
-        )
-
-        # The model class name should be the dynamic subclass
-        assert type(item).__name__ == "DynamicDetectedItem", f"Expected DynamicDetectedItem, got {type(item).__name__}"

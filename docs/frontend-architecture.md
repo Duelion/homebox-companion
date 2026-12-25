@@ -100,15 +100,14 @@ delay. Radius utilities follow the theme values: for example `rounded-xs` is
 token is 0.875rem).
 
 Canvas drawing colors live in `frontend/src/lib/utils/canvas-colors.ts` and
-mirror the CSS values used by canvas operations. The browser
-`design-tokens.spec.ts` checks their synchronization with `app.css`; keep them
-synchronized when changing the theme.
+mirror the CSS values used by canvas operations. The unit test
+`canvas-colors.test.js` checks that the palette stays in sync with `app.css`.
 
 ## Checks
 
 `npm run lint` includes a local ESLint rule that flags discouraged utility
 classes in Svelte markup and class-building expressions. Its rule behavior is
 covered by `npm run test:unit`. The browser `styling-contracts.spec.ts` checks
-computed utility behavior and captures diagnostic review screenshots. See
+compiled animation timing. Review flows check for horizontal overflow. See
 [tests/README.md](../tests/README.md) for commands and canonical Linux Chromium
 visual snapshot guidance.

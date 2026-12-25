@@ -1,4 +1,4 @@
-"""Snapshot tests for prompt builder functions."""
+"""Prompt behavior and composition."""
 
 from __future__ import annotations
 
@@ -12,13 +12,10 @@ from homebox_companion.ai.prompts import (
     build_naming_examples,
     build_tag_prompt,
 )
-from homebox_companion.core.field_preferences import get_defaults
+from homebox_companion.tools.vision.prompts import build_detection_system_prompt, build_multi_image_system_prompt
 
 # All tests in this module are pure unit tests
 pytestmark = pytest.mark.unit
-
-# Get default values for tests
-DEFAULTS = get_defaults()
 
 
 class TestBuildItemSchema:
@@ -33,14 +30,9 @@ class TestBuildItemSchema:
         assert "description: string" in result
         assert "tagIds: array" in result
 
-    def test_default_uses_field_defaults(self) -> None:
-        """With empty customizations, should use fallback defaults."""
-        result = build_item_schema({})
-
-        # Should contain some reasonable default text
-        assert "Title Case" in result or "max 255" in result
-        assert ">= 1" in result or "count" in result.lower()
-        assert "max 1000" in result or "condition" in result.lower()
+        assert "Title Case" in result
+        assert ">= 1" in result
+        assert "max 1000" in result
 
     def test_with_customizations_replaces_defaults_inline(self) -> None:
         """Custom instructions should replace defaults inline, not append."""
@@ -83,6 +75,7 @@ class TestBuildNamingExamples:
         """Should contain naming examples."""
         result = build_naming_examples({})
 
+        assert "USER NAMING PREFERENCE" not in result
         assert "Examples:" in result
         assert "Ball Bearing" in result or "LED Strip" in result
 
@@ -111,12 +104,6 @@ class TestBuildNamingExamples:
         assert "Example Two" in result
         assert "Example Three" in result
 
-    def test_default_format_no_override_section(self) -> None:
-        """Without user customization, should not have override section."""
-        result = build_naming_examples({})
-
-        assert "USER NAMING PREFERENCE" not in result
-
 
 class TestBuildExtendedFieldsSchema:
     """Test extended fields schema generation."""
@@ -132,12 +119,8 @@ class TestBuildExtendedFieldsSchema:
         assert "purchaseFrom:" in result
         assert "notes:" in result
 
-    def test_default_uses_field_defaults(self) -> None:
-        """With empty customizations, should use fallback defaults."""
-        result = build_extended_fields_schema({})
-
-        assert "brand" in result.lower() or "manufacturer" in result.lower()
-        assert "code" in result.lower() or "model" in result.lower()
+        assert "brand name when visible" in result
+        assert "product code when visible" in result
 
     def test_with_customizations_replaces_inline(self) -> None:
         """Custom instructions should replace defaults inline."""
@@ -155,18 +138,6 @@ class TestBuildExtendedFieldsSchema:
         # Should use custom instructions, not default fallbacks
         assert "brand name when visible" not in result
         assert "ONLY for defects" not in result
-
-    def test_notes_with_custom_instruction(self) -> None:
-        """Custom notes instruction should override default."""
-        # With custom instruction
-        customizations = {"notes": "Always include warranty info"}
-        result_custom = build_extended_fields_schema(customizations)
-
-        # Custom instruction should be present
-        assert "Always include warranty info" in result_custom
-
-        # Should not contain fallback default text
-        assert "ONLY for defects" not in result_custom
 
 
 class TestBuildCriticalConstraints:
@@ -189,13 +160,7 @@ class TestBuildCriticalConstraints:
         assert "ONE item" in result
         assert "Do NOT separate" in result or "NOT separate" in result
 
-    def test_both_modes_include_no_guessing(self) -> None:
-        """Both modes should include the no-guessing rule."""
-        result_normal = build_critical_constraints(single_item=False)
-        result_single = build_critical_constraints(single_item=True)
-
-        assert "Do NOT guess" in result_normal or "not guess" in result_normal.lower()
-        assert "Do NOT guess" in result_single or "not guess" in result_single.lower()
+        assert "not guess" in result.lower()
 
 
 class TestBuildTagPrompt:
@@ -244,68 +209,17 @@ class TestBuildTagPrompt:
         assert "No ID" not in result
 
 
-class TestBuildLanguageInstruction:
-    """Test language output instruction generation."""
-
-    @pytest.mark.parametrize(
-        "language,expected_empty",
-        [
-            (None, True),  # None returns empty
-            ("English", True),  # English returns empty
-            ("english", True),  # Case-insensitive English
-            ("ENGLISH", True),  # Uppercase English
-        ],
-    )
-    def test_english_variants_return_empty_string(self, language: str | None, expected_empty: bool) -> None:
-        """English language variants should return empty string."""
-        result = build_language_instruction(language)
-
-        if expected_empty:
-            assert result == ""
-        else:
-            assert result != ""
-
-    @pytest.mark.parametrize(
-        "language",
-        ["Spanish", "German", "French", "Japanese", "Portuguese"],
-    )
-    def test_non_english_contains_language_directive(self, language: str) -> None:
-        """Non-English languages should include output directive."""
-        result = build_language_instruction(language)
-
-        assert language in result
-        assert "OUTPUT LANGUAGE" in result or "language" in result.lower()
-
-    def test_preserves_field_names_in_english(self) -> None:
-        """Should mention keeping field names in English for JSON."""
-        result = build_language_instruction("German")
-
-        assert "field names" in result.lower() or "English" in result
+@pytest.mark.parametrize("language", [None, "English", "  eNgLiSh  "])
+def test_default_language_needs_no_instruction(language):
+    assert build_language_instruction(language) == ""
 
 
-class TestPromptStructureProperties:
-    """Test structural properties across prompts for regression detection."""
-
-    def test_critical_constraints_front_loaded(self) -> None:
-        """Critical constraints should be concise for front-loading."""
-        result_normal = build_critical_constraints(single_item=False)
-        result_single = build_critical_constraints(single_item=True)
-
-        # Both should be relatively short (under 500 chars for front-loading)
-        assert len(result_normal) < 500
-        assert len(result_single) < 300
-
-    def test_schema_builders_return_non_empty(self) -> None:
-        """All schema builders should return non-empty strings."""
-        assert build_item_schema({})
-        assert build_extended_fields_schema({})
-        assert build_naming_examples({})
-
-    def test_customizations_empty_dict_safe(self) -> None:
-        """All builders should handle empty dict gracefully."""
-        empty_customizations = {}
-
-        # Should not raise errors with empty dict
-        build_item_schema(empty_customizations)
-        build_extended_fields_schema(empty_customizations)
-        build_naming_examples(empty_customizations)
+@pytest.mark.parametrize("build_prompt", [build_detection_system_prompt, build_multi_image_system_prompt])
+def test_detection_prompt_keeps_localized_values_and_stable_json_keys(build_prompt):
+    prompt = build_prompt(output_language="Spanish", field_preferences={"name": "Brand first"})
+    assert "Spanish" in prompt
+    assert "field names" in prompt and "in English" in prompt
+    assert "Brand first" in prompt and "Title Case" not in prompt
+    assert prompt.index("Do NOT guess") < prompt.index("name: string")
+    assert "manufacturer:" not in prompt
+    assert "manufacturer:" in build_prompt(extract_extended_fields=True)

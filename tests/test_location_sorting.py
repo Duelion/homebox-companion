@@ -50,10 +50,6 @@ def test_natural_sort_key(names: list[str], expected: list[str]) -> None:
 
 
 class TestSortTreeNaturally:
-    def test_sorts_top_level_nodes(self) -> None:
-        tree = [{"name": "10"}, {"name": "2"}, {"name": "1"}]
-        assert _names(sort_tree_naturally(tree)) == ["1", "2", "10"]
-
     def test_sorts_nested_children_recursively(self) -> None:
         tree = [
             {
@@ -69,18 +65,17 @@ class TestSortTreeNaturally:
         assert _names(result[0]["children"][1]["children"]) == ["2", "11"]
 
     def test_handles_missing_or_null_names(self) -> None:
-        tree = [{"name": None}, {"id": "no-name"}, {"name": "A"}]
-        result = sort_tree_naturally(tree)
-        assert len(result) == 3
+        tree = [{"name": "A"}, {"name": None}, {"id": "no-name"}]
+        assert sort_tree_naturally(tree) == [{"name": None}, {"id": "no-name"}, {"name": "A"}]
 
     def test_empty_tree(self) -> None:
         assert sort_tree_naturally([]) == []
 
     def test_preserves_node_data(self) -> None:
-        tree = [{"name": "2", "id": "b", "type": "item"}, {"name": "1", "id": "a", "type": "location"}]
+        tree = [{"name": "10", "id": "b", "type": "item"}, {"name": "2", "id": "a", "type": "location"}]
         result = sort_tree_naturally(tree)
-        assert result[0] == {"name": "1", "id": "a", "type": "location"}
-        assert result[1] == {"name": "2", "id": "b", "type": "item"}
+        assert result[0] == {"name": "2", "id": "a", "type": "location"}
+        assert result[1] == {"name": "10", "id": "b", "type": "item"}
 
     def test_does_not_mutate_input(self) -> None:
         tree = [{"name": "10", "children": [{"name": "2"}, {"name": "1"}]}]

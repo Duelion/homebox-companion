@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from homebox_companion.tools.vision.models import DetectedItem
+from homebox_companion.core.persistent_settings import CustomFieldDefinition
+from homebox_companion.tools.vision.models import DetectedItem, get_custom_fields_dict, get_items_adapter
 
 # All tests in this module are pure unit tests
 pytestmark = pytest.mark.unit
@@ -103,12 +104,15 @@ class TestPydanticValidation:
         with pytest.raises(ValueError):
             DetectedItem(name="Item", quantity=1, purchase_price=-0.01)
 
-    def test_accepts_valid_item(self) -> None:
-        """Valid item should be accepted."""
-        item = DetectedItem(
-            name="Valid Item",
-            quantity=1,
-            description="A valid description",
-        )
-        assert item.name == "Valid Item"
-        assert item.quantity == 1
+
+def test_custom_fields_map_provider_keys_to_display_names_only_when_configured():
+    fields = [
+        CustomFieldDefinition(name="Storage Location", ai_instruction="Suggest storage"),
+        CustomFieldDefinition(name="Condition", ai_instruction="Assess wear"),
+    ]
+    payload = [{"name": "Lamp", "quantity": 1, "storageLocation": "Shelf", "condition": "Good"}]
+    (item,) = get_items_adapter(fields).validate_python(payload)
+    assert get_custom_fields_dict(item, fields) == {"Storage Location": "Shelf", "Condition": "Good"}
+    assert get_custom_fields_dict(item, []) is None
+    (plain,) = get_items_adapter([]).validate_python([{"name": "Lamp", "quantity": 1}])
+    assert get_custom_fields_dict(plain, []) is None

@@ -1,7 +1,7 @@
 /**
  * Canvas drawing color constants synchronized with the Tailwind design system.
  *
- * app.css is the source of truth. tests/browser/design-tokens.spec.ts checks
+ * app.css is the source of truth. tests/unit/canvas-colors.test.js checks
  * these values and their alpha variants so token changes cannot silently drift.
  * Constants avoid DOM reads during module loading and remain usable during export.
  */

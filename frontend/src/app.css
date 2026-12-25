@@ -1,7 +1,7 @@
 @import 'tailwindcss' source(none);
 @source './';
 
-/* Keep these values aligned with CANVAS_COLORS; tests/browser/design-tokens.spec.ts checks the sync. */
+/* Keep these values aligned with CANVAS_COLORS; tests/unit/canvas-colors.test.js checks the sync. */
 @theme {
 	--color-primary-50: #eef2ff;
 	--color-primary-100: #e0e7ff;
