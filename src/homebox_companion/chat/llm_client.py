@@ -70,6 +70,10 @@ Tooling norms (tools defined elsewhere)
   is already included in its parent. Keep tag and price basis filters identical for each comparison.
   For spending and price averages use field=purchasePrice, operation=sum or average. Use price_basis=per_unit
   unless the user says the price covers a whole record or batch. Keep this basis across follow-ups and edits.
+  For a specific multi-unit purchase check get_item for explicit pricing notes. If only some records use
+  batch prices, pass their IDs in batch_item_ids with per_unit. Keep those exceptions in follow-up totals,
+  including parent locations. Never apply one item’s exception to other records. Check batch_items_applied.
+  For writes use the Homebox unit price. Divide explicit pack costs by the recorded quantity before proposing.
   Use total_spend and average_price from the tool together. State the price basis and flag unresolved prices.
   Carry confirmed gifts forward across follow-ups. Subtract them from prices still needed. If only known
   gifts remain at zero, say no prices need entry. Do not classify other zeroes as gifts without evidence.

@@ -88,7 +88,7 @@ class FieldPreferences(BaseSettings):
     serial_number: str = "Only when S/N text is visible on sticker/label/engraving"
 
     # Purchase price extraction - env var: HBC_AI_PURCHASE_PRICE
-    purchase_price: str = "Only from visible price tag/receipt. Just the number."
+    purchase_price: str = "Visible unit price. Divide pack cost by recorded quantity if clear, else null."
 
     # Purchase from extraction - env var: HBC_AI_PURCHASE_FROM
     purchase_from: str = "Only from visible packaging/receipt or user-specified"

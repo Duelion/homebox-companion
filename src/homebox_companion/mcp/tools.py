@@ -707,12 +707,23 @@ class GetInventoryStatisticsTool:
             default="per_unit",
             description="Use per_unit for spending and per_record for whole batch prices.",
         )
+        batch_item_ids: list[str] = Field(
+            default_factory=list,
+            max_length=100,
+            description="IDs of records priced per batch in a per-unit sum or average. All others stay per unit.",
+        )
         unpriced_limit: int | None = Field(default=None, ge=0)
         include_priced_items: bool = False
         list_limit: int = Field(default=0, ge=0)
 
         @model_validator(mode="after")
         def validate_scope(self):
+            if self.batch_item_ids and (
+                self.price_basis != "per_unit"
+                or self.field != "purchasePrice"
+                or self.operation not in {"sum", "average"}
+            ):
+                raise ValueError("Batch exceptions require a per-unit purchase price sum or average")
             if self.location_id is not None and not self.location_id.strip():
                 raise ValueError("Provide a location ID or omit the filter")
             if self.tag_name is not None and self.tag_names is not None:
@@ -962,9 +973,18 @@ class GetInventoryStatisticsTool:
                     data["priced_items_truncated"] = len(data["priced_items"]) < len(present)
             if params.operation in {"sum", "average"}:
                 weighted = field == "purchasePrice" and params.price_basis == "per_unit"
+                exceptions = set(params.batch_item_ids)
                 weights = [cls._units(r) if weighted else Decimal(1) for r in present]
                 denominator = sum(weights, Decimal(0))
-                total = sum((v * w for v, w in zip(values, weights, strict=True)), Decimal(0))
+                if exceptions:
+                    data["batch_items_applied"] = [r["id"] for r in present if r["id"] in exceptions]
+                total = sum(
+                    (
+                        v if w and r["id"] in exceptions else v * w
+                        for r, v, w in zip(present, values, weights, strict=True)
+                    ),
+                    Decimal(0),
+                )
                 average = float(total / denominator) if denominator else None
                 data.update(
                     denominator=float(denominator),
@@ -1122,7 +1142,7 @@ class UpdateItemTool:
         )
         quantity: int | None = Field(default=None, ge=1, description="Optional new quantity")
         purchase_price: float | None = Field(
-            default=None, ge=0, alias="purchasePrice", description="Optional new purchase price"
+            default=None, ge=0, alias="purchasePrice", description="Purchase price per individual inventory unit"
         )
         tag_ids: list[str] | None = Field(
             default=None,

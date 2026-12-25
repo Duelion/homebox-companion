@@ -954,3 +954,21 @@ async def test_tag_union_weights_each_shared_item_once_and_rejects_quantity_chan
     jazz[0] = dict(jazz[0], quantity=99)
     assert not (await tool.execute(mock_client, "token", params)).success
     mock_client.get_item.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_mixed_pack_and_unit_costs_preserve_other_multipliers(mock_client):
+    rows = [
+        {"id": name, "name": name, "quantity": qty, "purchasePrice": price}
+        for name, qty, price in [("hinges", 10, 12.5), ("sleeves", 7, 2), ("vinyl", 2, 12.5), ("unknown", 1, 0)]
+    ]
+    mock_client.list_items.return_value = {"items": rows, "total": len(rows)}
+    tool = GetInventoryStatisticsTool()
+    result = await tool.execute(
+        mock_client, "token", tool.Params(operation="sum", batch_item_ids=["hinges", "outside"])
+    )
+    assert result.data["total_spend"] == 51.5
+    assert result.data["average_price"] == pytest.approx(51.5 / 19)
+    assert result.data["batch_items_applied"] == ["hinges"]
+    with pytest.raises(ValueError):
+        tool.Params(operation="sum", price_basis="per_record", batch_item_ids=["hinges"])

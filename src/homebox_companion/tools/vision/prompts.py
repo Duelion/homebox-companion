@@ -294,7 +294,10 @@ def build_analysis_system_prompt(
     serial_instr = field_preferences.get("serial_number", "S/N when visible")
     model_instr = field_preferences.get("model_number", "product code when visible")
     mfr_instr = field_preferences.get("manufacturer", "brand name when visible")
-    price_instr = field_preferences.get("purchase_price", "price from tag, just the number")
+    price_instr = field_preferences.get(
+        "purchase_price",
+        "Visible unit price. Divide pack cost by recorded quantity if clear, else null.",
+    )
     notes_instr = field_preferences.get("notes", "ONLY for defects/damage")
 
     return (
