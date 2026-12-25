@@ -175,5 +175,37 @@ test('a busy chat response preserves pending approvals and accepted history', as
 	await expect(page.locator('.chat-bubble').filter({ hasText: 'Try another message' })).toHaveCount(
 		0
 	);
-	await expect(page.getByText('(superseded)', { exact: false })).toHaveCount(0);
+	await expect(page.getByText('Change dismissed', { exact: false })).toHaveCount(0);
+});
+
+test('stopping a partial reply keeps the text and marks it stopped', async ({ page }) => {
+	await page.addInitScript(() => {
+		const original = window.fetch;
+		window.fetch = async (input, init) => {
+			if (String(input).endsWith('/api/chat/messages')) {
+				return new Response(
+					new ReadableStream({
+						start(controller) {
+							controller.enqueue(
+								new TextEncoder().encode('event: text\ndata: {"content":"Partial answer"}\n\n')
+							);
+							init?.signal?.addEventListener('abort', () =>
+								controller.error(new DOMException('Aborted', 'AbortError'))
+							);
+						},
+					}),
+					{ headers: { 'Content-Type': 'text/event-stream' } }
+				);
+			}
+			return original(input, init);
+		};
+	});
+	await page.goto('/chat');
+	await page.getByLabel('Chat message input').fill('Tell me everything');
+	await page.getByRole('button', { name: 'Send message' }).click();
+	await expect(page.getByText('Partial answer')).toBeVisible();
+	await page.getByRole('button', { name: 'Stop generating' }).click();
+	await expect(page.getByText('Response stopped.')).toBeVisible();
+	await expect(page.getByText('Partial answer')).toBeVisible();
+	await expect(page.getByLabel('Chat message input')).toBeEditable();
 });

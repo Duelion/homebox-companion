@@ -294,12 +294,10 @@
 	0%,
 	100% {
 		box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-warning-500) 40%, transparent);
-		transform: scale(1);
 		border-color: color-mix(in srgb, var(--color-warning-500) 40%, transparent);
 	}
 	50% {
 		box-shadow: 0 0 8px 4px color-mix(in srgb, var(--color-warning-500) 25%, transparent);
-		transform: scale(1.02);
 		border-color: color-mix(in srgb, var(--color-warning-500) 80%, transparent);
 	}
 }

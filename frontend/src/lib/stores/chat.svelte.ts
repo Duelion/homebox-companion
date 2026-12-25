@@ -670,9 +670,7 @@ class ChatStore {
 					success: false,
 					rejected: true,
 				} as ExecutedAction,
-				text: entityName
-					? `⊘ ${approval.tool_name}: ${entityName} (superseded)`
-					: `⊘ ${approval.tool_name} (superseded)`,
+				text: entityName ? `Change dismissed · ${entityName}` : 'Change dismissed',
 			};
 		});
 
@@ -751,6 +749,8 @@ class ChatStore {
 		}
 
 		this.cleanupPendingTools('Cancelled');
+		const message = this._messages.find((m) => m.id === this.streamingMessageId);
+		if (message) this.appendContent((message.content ? '\n\n' : '') + 'Response stopped.');
 		this.handleComplete();
 	}
 
@@ -862,9 +862,7 @@ class ChatStore {
 						success: false,
 						rejected: true,
 					} as ExecutedAction,
-					text: entityName
-						? `⊘ ${approval.tool_name}: ${entityName} (expired)`
-						: `⊘ ${approval.tool_name} (expired)`,
+					text: entityName ? `Approval expired · ${entityName}` : 'Approval expired',
 				};
 			});
 
@@ -1051,7 +1049,7 @@ class ChatStore {
 			}
 
 			// Generate rejection confirmation text (similar to approved actions)
-			const rejectionText = entityName ? `⊘ ${toolName}: ${entityName}` : `⊘ ${toolName}`;
+			const rejectionText = entityName ? `Change rejected · ${entityName}` : 'Change rejected';
 
 			this._messages = this._messages.map((msg, idx) => {
 				if (idx !== lastAssistantIndex) return msg;

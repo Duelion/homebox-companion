@@ -71,7 +71,7 @@ test('rejecting a proposed item leaves it uncreated', async ({ page, api }) => {
 	await page.getByRole('button', { name: 'Reject', exact: true }).click();
 
 	await expect(
-		page.getByRole('paragraph').filter({ hasText: '\u2298 create_item: Backup Battery' })
+		page.getByRole('paragraph').filter({ hasText: 'Change rejected · Backup Battery' })
 	).toBeVisible();
 	expect(rejectedItems).toEqual(['Backup Battery']);
 	expect(createdItems).toEqual([]);
@@ -233,4 +233,29 @@ test('price stays visible and edits survive collapse before approval @cross-brow
 	await expect(page.getByText('Purchase price 18.94')).toBeVisible();
 	await expect(page.getByText('Unrelated private notes')).toHaveCount(0);
 	expect(submitted).toEqual({ parameters: { quantity: 7, purchase_price: 18.95 } });
+});
+
+test('opening an older proposal immediately shows its remaining time', async ({ page, api }) => {
+	const start = new Date('2026-12-01T00:00:00Z');
+	await page.clock.setFixedTime(start);
+	const approval = {
+		...proposedCreate('timed', 'Lamp'),
+		expires_at: new Date(start.getTime() + 300000).toISOString(),
+	};
+	api.on('POST', '/api/chat/messages', () =>
+		sse([
+			{ event: 'approval_required', data: approval },
+			{ event: 'done', data: {} },
+		])
+	);
+	await page.goto('/chat');
+	await page.getByLabel('Chat message input').fill('Add Lamp');
+	await page.getByRole('button', { name: 'Send message' }).click();
+	const badge = page.getByRole('button', { name: '1 action requires approval' });
+	await expect(badge).toBeVisible();
+	await page.clock.setFixedTime(new Date(start.getTime() + 90000));
+	await badge.click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog).toBeVisible();
+	expect(await dialog.innerText()).toContain('Expires in 210s');
 });

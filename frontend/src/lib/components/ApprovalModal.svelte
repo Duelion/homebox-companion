@@ -73,6 +73,7 @@
 	$effect(() => {
 		if (!open || approvals.length === 0) return;
 
+		now = Date.now();
 		const interval = setInterval(() => {
 			now = Date.now();
 		}, 1000);
@@ -107,7 +108,7 @@
 
 	const countdownSeconds = $derived.by(() => {
 		if (!earliestExpiry) return null;
-		return Math.max(0, Math.floor((earliestExpiry - now) / 1000));
+		return Math.max(0, Math.ceil((earliestExpiry - now) / 1000));
 	});
 
 	function addProcessingId(id: string) {
