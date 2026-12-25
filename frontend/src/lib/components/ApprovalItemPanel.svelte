@@ -361,6 +361,43 @@
 		return Object.keys(mods).length > 0 ? mods : undefined;
 	}
 
+	const proposedFields = $derived.by(() => {
+		if (actionType === 'delete') return [];
+		const edits = initializedForApprovalId === approval.id ? getModifiedParams() : undefined;
+		const params = { ...approval.parameters, ...edits };
+		const target =
+			entityType === 'tag' ? 'tag_id' : entityType === 'location' ? 'location_id' : 'item_id';
+		return Object.entries(params).flatMap(([key, value]) => {
+			if (
+				key === target ||
+				key === 'purchase_price' ||
+				(value == null && !(edits && Object.hasOwn(edits, key))) ||
+				(key.startsWith('clear_') && !value)
+			)
+				return [];
+			const label = key.replace(/_ids?$/, '').replaceAll('_', ' ');
+			const display = Array.isArray(value)
+				? value.join(', ') || 'None'
+				: value === true
+					? 'Yes'
+					: value === false
+						? 'No'
+						: String(value ?? '') || 'Clear';
+			return [
+				{
+					key,
+					label: label.charAt(0).toUpperCase() + label.slice(1),
+					display,
+					edited: !!edits && Object.hasOwn(edits, key),
+				},
+			];
+		});
+	});
+	const invalidQuantity = $derived(
+		(approval.parameters.quantity != null || (actionType === 'create' && entityType === 'item')) &&
+			initializedForApprovalId === approval.id &&
+			(!Number.isInteger(editedQuantity) || editedQuantity < 1)
+	);
 	const proposedPrice = $derived(
 		initializedForApprovalId === approval.id ? editedPurchasePrice : originalPurchasePrice
 	);
@@ -374,7 +411,7 @@
 	$effect(() => {
 		if (onParamsChange && initializedForApprovalId === approval.id) {
 			const currentMods = getModifiedParams();
-			onParamsChange(approval.id, currentMods, !invalidPrice);
+			onParamsChange(approval.id, currentMods, !invalidPrice && !invalidQuantity);
 		}
 	});
 
@@ -445,11 +482,22 @@
 					{actionDescription}
 				</span>
 			</p>
+			{#each proposedFields as field (field.key)}
+				<p class="mt-1 text-body-sm wrap-anywhere text-neutral-200">
+					<span class="text-neutral-400">{field.label}{field.edited ? ' (edited)' : ''}</span>
+					{field.display}
+				</p>
+			{/each}
+			{#if invalidQuantity}<p role="alert" class="text-caption text-error-300">
+					Enter a whole quantity of 1 or more.
+				</p>{/if}
 			{#if invalidPrice}
 				<p role="alert" class="mt-1 text-caption text-error-300">Enter a price of zero or more.</p>
 			{:else if proposedPrice != null}
 				<p class="mt-1 text-caption text-neutral-400">
-					{proposedPrice === originalPurchasePrice ? 'Purchase price' : 'Edited price'}
+					{proposedPrice === originalPurchasePrice
+						? 'Purchase price per unit'
+						: 'Edited price per unit'}
 					<strong class="block text-body-sm wrap-anywhere text-neutral-100 tabular-nums">
 						{proposedPrice.toLocaleString(undefined, {
 							minimumFractionDigits: 2,
@@ -503,7 +551,7 @@
 				class="flex min-h-touch min-w-touch items-center justify-center rounded-lg border transition-all disabled:opacity-50 {hasModifications
 					? 'border-primary-500/50 bg-primary-500/20 text-primary-400 shadow-primary-glow-sm hover:border-primary-400 hover:bg-primary-500/30 hover:text-primary-300'
 					: 'border-neutral-700 bg-neutral-800 text-neutral-400 hover:border-success-500/50 hover:bg-success-500/10 hover:text-success-500'}"
-				disabled={isProcessing || approval.is_expired || invalidPrice}
+				disabled={isProcessing || approval.is_expired || invalidPrice || invalidQuantity}
 				onclick={handleApprove}
 				aria-label={hasModifications ? 'Approve with your changes' : 'Approve'}
 				title={hasModifications ? 'Apply your edits and approve' : 'Approve action'}

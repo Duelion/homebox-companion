@@ -180,7 +180,7 @@ test('price stays visible and edits survive collapse before approval @cross-brow
 	const approval = {
 		id: 'price',
 		tool: 'update_item',
-		params: { item_id: 'album', purchase_price: 18.75 },
+		params: { item_id: 'album', quantity: 8, purchase_price: 18.75 },
 		display_info: { item_name: 'Kind of Blue', action_type: 'update' },
 		expires_at: null,
 	};
@@ -206,9 +206,14 @@ test('price stays visible and edits survive collapse before approval @cross-brow
 	await page.getByRole('button', { name: '1 action requires approval' }).press('Enter');
 	const dialog = page.getByRole('dialog');
 	await expect(dialog.getByText('18.75')).toBeVisible();
+	await expect(dialog).toContainText('Quantity 8');
 	const edit = dialog.getByRole('button', { name: 'Edit', exact: true });
 	await edit.click();
 	const price = dialog.getByLabel('New Purchase Price');
+	const qty = dialog.getByLabel('New Quantity');
+	await qty.fill('');
+	await expect(dialog.getByRole('button', { name: 'Approve All' })).toBeDisabled();
+	await qty.fill('7');
 	await price.fill('');
 	await expect(dialog.getByRole('button', { name: 'Approve All' })).toBeDisabled();
 	await expect(dialog.getByRole('button', { name: 'Approve with your changes' })).toBeDisabled();
@@ -221,10 +226,11 @@ test('price stays visible and edits survive collapse before approval @cross-brow
 	await expect(price).toHaveValue('18.95');
 	await edit.click();
 	await expect(dialog.getByText('18.95')).toBeVisible();
+	await expect(dialog).toContainText('Quantity (edited) 7');
 	await dialog.getByRole('button', { name: 'Approve with your changes' }).click();
 	await expect(page.getByText('Original proposal')).toBeVisible();
 	await expect(page.getByText('Saved · Kind of Blue')).toBeVisible();
 	await expect(page.getByText('Purchase price 18.94')).toBeVisible();
 	await expect(page.getByText('Unrelated private notes')).toHaveCount(0);
-	expect(submitted).toEqual({ parameters: { purchase_price: 18.95 } });
+	expect(submitted).toEqual({ parameters: { quantity: 7, purchase_price: 18.95 } });
 });
