@@ -18,8 +18,64 @@ on port 8080, change the Compose mapping to `8080:8000`. Validate the file with
 
 Two optional settings control different destinations.
 
-- `HBC_QR_TRUSTED_SHORTENERS` accepts origins **without paths**. List every shortener hop. See the [local Kutt example](../RELEASE_NOTES.md#local-kutt).
+- `HBC_QR_TRUSTED_SHORTENERS` accepts origins **without paths**. List every shortener hop. See the [local Kutt example](#local-kutt).
 - `HBC_LLM_TRUSTED_ENDPOINTS` accepts full API roots **including paths**. See [shared credentials](../README.md#shared-llm-profile-credentials) before allowing a key to be reused.
+
+## Upgrading Companion
+
+### Existing Compose installations
+
+You can keep your existing Compose file. If you adopt the repository example,
+preserve the volume or bind mount that holds your current `/app/data`. Move any
+inline `HBC_LLM_API_KEY` into the shell environment or the Compose `.env` file.
+Set `HBC_HOMEBOX_URL` there too unless Homebox is reachable at the new default,
+`http://homebox:7745`. Follow the [Compose configuration](#compose-configuration)
+steps to validate and apply the changes.
+
+### AI profiles that used an environment proxy
+
+If the active profile inherited its endpoint from `HBC_LLM_API_BASE`, Companion
+saves the effective proxy URL during the upgrade. Some version 3 profiles lack
+the original endpoint for a stored key. Companion blocks use of that key until
+you review the flagged profile in **Settings**.
+
+Verify the API base, then enter a replacement key or clear it. Leave the base
+blank only if you intend to use the provider default. See
+[shared LLM profile credentials](../README.md#shared-llm-profile-credentials)
+for key inheritance and reuse options.
+
+### Shortened QR labels
+
+Companion blocks both public and private short links by default to prevent
+scanned links from sending the server to unintended destinations. Direct
+Homebox asset and location links and plain IDs still work without configuration.
+
+To continue using existing short links, follow these steps.
+
+1. Read the URL on a trusted label. For `http://kutt:3000/lamp`, the origin is `http://kutt:3000`. Use the scheme, hostname and port on the label, even if Kutt also has a different internal address.
+2. Set `HBC_QR_TRUSTED_SHORTENERS` in Companion's environment. List only services you trust. Each entry permits requests to any path on that origin. Include every intermediate shortener, without paths, credentials or wildcards. Companion reads the ID from a Homebox destination without fetching it, so you can leave the final Homebox origin out.
+
+   ```dotenv
+   HBC_QR_TRUSTED_SHORTENERS=http://kutt:3000
+   ```
+
+   For multiple services, use a comma-separated list such as `https://links.example.org,http://kutt:3000`.
+
+3. Restart Companion. With Docker Compose, put the value in the Compose `.env` file and ensure the service passes it through under `environment`, as in the updated sample.
+
+   ```yaml
+   - HBC_QR_TRUSTED_SHORTENERS=${HBC_QR_TRUSTED_SHORTENERS:-}
+   ```
+
+   Run `docker compose up -d --force-recreate homebox-companion` and scan a known label to verify the expected item or location. Existing labels can stay in use if their origin is reachable and supported.
+
+#### Local Kutt
+
+Private LAN addresses (RFC 1918 and IPv6 ULA), local DNS names and custom ports are supported. The hostname must resolve from Companion. For `http://kutt:3000`, the containers can share a Docker network with Kutt named `kutt`. For a printed HTTPS domain, configure that domain and ensure Companion trusts its certificate. For a private certificate authority, mount the CA bundle inside the container and set `SSL_CERT_FILE` to its path. Include public roots in the bundle if you also use public services. An OpenSSL hashed certificate directory via `SSL_CERT_DIR` is also supported.
+
+Loopback, link-local, cloud metadata addresses and mixed public/private DNS answers remain blocked even for listed origins. If labels use `localhost` or a blocked address, switch to a reachable LAN hostname or direct Homebox links and replace those labels.
+
+Thanks to Ugur Celik (@ucsurf) for reporting the server-side request forgery (SSRF) risk in QR link resolution.
 
 ## Connecting to host services
 

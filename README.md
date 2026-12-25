@@ -84,7 +84,7 @@ HBC_HOMEBOX_URL=http://homebox:7745
 ```
 
 Use the following Compose service for a new installation. If upgrading, keep
-your existing `/app/data` mount and review the [migration notes](RELEASE_NOTES.md).
+your existing `/app/data` mount and review the [upgrade guide](docs/deployment.md#upgrading-companion).
 
 ```yaml
 # docker-compose.yml
@@ -176,7 +176,7 @@ check the provider and the full API root, including its path.
 For OpenAI-compatible services, clearing the key sends a non-secret placeholder to
 prevent automatic key discovery. Companion rejects ambiguous provider changes.
 Specify the provider prefix explicitly if prompted. When upgrading, check
-[profiles that used an environment proxy](RELEASE_NOTES.md#check-upgraded-ai-profiles-that-used-an-environment-proxy).
+[profiles that used an environment proxy](docs/deployment.md#ai-profiles-that-used-an-environment-proxy).
 
 ### Model options
 
@@ -550,7 +550,7 @@ Custom instructions replace the default instructions for each field. Values save
 - **Include receipts in your photos** – AI can extract purchase price and retailer from receipt images.
 - **Multiple angles = better results** – Include close-ups of labels, serial numbers, or barcodes for more accurate detection.
 - **Asset IDs** – Enter or scan a numeric Homebox ID, such as `032-303`; leave it blank for automatic assignment. Hyphens and leading zeros are accepted. See [Homebox compatibility](docs/homebox-compatibility.md#asset-ids) for ID limits.
-- **Shortened QR links** - Direct Homebox labels work without configuration. To keep using short links, including local Kutt, set `HBC_QR_TRUSTED_SHORTENERS` to the exact trusted origins printed on your labels and any intermediate shorteners. See the [QR migration guide](RELEASE_NOTES.md#breaking-change-for-shortened-qr-labels).
+- **Shortened QR links** - Direct Homebox labels work without configuration. To keep using short links, including local Kutt, set `HBC_QR_TRUSTED_SHORTENERS` to the exact trusted origins printed on your labels and any intermediate shorteners. See the [QR migration guide](docs/deployment.md#shortened-qr-labels).
 - **HTTPS required for QR scanning** – Native camera QR detection only works over HTTPS. On HTTP, a "Take Photo" fallback is available.
 - **Webcam on desktop browsers** – Desktop browsers have no camera app to hand off to, so the Camera buttons open a camera view in the page. It needs HTTPS (or `localhost`); on plain HTTP the buttons open the file chooser as before. If the camera is blocked or missing, the view offers the file chooser instead.
 - **Use the Settings page** – Customize AI behavior, define custom fields, and manage LLM profiles without restarting.
