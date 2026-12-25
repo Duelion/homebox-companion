@@ -1,8 +1,9 @@
 import { test, expect } from './fixtures/test';
 import { fileURLToPath } from 'node:url';
-import { selectLocation } from './helpers/scan';
+import type { Page } from '@playwright/test';
+import { selectLocation, uploadPhoto, analyzePhotos } from './helpers/scan';
 import { json } from './fixtures/api';
-import { config } from './fixtures/data';
+import { config, detectedItems } from './fixtures/data';
 
 const photo = fileURLToPath(
 	new URL('../../../tests/assets/single_item_single_image.jpg', import.meta.url)
@@ -43,11 +44,7 @@ for (const suffix of ['', ' @mobile']) {
 	});
 }
 
-test('a late decode cannot add a photo to a removed item', async ({ page }) => {
-	await selectLocation(page);
-	await page.locator('input[type="file"]').first().setInputFiles(photo);
-	await expect(page.getByAltText('Captured 1', { exact: true })).toBeVisible();
-	await page.getByRole('button', { name: 'Expand options' }).click();
+async function startDelayedImport(page: Page) {
 	await page.evaluate(() => {
 		const original = window.createImageBitmap.bind(window);
 		let release!: () => void;
@@ -69,7 +66,9 @@ test('a late decode cannot add a photo to a removed item', async ({ page }) => {
 			)
 		)
 		.toBe(true);
-	await page.getByRole('button', { name: 'Remove capture card', exact: true }).click();
+}
+
+async function finishDelayedImport(page: Page) {
 	await page.evaluate(() =>
 		(window as unknown as { releaseImageValidation: () => void }).releaseImageValidation()
 	);
@@ -80,6 +79,34 @@ test('a late decode cannot add a photo to a removed item', async ({ page }) => {
 			)
 		)
 		.toBe(true);
+}
+
+test('cancelling a stalled review import restores the editor and ignores late photos', async ({
+	page,
+	api,
+}) => {
+	api.on('POST', '/api/tools/vision/detect', () => json(detectedItems(['Desk'])));
+	await selectLocation(page);
+	await uploadPhoto(page);
+	await analyzePhotos(page);
+	await page.getByRole('button', { name: /Attached Photos/ }).click();
+	await startDelayedImport(page);
+	const confirm = page.getByRole('button', { name: 'Confirm', exact: true });
+	await expect(confirm).toBeDisabled();
+	await page.getByRole('button', { name: 'Cancel photo import' }).click();
+	await expect(confirm).toBeEnabled();
+	await finishDelayedImport(page);
+	await expect(page.getByText('1 photo', { exact: true })).toBeVisible();
+});
+
+test('a late decode cannot add a photo to a removed item', async ({ page }) => {
+	await selectLocation(page);
+	await page.locator('input[type="file"]').first().setInputFiles(photo);
+	await expect(page.getByAltText('Captured 1', { exact: true })).toBeVisible();
+	await page.getByRole('button', { name: 'Expand options' }).click();
+	await startDelayedImport(page);
+	await page.getByRole('button', { name: 'Remove capture card', exact: true }).click();
+	await finishDelayedImport(page);
 	await expect(page.getByAltText('Captured 1', { exact: true })).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Analyze with AI' })).toHaveCount(0);
 });

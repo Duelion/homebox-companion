@@ -43,7 +43,12 @@
 
 	// Object URL manager for cleanup
 	const urlManager = createObjectUrlManager();
-	let disposed = false;
+	let importGeneration = 0;
+
+	function cancelImport() {
+		importGeneration++;
+		importing = false;
+	}
 
 	// Sync object URLs when images change (cleanup removed files only)
 	$effect(() => {
@@ -59,8 +64,7 @@
 			throw new Error('maxImages must be non-negative');
 		}
 		return () => {
-			disposed = true;
-			importing = false;
+			cancelImport();
 			urlManager.cleanup();
 		};
 	});
@@ -80,6 +84,7 @@
 		const files = Array.from(input.files ?? []);
 		input.value = '';
 		if (importing || !files.length) return;
+		const generation = ++importGeneration;
 		importing = true;
 		try {
 			for (const file of files) {
@@ -89,10 +94,10 @@
 				}
 				try {
 					const image = await validateCaptureImage(file, maxFileSizeMb);
-					if (disposed) return;
+					if (generation !== importGeneration) return;
 					images = [...images, image];
 				} catch (error) {
-					if (disposed) return;
+					if (generation !== importGeneration) return;
 					showToast(
 						error instanceof Error ? error.message : 'Could not read the photo.',
 						'warning'
@@ -100,7 +105,7 @@
 				}
 			}
 		} finally {
-			if (!disposed) importing = false;
+			if (generation === importGeneration) importing = false;
 		}
 	}
 
@@ -206,6 +211,11 @@
 		{/if}
 	</button>
 
+	{#if importing}
+		<button type="button" class="min-h-touch text-body-sm text-primary-400" onclick={cancelImport}>
+			Cancel photo import
+		</button>
+	{/if}
 	{#if expanded}
 		<div transition:slide={{ duration: prefersReducedMotion.current ? 0 : 200 }}>
 			{#if images.length > 0}

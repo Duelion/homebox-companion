@@ -519,7 +519,8 @@
 				<!-- AI Correction panel -->
 				<AiCorrectionPanel
 					expanded={showAiCorrection}
-					loading={isProcessing}
+					loading={editor.isProcessing}
+					disabled={importing || isAdvancing}
 					onToggle={toggleAiCorrection}
 					onCorrect={handleAiCorrection}
 				/>

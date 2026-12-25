@@ -9,11 +9,12 @@
 	interface Props {
 		expanded: boolean;
 		loading: boolean;
+		disabled: boolean;
 		onToggle: () => void;
 		onCorrect: (prompt: string) => void;
 	}
 
-	let { expanded, loading, onToggle, onCorrect }: Props = $props();
+	let { expanded, loading, disabled, onToggle, onCorrect }: Props = $props();
 
 	let correctionPrompt = $state('');
 
@@ -29,6 +30,7 @@
 	<button
 		type="button"
 		class="flex w-full items-center gap-2 text-body-sm text-neutral-400 hover:text-neutral-200"
+		{disabled}
 		onclick={onToggle}
 	>
 		<ChevronDown class="transition-transform {expanded ? 'rotate-180' : ''}" size={16} />
@@ -56,7 +58,7 @@
 					full
 					onclick={handleCorrect}
 					{loading}
-					disabled={loading || !correctionPrompt.trim()}
+					disabled={disabled || loading || !correctionPrompt.trim()}
 				>
 					<RefreshCcw size={16} strokeWidth={2} />
 					<span>Correct with AI</span>
