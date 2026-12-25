@@ -173,6 +173,25 @@ def test_tree_route_sorts_without_mutating_client_payload() -> None:
     assert tree[0]["children"][0]["name"] == "2"
 
 
+@pytest.mark.parametrize(("status", "code"), [(401, "AUTH_FAILED"), (502, "HOMEBOX_API_KEY_REJECTED")])
+def test_totals_preserve_authentication_errors(monkeypatch, status, code):
+    from homebox_companion import HomeboxAuthError
+    from server.app import create_app
+    from server.dependencies import get_gateway
+
+    async def expired(gateway):
+        exc = HomeboxAuthError("expired")
+        exc.status_code = status
+        exc.error_code = code
+        raise exc
+
+    app = create_app()
+    app.dependency_overrides[get_gateway] = lambda: object()
+    monkeypatch.setattr(locations_module, "location_totals", expired)
+    response = TestClient(app).get("/api/locations/tree?include_item_totals=true")
+    assert response.status_code == status and response.json()["code"] == code
+
+
 def test_tree_totals_include_nested_locations_and_items_and_skip_archived() -> None:
     root = {
         "id": "room",

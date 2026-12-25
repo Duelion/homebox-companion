@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from loguru import logger
 
 from homebox_companion import HomeboxGateway
-from homebox_companion.core.exceptions import HomeboxCompanionError
+from homebox_companion.core.exceptions import HomeboxAuthError, HomeboxCompanionError
 from homebox_companion.homebox.totals import location_totals
 
 from ..dependencies import get_gateway
@@ -75,6 +75,8 @@ async def get_locations_tree(
         try:
             async with asyncio.timeout(30):
                 return sort_tree_naturally(await location_totals(gateway))
+        except HomeboxAuthError:
+            raise
         except (
             HomeboxCompanionError,
             httpx.HTTPError,
