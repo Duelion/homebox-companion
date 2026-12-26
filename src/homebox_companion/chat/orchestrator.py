@@ -35,10 +35,10 @@ from .types import ChatMessage, ToolCall
 # Prevents infinite loops if LLM keeps making tool calls
 MAX_TOOL_RECURSION_DEPTH = 25
 
-# Per-call deadlines (seconds). Purchase-price statistics reads every item
-# in the selected tags; larger inventories need more time than ordinary reads.
+# Inventory scans share ten Homebox detail slots across sessions. Two concurrent
+# 1,000-item scans at 650 ms per read need about 130 seconds, including queue time.
 TOOL_EXECUTION_TIMEOUT = 60.0
-TOOL_EXECUTION_TIMEOUT_OVERRIDES = {"get_inventory_statistics": 120.0}
+TOOL_EXECUTION_TIMEOUT_OVERRIDES = {"get_inventory_statistics": 300.0}
 
 
 # =============================================================================

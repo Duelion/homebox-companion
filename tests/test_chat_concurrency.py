@@ -285,12 +285,12 @@ async def test_unexpected_approval_error_hides_its_details(monkeypatch: pytest.M
 
 @pytest.mark.asyncio
 async def test_long_purchase_price_scan_has_own_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Scale the timings down while reproducing 1,000 detail reads in batches
-    # that exceed the ordinary read deadline.
-    from homebox_companion.chat import orchestrator as orchestration
-
-    monkeypatch.setattr(orchestration, "TOOL_EXECUTION_TIMEOUT", 0.05)
-    monkeypatch.setattr(orchestration, "TOOL_EXECUTION_TIMEOUT_OVERRIDES", {"get_inventory_statistics": 4.0})
+    # Advance the loop clock through two 1,000-item scans sharing ten slots
+    # at 650 ms/read. Exercise production deadlines without waiting 130 seconds.
+    loop = asyncio.get_running_loop()
+    clock = loop.time
+    elapsed = 0.0
+    monkeypatch.setattr(loop, "time", lambda: clock() + elapsed)
     client = MagicMock()
     client.list_tags = AsyncMock(return_value=[{"id": "records", "name": "Records"}])
     entries = [{"id": str(i), "name": f"Record {i}"} for i in range(1000)]
@@ -300,7 +300,10 @@ async def test_long_purchase_price_scan_has_own_deadline(monkeypatch: pytest.Mon
         return {"items": entries[(page - 1) * page_size : page * page_size], "total": len(entries)}
 
     async def get_item(_token, item_id):
-        await asyncio.sleep(0.002)
+        nonlocal elapsed
+        if not elapsed:
+            elapsed = 130.0
+        await asyncio.sleep(0)
         return {**entries[int(item_id)], "purchasePrice": 0 if int(item_id) < 400 else 100}
 
     async def stuck(_token):
