@@ -36,7 +36,7 @@ uv sync --locked
 cd frontend
 npm ci
 npm run build
-npx playwright install chromium
+npx playwright install chromium webkit
 cd ..
 uv run --no-sync pytest -m live tests/test_fullstack_smoke.py
 ```
@@ -48,8 +48,9 @@ Homebox container, and volume. Diagnostics are in `frontend/test-results/`,
 including a server log and browser traces/screenshots on failure. Docker
 unavailability skips locally and fails in CI, matching the other live tests.
 
-Full CI runs both local-provider tests. Quick checks, default pytest and the
-mocked browser suite skip it. Both vision passes must receive the same two
+Full CI runs the local-provider tests, including advanced profile validation
+in Chromium and mobile WebKit against the real Companion API. Quick checks,
+default pytest and the mocked browser suite skip these tests. Both vision passes must receive the same two
 distinct views in order, and the corrected name must appear in the review form.
 Focused tests exercise retries and failure recovery.
 

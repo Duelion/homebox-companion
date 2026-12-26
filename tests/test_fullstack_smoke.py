@@ -355,6 +355,21 @@ def test_live_ai_chat_browser(homebox_version, openai_api_key, homebox_test_acco
         assert saved["name"] == "Cobalt Screwdriver"
 
 
+@pytest.mark.parametrize("browser", ["chromium", "webkit"])
+def test_advanced_profile_validation(homebox_test_account, homebox_key_factory, tmp_path, browser):
+    """Exercise the real profile validator with an isolated profile and no provider calls."""
+    with local_provider() as (source, requests):
+        run_browser(
+            homebox_test_account,
+            homebox_key_factory().token,
+            tmp_path,
+            specs=["advanced.spec.ts"],
+            base=source,
+            browser_settings={"HBC_TEST_BROWSER": browser},
+        )
+        assert not requests
+
+
 def test_chat_profile_routing(homebox_test_account, homebox_key_factory, tmp_path):
     """Inspect the real provider wire requests without exposing any personal credentials."""
     with (
