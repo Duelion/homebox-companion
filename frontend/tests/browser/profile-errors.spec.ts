@@ -38,6 +38,26 @@ for (const variant of ['desktop', '@mobile'] as const) {
 	});
 }
 
+test('proxy query strings are caught before sending the profile and can be corrected @cross-browser', async ({
+	page,
+	api,
+}) => {
+	await page.goto('/settings');
+	await page.getByRole('button', { name: 'Add', exact: true }).click();
+	const dialog = page.getByRole('dialog', { name: 'New Profile' });
+	await dialog.getByLabel('Name', { exact: true }).fill('Proxy');
+	await dialog.getByLabel('Model', { exact: true }).fill('gpt-5-nano');
+	const base = dialog.getByLabel(/API Base URL/);
+	await base.fill('https://proxy.test/v1?route=private-example');
+	await expect(dialog.getByRole('alert')).toContainText('without a query string');
+	const save = dialog.getByRole('button', { name: 'Save', exact: true });
+	await expect(save).toBeDisabled();
+	await base.fill('https://proxy.test/v1');
+	await expect(save).toBeEnabled();
+	await expect(dialog.getByRole('alert')).toHaveCount(0);
+	expect(api.requests.some((r) => r.postData()?.includes('private-example'))).toBe(false);
+});
+
 test('a rejected save cannot add an error or move focus in a reopened editor', async ({
 	page,
 	api,

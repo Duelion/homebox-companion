@@ -27,11 +27,13 @@ from homebox_companion.core.persistent_settings import (
 )
 from homebox_companion.core.profile_credentials import (
     KEYLESS,
+    QueryInApiBase,
     credentials,
     destination,
     environment,
     literal,
     primary_credentials,
+    same_destination,
 )
 
 from ..dependencies import require_auth
@@ -229,7 +231,7 @@ def _resolve(settings: PersistentSettings, profile: ModelProfile) -> str:
 
 
 def _confirm(key: str, origin: str, target: str, confirmed: str | None) -> None:
-    if key != KEYLESS and origin != target and confirmed != origin:
+    if key and key != KEYLESS and not same_destination(origin, target) and confirmed != origin:
         raise HTTPException(409, f"Confirm reuse of the API key for the changed endpoint from {origin}")
 
 
@@ -329,7 +331,9 @@ def _mutate_profiles(mutate: Callable[[PersistentSettings], None]) -> Persistent
                     raise
                 if id(p) in inherited and key != KEYLESS:
                     origin = _inherited(settings, p)[1]
-                    if inherited[id(p)] != (p.status, origin) and origin != destination(p.model, p.api_base):
+                    if inherited[id(p)] != (p.status, origin) and not same_destination(
+                        origin, destination(p.model, p.api_base)
+                    ):
                         raise HTTPException(
                             409,
                             f"Changing roles would reuse a key at another endpoint for {p.name}. "
@@ -341,7 +345,7 @@ def _mutate_profiles(mutate: Callable[[PersistentSettings], None]) -> Persistent
         raise HTTPException(
             status_code=400, detail="Profiles must have exactly one primary and at most one fallback"
         ) from None
-    except OptionError as exc:
+    except (OptionError, QueryInApiBase) as exc:
         raise HTTPException(400, str(exc)) from None
     except ValueError:
         raise HTTPException(400, "Check the destination and enter a new key or explicitly clear the API key") from None
@@ -376,6 +380,8 @@ def model_capabilities(draft: DraftModel) -> dict[str, Any]:
         except OptionError as exc:
             result["error"] = str(exc)
         return result
+    except QueryInApiBase as exc:
+        raise HTTPException(400, str(exc)) from None
     except ValueError:
         raise HTTPException(400, "Invalid model or API root") from None
 
@@ -544,7 +550,7 @@ async def test_profile_connection(
     profile = profile.model_copy(deep=True)
     try:
         api_key = _draft(settings, profile, request or TestConnectionRequest(), creating=name is None)
-    except OptionError as exc:
+    except (OptionError, QueryInApiBase) as exc:
         raise HTTPException(400, str(exc)) from None
     except ValueError:
         raise HTTPException(400, "Check the destination and enter a new key or explicitly clear the API key") from None

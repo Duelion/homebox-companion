@@ -562,3 +562,51 @@ async def test_repair_two_blocked_profiles_without_enabling_the_other(profile_st
         completion.assert_not_called()
         assert (await client.put(path + second, json=repair)).status_code == 200
         assert (await client.post(path + second + "/test", json={})).status_code == 200
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("explicit_first", [False, True])
+async def test_openai_default_and_explicit_root_reuse_the_same_key(profile_store, monkeypatch, explicit_first):
+    for variable in ("OPENAI_BASE_URL", "OPENAI_API_BASE"):
+        monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setattr(llm_profiles.litellm, "api_base", None)
+    root = "https://api.openai.com:443/v1/"
+    primary = profile_store[0].llm_profiles[0]
+    primary.api_base = root if explicit_first else None
+    draft = {"api_base": "" if explicit_first else root}
+    async with security_client() as (client, _, _):
+        path = "/api/llm/profiles/primary"
+        assert (await client.post(path + "/test", json=draft)).status_code == 200
+        assert profile_store[2].call_args.kwargs["api_key"] == "synthetic-saved-key"
+        assert (await client.put(path, json=draft)).status_code == 200
+        assert (await client.put(path, json={"api_base": root + "other"})).status_code == 400
+
+
+@pytest.mark.parametrize("override", [None, "OPENAI_BASE_URL", "OPENAI_API_BASE", "global"])
+def test_openai_inheritance_respects_litellm_overrides(monkeypatch, override):
+    for variable in ("OPENAI_BASE_URL", "OPENAI_API_BASE"):
+        monkeypatch.delenv(variable, raising=False)
+    proxy = "https://proxy.test/v1"
+    monkeypatch.setattr(llm_profiles.litellm, "api_base", proxy if override == "global" else None)
+    if override and override != "global":
+        monkeypatch.setenv(override, proxy)
+    model = "gpt-5-nano"
+    profile = ModelProfile(name="explicit", model=model, api_base="https://api.openai.com/v1")
+    origin = llm_profiles.destination(model, None)
+    if override:
+        with pytest.raises(ValueError, match="new API key"):
+            llm_profiles.credentials(profile, "dummy", origin)
+    else:
+        assert llm_profiles.credentials(profile, "dummy", origin)[0] == "dummy"
+
+
+@pytest.mark.asyncio
+async def test_query_string_reports_actionable_error_without_echoing_input(profile_store):
+    draft = {"model": "gpt-5-nano", "api_base": "https://proxy.test/v1?route=private-example"}
+    async with security_client() as (client, _, _):
+        for method, path in [("POST", "capabilities"), ("POST", "test-draft"), ("PUT", "profiles/primary")]:
+            response = await client.request(method, "/api/llm/" + path, json=draft)
+            assert response.status_code == 400
+            assert "query" in response.json()["detail"] and "private-example" not in response.text
+    profile_store[1].assert_not_called()
+    profile_store[2].assert_not_called()

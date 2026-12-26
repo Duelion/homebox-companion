@@ -64,6 +64,13 @@
 		};
 		const controller = new AbortController();
 		error = '';
+		if (base.includes('?')) {
+			error =
+				'Enter the API root without a query string. Configure query parameters on the gateway.';
+			info = undefined;
+			pending = false;
+			return;
+		}
 		if (!name) {
 			info = undefined;
 			pending = false;

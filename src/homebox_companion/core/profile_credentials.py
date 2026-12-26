@@ -1,5 +1,6 @@
 """Profile credentials are scoped to a provider and a canonical API root."""
 
+import os
 import re
 from urllib.parse import urlsplit
 
@@ -17,9 +18,15 @@ def literal(value: str | None) -> None:
         raise ValueError("Use literal profile values only")
 
 
+class QueryInApiBase(ValueError):
+    """A query is not part of the API root and may contain private data."""
+
+
 def endpoint(base: str) -> str:
+    if "?" in base:
+        raise QueryInApiBase("Use the API root without a query string. Request paths are appended to this URL.")
     literal(base)
-    if any(c in base for c in "\\?#%") or any(c.isspace() for c in base):
+    if any(c in base for c in "\\#%") or any(c.isspace() for c in base):
         raise ValueError("Invalid API base")
     url = urlsplit(base)
     if (
@@ -51,8 +58,25 @@ def destination(model: str, base: str | None) -> str:
     return provider + "|" + (endpoint(base) if base else "default")
 
 
-def allowed(origin: str, target: str) -> bool:
+def same_destination(origin: str, target: str) -> bool:
     if origin == target:
+        return True
+    if {origin, target} != {"openai|default", "openai|https://api.openai.com:443/v1"}:
+        return False
+    import litellm
+
+    # Only the built-in OpenAI default is known to be equivalent. Never
+    # assume a runtime override or secret manager routes to the public API.
+    return not (
+        litellm.api_base
+        or os.getenv("OPENAI_BASE_URL")
+        or os.getenv("OPENAI_API_BASE")
+        or litellm.secret_manager_client is not None
+    )
+
+
+def allowed(origin: str, target: str) -> bool:
+    if same_destination(origin, target):
         return True
     provider, _, url = target.partition("|")
     return provider == origin.partition("|")[0] and any(
@@ -88,7 +112,7 @@ def credentials(
     elif (
         not profile.key_cleared
         and not inherited_key
-        and target in {"openai|default", "openai|https://api.openai.com/v1"}
+        and target in {"openai|default", "openai|https://api.openai.com:443/v1"}
     ):
         # Missing configuration is distinct from an explicitly keyless deployment.
         return "", target

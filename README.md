@@ -169,7 +169,8 @@ A blank key in the profile editor keeps the existing credential. The active prof
 applies to everyone using Companion. Before changing where photos and chat messages go,
 check the provider and the full API root, including its path.
 
-- **Same provider and API root** — Companion keeps the saved or inherited key.
+- **Same provider and API root** — Companion keeps the saved or inherited key. With no LiteLLM endpoint overrides, the OpenAI default and `https://api.openai.com/v1` are equivalent.
+- **Proxy URLs** — Enter the API root without a query string. Clients append request paths such as `/chat/completions` to the root. If your gateway needs query parameters, configure them on the gateway.
 - **Another root on the same provider** — To permit key reuse, list the exact API roots in `HBC_LLM_TRUSTED_ENDPOINTS`, restart Companion and confirm the change in the editor. For example, use `https://gateway.example.com/v1` for that specific API path.
 - **Other destinations** — Enter a new key or choose **Clear API key and disable inheritance**. This choice survives restarts. **Use inherited API key** restores inheritance.
 
