@@ -551,7 +551,7 @@ Custom instructions replace the default instructions for each field. Values save
 - **Include receipts in your photos** – AI can extract purchase price and retailer from receipt images.
 - **Multiple angles = better results** – Include close-ups of labels, serial numbers, or barcodes for more accurate detection.
 - **Asset IDs** – Enter or scan a numeric Homebox ID, such as `032-303`; leave it blank for automatic assignment. Hyphens and leading zeros are accepted. See [Homebox compatibility](docs/homebox-compatibility.md#asset-ids) for ID limits.
-- **Shortened QR links** - Direct Homebox labels work without configuration. To keep using short links, including local Kutt, set `HBC_QR_TRUSTED_SHORTENERS` to the exact trusted origins printed on your labels and any intermediate shorteners. See the [QR migration guide](docs/deployment.md#shortened-qr-labels).
+- **Shortened QR links** - Direct Homebox links and plain IDs work without configuration. If your labels use a URL shortener, follow the [QR upgrade instructions](docs/deployment.md#shortened-qr-labels) to set `HBC_QR_TRUSTED_SHORTENERS`.
 - **HTTPS required for QR scanning** – Native camera QR detection only works over HTTPS. On HTTP, a "Take Photo" fallback is available.
 - **Webcam on desktop browsers** – Desktop browsers have no camera app to hand off to, so the Camera buttons open a camera view in the page. It needs HTTPS (or `localhost`); on plain HTTP the buttons open the file chooser as before. If the camera is blocked or missing, the view offers the file chooser instead.
 - **Use the Settings page** – Customize AI behavior, define custom fields, and manage LLM profiles without restarting.

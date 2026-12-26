@@ -18,7 +18,7 @@ on port 8080, change the Compose mapping to `8080:8000`. Validate the file with
 
 Two optional settings control different destinations.
 
-- `HBC_QR_TRUSTED_SHORTENERS` accepts origins **without paths**. List every shortener hop. See the [local Kutt example](#local-kutt).
+- `HBC_QR_TRUSTED_SHORTENERS` accepts origins **without paths**. List every shortener hop. See the [QR upgrade instructions](#shortened-qr-labels).
 - `HBC_LLM_TRUSTED_ENDPOINTS` accepts full API roots **including paths**. See [shared credentials](../README.md#shared-llm-profile-credentials) before allowing a key to be reused.
 
 ## Upgrading Companion
@@ -54,34 +54,48 @@ intentionally keyless provider. Save and test the fallback before relying on it.
 
 ### Shortened QR labels
 
-Companion blocks both public and private short links by default to prevent
-scanned links from sending the server to unintended destinations. Direct
-Homebox asset and location links and plain IDs still work without configuration.
+**Direct Homebox links and plain IDs still work without any changes.** If your
+labels use a URL shortener, Companion now requires you to explicitly trust it.
+This applies to both public and self-hosted services.
 
-To continue using existing short links, follow these steps.
+1. Check the URL encoded in a trusted label. For `https://links.example.org/lamp`,
+   keep `https://links.example.org`. Include any custom port and omit the path.
 
-1. Read the URL on a trusted label. For `http://kutt:3000/lamp`, the origin is `http://kutt:3000`. Use the scheme, hostname and port on the label, even if Kutt also has a different internal address.
-2. Set `HBC_QR_TRUSTED_SHORTENERS` in Companion's environment. List only services you trust. Each entry permits requests to any path on that origin. Include every intermediate shortener, without paths, credentials or wildcards. Companion reads the ID from a Homebox destination without fetching it, so you can leave the final Homebox origin out.
+2. Set the following variable in Companion's environment or your Compose `.env` file.
 
    ```dotenv
-   HBC_QR_TRUSTED_SHORTENERS=http://kutt:3000
+   HBC_QR_TRUSTED_SHORTENERS=https://links.example.org
    ```
 
-   For multiple services, use a comma-separated list such as `https://links.example.org,http://kutt:3000`.
+   If one shortener redirects to another, list both addresses separated by a
+   comma. Each entry allows requests to any path on that service. Leave out the
+   final Homebox address. Companion reads the ID without fetching that page.
 
-3. Restart Companion. With Docker Compose, put the value in the Compose `.env` file and ensure the service passes it through under `environment`, as in the updated sample.
+3. Restart Companion and scan a known label. With Docker Compose, make sure
+   the service passes the variable through under `environment` before recreating it.
 
    ```yaml
    - HBC_QR_TRUSTED_SHORTENERS=${HBC_QR_TRUSTED_SHORTENERS:-}
    ```
 
-   Run `docker compose up -d --force-recreate homebox-companion` and scan a known label to verify the expected item or location. Existing labels can stay in use if their origin is reachable and supported.
+   ```bash
+   docker compose up -d --force-recreate homebox-companion
+   ```
 
-#### Local Kutt
+#### If a short link still fails
 
-Private LAN addresses (RFC 1918 and IPv6 ULA), local DNS names and custom ports are supported. The hostname must resolve from Companion. For `http://kutt:3000`, the containers can share a Docker network with Kutt named `kutt`. For a printed HTTPS domain, configure that domain and ensure Companion trusts its certificate. For a private certificate authority, mount the CA bundle inside the container and set `SSL_CERT_FILE` to its path. Include public roots in the bundle if you also use public services. An OpenSSL hashed certificate directory via `SSL_CERT_DIR` is also supported.
-
-Loopback, link-local, cloud metadata addresses and mixed public/private DNS answers remain blocked even for listed origins. If labels use `localhost` or a blocked address, switch to a reachable LAN hostname or direct Homebox links and replace those labels.
+- **Local network:** Companion must be able to resolve and reach the hostname
+  on the label. For example, `http://links.lan:3000/lamp` requires
+  `http://links.lan:3000` in the trusted list. Private LAN addresses, local DNS
+  names and custom ports are supported.
+- **HTTPS:** Companion must trust the shortener's certificate. If you use a
+  private certificate authority, mount a CA bundle and set `SSL_CERT_FILE` to
+  its path. Include public roots if you also use public services. You can also
+  set `SSL_CERT_DIR` to an OpenSSL hashed certificate directory.
+- **Blocked addresses:** Loopback, link-local and cloud metadata addresses
+  remain blocked, as do DNS answers mixing public and private addresses.
+  If a label points to `localhost`, replace it with a reachable LAN address
+  or a direct Homebox link.
 
 Thanks to Ugur Celik (@ucsurf) for reporting the server-side request forgery (SSRF) risk in QR link resolution.
 
