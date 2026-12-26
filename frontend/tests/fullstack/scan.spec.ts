@@ -37,7 +37,7 @@ test('saves two views of a reviewed item through Companion to Homebox', async ({
 	await page.getByLabel('Manufacturer', { exact: true }).fill('Smoke Manufacturing');
 	await page.getByLabel('Model Number', { exact: true }).fill('Smoke Model');
 	await page.getByLabel('Serial Number', { exact: true }).fill('Smoke Serial');
-	await page.getByLabel('Purchase Price', { exact: true }).fill('12.34');
+	await page.getByLabel('Purchase Price', { exact: true }).fill('86.38');
 	await page.getByLabel('Purchased From', { exact: true }).fill('Smoke Shop');
 	await page.getByLabel('Notes', { exact: true }).fill('Recovered notes — 日本語');
 	await page.getByRole('button', { name: /Custom Fields/ }).click();

@@ -66,7 +66,7 @@ test('creating an item submits a converted per-unit price', async ({ page, api }
 	await dialog.getByRole('button', { name: 'Edit', exact: true }).click();
 	await dialog.getByText('Extended Fields', { exact: true }).click();
 	await dialog.getByLabel('Purchase Price', { exact: true }).fill('15');
-	await dialog.getByRole('button', { name: /as the total for 2 instead/ }).click();
+	await expect(dialog.getByText('7.50 per unit')).toBeVisible();
 	await dialog.getByRole('button', { name: 'Approve All' }).click();
 	await expect(page.getByText('Hinges created')).toBeVisible();
 	expect(submitted).toEqual({ parameters: { purchase_price: 7.5 } });

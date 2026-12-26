@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { reprice } from '#lib/utils/purchasePrice';
 	import { fromAction } from 'svelte/attachments';
 	import { onNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -439,7 +440,12 @@
 				<ItemCoreFields
 					bind:name={() => editedItem!.name, (name) => workflow.updateReviewDraft({ name })}
 					bind:quantity={
-						() => editedItem!.quantity, (quantity) => workflow.updateReviewDraft({ quantity })
+						() => editedItem!.quantity,
+						(quantity) =>
+							workflow.updateReviewDraft({
+								quantity,
+								purchase_price: reprice(editedItem!.purchase_price, editedItem!.quantity, quantity),
+							})
 					}
 					bind:description={
 						() => editedItem!.description,

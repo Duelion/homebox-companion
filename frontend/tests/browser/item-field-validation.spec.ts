@@ -47,7 +47,7 @@ test('review keeps invalid fields editable and accepts a zero purchase price', a
 	await expect(page).toHaveURL(/\/summary$/);
 });
 
-test('a pack total is saved per unit and scales with quantity @cross-browser', async ({
+test('changing quantity keeps the total fixed and saves the unit price @cross-browser', async ({
 	page,
 	api,
 }) => {
@@ -60,15 +60,11 @@ test('a pack total is saved per unit and scales with quantity @cross-browser', a
 	await page.getByRole('button', { name: 'Extended Fields' }).click();
 	const price = page.getByLabel('Purchase Price', { exact: true });
 	await price.fill('12.50');
-	await expect(page.getByText('Total for 10: 125.00')).toBeVisible();
-	await page.getByRole('button', { name: /as the total for 10/ }).click();
-	await expect(price).toHaveValue('1.25');
-	await expect(page.getByText('Total for 10: 12.50')).toBeVisible();
-	await page.getByRole('button', { name: 'Undo pack conversion' }).click();
-	await expect(price).toHaveValue('12.5');
-	await page.getByRole('button', { name: /as the total for 10/ }).click();
+	await expect(page.getByText('1.25 per unit')).toBeVisible();
+	await qty.clear();
 	await qty.fill('4');
-	await expect(page.getByText('Total for 4: 5.00')).toBeVisible();
+	expect(await price.evaluate((input: HTMLInputElement) => input.valueAsNumber)).toBe(12.5);
+	await expect(page.getByText('3.125 per unit')).toBeVisible();
 	await page.getByRole('button', { name: 'Confirm', exact: true }).click();
-	await expect(page.getByText('1.25 per unit · Total 5.00')).toBeVisible();
+	await expect(page.getByText('3.125 per unit · Total 12.50')).toBeVisible();
 });

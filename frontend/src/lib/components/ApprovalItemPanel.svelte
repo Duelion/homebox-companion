@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { reprice } from '#lib/utils/purchasePrice';
 	/**
 	 * ApprovalItemPanel - Expandable panel for viewing/editing a pending approval action
 	 *
@@ -405,8 +406,9 @@
 		initializedForApprovalId === approval.id ? editedPurchasePrice : originalPurchasePrice
 	);
 	const invalidPrice = $derived(
-		originalPurchasePrice != null &&
-			(proposedPrice == null || !Number.isFinite(proposedPrice) || proposedPrice < 0)
+		proposedPrice == null
+			? originalPurchasePrice != null
+			: !Number.isFinite(proposedPrice) || proposedPrice < 0
 	);
 
 	// Notify parent when modifications change (for Approve All functionality)
@@ -582,7 +584,13 @@
 					<div class="space-y-3">
 						<ItemCoreFields
 							bind:name={editedName}
-							bind:quantity={editedQuantity}
+							bind:quantity={
+								() => editedQuantity,
+								(quantity) => {
+									editedPurchasePrice = reprice(editedPurchasePrice, editedQuantity, quantity);
+									editedQuantity = quantity;
+								}
+							}
 							bind:description={editedDescription}
 							size="sm"
 							disabled={isProcessing}

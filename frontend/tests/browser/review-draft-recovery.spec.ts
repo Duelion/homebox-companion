@@ -51,7 +51,7 @@ test('unconfirmed rich edits and ordered replacement photos recover, including s
 		Manufacturer: 'Maker',
 		'Model Number': 'Model',
 		'Serial Number': 'Serial',
-		'Purchase Price': '12.34',
+		'Purchase Price': '86.38',
 		'Purchased From': 'Shop',
 		Notes: '日本語 — notes',
 	})) {
