@@ -304,7 +304,8 @@ export function promoteConfiguredKeyFailure(
 				? String((errorData as { code: unknown }).code)
 				: '';
 		if (
-			status !== 503 ||
+			status === 401 ||
+			(status === 502 && (!code || code === 'HOMEBOX_ERROR')) ||
 			code === 'HOMEBOX_UNAVAILABLE' ||
 			code === 'HOMEBOX_TIMEOUT' ||
 			code === 'HOMEBOX_API_KEY_REJECTED'
