@@ -5,7 +5,7 @@
 	 * Features:
 	 * - Text input for manual entry
 	 * - QR scan button to scan pre-printed QR codes
-	 * - Parses QR URL format: https://homebox.duelion.com/a/{asset_id}
+	 * - Parses QR URL format: https://homebox.example.org/a/{asset_id}
 	 */
 	import { assetIdError } from '#lib/utils/assetId';
 	import { onDestroy } from 'svelte';
@@ -59,7 +59,7 @@
 
 	// Extract asset ID from QR code URL or raw ID
 	function parseAssetIdFromUrl(scannedText: string): string {
-		// Try to parse Homebox asset URL format: https://homebox.duelion.com/a/{asset_id}
+		// Try to parse Homebox asset URL format: https://homebox.example.org/a/{asset_id}
 		// Also supports variations like /a/000-001 or just the raw ID
 		const urlPattern = /\/a\/([^/\s]+)/i;
 		const match = scannedText.match(urlPattern);
