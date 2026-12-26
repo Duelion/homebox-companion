@@ -25,77 +25,125 @@ Two optional settings control different destinations.
 
 ### Existing Compose installations
 
-You can keep your existing Compose file. If you adopt the repository example,
-preserve the volume or bind mount that holds your current `/app/data`. Move any
-inline `HBC_LLM_API_KEY` into the shell environment or the Compose `.env` file.
-Set `HBC_HOMEBOX_URL` there too unless Homebox is reachable at the new default,
-`http://homebox:7745`. Follow the [Compose configuration](#compose-configuration)
-steps to validate and apply the changes.
+You can keep your existing Compose file and data volume. If you pinned the image
+to a specific version, update the tag to `v3.3.0` first. If your QR labels use
+short links, [configure your shorteners](#shortened-qr-labels) before updating.
+
+```bash
+docker compose pull homebox-companion
+docker compose up -d homebox-companion
+```
+
+If you adopt the updated repository Compose example, preserve the volume or
+bind mount containing your existing `/app/data` and review the
+[Compose configuration](#compose-configuration).
 
 ### AI profiles that used an environment proxy
 
-When upgrading from v3.2.2, keep your existing environment settings for the
-first start. Companion saves the active profile's effective API base and
-associates each saved key with its provider and API endpoint. If the active
-profile had no API base, it uses the value of `HBC_LLM_API_BASE` at upgrade
-time. Fallback profiles keep their own routing.
+When upgrading from v3.2.2, keep your existing environment settings for the first start.
 
-After upgrading, change the saved endpoint in **Settings**. Changing the
-environment variable alone won't redirect a saved key. See
-[shared LLM profile credentials](../README.md#shared-llm-profile-credentials)
-for key inheritance and reuse options.
+Companion automatically associates existing API keys with their current provider
+and endpoint. If your active profile relies on `HBC_LLM_API_BASE`, its current
+value is preserved during the upgrade. Fallback profiles keep their own routing.
+
+After upgrading, use **Settings** to change a saved profile's endpoint.
+Changing the environment variable alone won't redirect an existing saved key.
+See [shared LLM profile credentials](../README.md#shared-llm-profile-credentials)
+for details.
 
 ### Unavailable fallback after upgrade
 
-A fallback that cannot inherit the primary key safely is skipped. The primary
-still works. In **Settings**, edit the flagged fallback, verify its API base
-and options, then enter a key for that endpoint. Clear the key only for an
-intentionally keyless provider. Save and test the fallback before relying on it.
+If a fallback profile cannot safely inherit the primary API key, Companion
+skips it and continues using the primary profile.
+
+Edit the flagged fallback in **Settings**, verify its endpoint and enter the
+appropriate API key. Clear the key if the provider doesn't require one.
+Save and test the fallback before relying on it.
 
 ### Shortened QR labels
 
-**Direct Homebox links and plain IDs still work without any changes.** If your
-labels use a URL shortener, Companion now requires you to explicitly trust it.
-This applies to both public and self-hosted services.
+**Direct Homebox links and plain IDs still work without any changes.**
 
-1. Check the URL encoded in a trusted label. For `https://links.example.org/lamp`,
-   keep `https://links.example.org`. Include any custom port and omit the path.
+If your labels use a URL shortener, Companion now requires you to explicitly
+trust it. This applies to both public and self-hosted services.
 
-2. Set the following variable in Companion's environment or your Compose `.env` file.
+#### 1. Identify your shortener's address
 
-   ```dotenv
-   HBC_QR_TRUSTED_SHORTENERS=https://links.example.org
-   ```
+Check the URL encoded in an existing trusted label.
 
-   If one shortener redirects to another, list both addresses separated by a
-   comma. Each entry allows requests to any path on that service. Leave out the
-   final Homebox address. Companion reads the ID without fetching that page.
+| QR label URL | Address to configure |
+|---|---|
+| `https://links.example.org/lamp` | `https://links.example.org` |
+| `https://short.example.com/abc123` | `https://short.example.com` |
+| `http://links.lan:3000/lamp` | `http://links.lan:3000` |
 
-3. Restart Companion and scan a known label. With Docker Compose, make sure
-   the service passes the variable through under `environment` before recreating it.
+Include the protocol, hostname and custom port. Omit the path.
 
-   ```yaml
-   - HBC_QR_TRUSTED_SHORTENERS=${HBC_QR_TRUSTED_SHORTENERS:-}
-   ```
+#### 2. Configure trusted shorteners
 
-   ```bash
-   docker compose up -d --force-recreate homebox-companion
-   ```
+Add the following variable to Companion's environment or your Compose `.env` file.
+
+```dotenv
+HBC_QR_TRUSTED_SHORTENERS=https://links.example.org
+```
+
+For multiple shorteners, separate their addresses with commas.
+
+```dotenv
+HBC_QR_TRUSTED_SHORTENERS=https://links.example.org,http://links.lan:3000
+```
+
+If one shortener redirects to another, include both addresses.
+Only configure services you trust. Each entry permits requests to any path on that service.
+
+You can leave out the final Homebox address. Companion extracts the ID from
+the destination URL without requesting that page.
+
+#### 3. Restart Companion
+
+When using Docker Compose, make sure the service passes the variable through
+under `environment`.
+
+```yaml
+environment:
+  - HBC_QR_TRUSTED_SHORTENERS=${HBC_QR_TRUSTED_SHORTENERS:-}
+```
+
+Recreate the container after pulling the new image.
+
+```bash
+docker compose up -d --force-recreate homebox-companion
+```
+
+Scan an existing label to verify that it opens the expected item or location.
+
+**You do not need to reprint existing labels if their shortener is reachable and supported.**
 
 #### If a short link still fails
 
-- **Local network:** Companion must be able to resolve and reach the hostname
-  on the label. For example, `http://links.lan:3000/lamp` requires
-  `http://links.lan:3000` in the trusted list. Private LAN addresses, local DNS
-  names and custom ports are supported.
-- **HTTPS:** Companion must trust the shortener's certificate. If you use a
-  private certificate authority, mount a CA bundle and set `SSL_CERT_FILE` to
-  its path. Include public roots if you also use public services. You can also
-  set `SSL_CERT_DIR` to an OpenSSL hashed certificate directory.
-- **Blocked addresses:** Loopback, link-local and cloud metadata addresses
-  remain blocked, as do DNS answers mixing public and private addresses.
-  If a label points to `localhost`, replace it with a reachable LAN address
-  or a direct Homebox link.
+**Local networks**
+
+Companion must be able to resolve and reach the hostname encoded in the QR label.
+Private LAN addresses, local DNS names and custom ports are supported.
+
+**HTTPS certificates**
+
+Companion must trust the shortener's certificate. If you use a private certificate
+authority, mount a CA bundle inside the container and set `SSL_CERT_FILE` to its
+path. Include public roots if you also use public services. An OpenSSL hashed
+certificate directory can also be configured through `SSL_CERT_DIR`.
+
+**Blocked addresses**
+
+The following remain blocked even when explicitly listed.
+
+- Loopback addresses, including `localhost`.
+- Link-local addresses.
+- Cloud metadata addresses.
+- DNS responses mixing public and private addresses.
+
+If your labels use an unsupported address, replace them with a reachable LAN
+address or direct Homebox links.
 
 Thanks to Ugur Celik (@ucsurf) for reporting the server-side request forgery (SSRF) risk in QR link resolution.
 
