@@ -77,6 +77,8 @@ async def test_mcp_update_preserves_override_then_clears_on_move():
         "locationId": "other-location",
         "location": {"id": "resolved"},
     }
+    current = client.get_item.return_value
+    client.get_item.side_effect = [current, current, {"id": "new-container"}]
     client.update_item.return_value = {"id": "item", "name": "Item"}
     tool = UpdateItemTool()
 
@@ -85,7 +87,7 @@ async def test_mcp_update_preserves_override_then_clears_on_move():
     await tool.execute(client, "token", tool.Params(item_id="item", parent_id="new-container"))
     assert "locationId" not in client.update_item.await_args.args[2]
     assert client.update_item.await_args.args[2]["parentId"] == "new-container"
-    assert client.get_item.await_count == 2
+    assert client.get_item.await_count == 3
 
 
 @pytest.mark.asyncio
@@ -376,7 +378,10 @@ LOCATION = {
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("parent_id", "expected_parent"), [("house", "house"), (None, None), ("", None)])
-async def test_location_update_keeps_existing_entity_fields(parent_id, expected_parent):
+@pytest.mark.parametrize(("description", "expected_description"), [(None, "Detached"), ("", ""), ("New", "New")])
+async def test_location_update_keeps_existing_entity_fields(
+    parent_id, expected_parent, description, expected_description
+):
     puts: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -387,13 +392,13 @@ async def test_location_update_keeps_existing_entity_fields(parent_id, expected_
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
         client = HomeboxClient(base_url="http://homebox.test/api/v1", client=http_client)
-        await client.update_location("token", "garage", name="Workshop", description="", parent_id=parent_id)
+        await client.update_location("token", "garage", name="Workshop", description=description, parent_id=parent_id)
 
     [put] = puts
     assert put.url.path == "/api/v1/entities/garage"
     body = httpx.Response(200, content=put.content).json()
     assert body["name"] == "Workshop"
-    assert body["description"] == ""
+    assert body["description"] == expected_description
     assert body["parentId"] == expected_parent
     assert body["notes"] == "Key under the mat"
     assert body["insured"] is True
@@ -547,3 +552,59 @@ async def test_direct_override_unknown_status_blocks_but_ordinary_edit_passes(st
         assert payload["tagIds"] == ["tag-1"]
         assert payload["warrantyExpires"] == FULL_ITEM["warrantyExpires"]
         gateway.get_version.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_location_api_rename_preserves_parent_and_cycle_returns_422():
+    from fastapi import HTTPException
+    from pydantic import SecretStr
+
+    from homebox_companion.homebox.auth import HomeboxAccess, HomeboxAuthKind
+    from homebox_companion.homebox.client import HomeboxGateway
+    from server.api.locations import update_location
+    from server.schemas.locations import LocationUpdate
+
+    parents = []
+
+    def handler(request):
+        if request.method == "PUT":
+            parents.append(httpx.Response(200, content=request.content).json()["parentId"])
+        return httpx.Response(200, json=LOCATION)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        gateway = HomeboxGateway(
+            HomeboxClient(base_url="http://homebox.test/api/v1", client=http),
+            HomeboxAccess(SecretStr("dummy"), HomeboxAuthKind.LEGACY, "test"),
+        )
+        for update in (LocationUpdate(name="New"), LocationUpdate(name="New", parent_id=None)):
+            await update_location(location_id="garage", data=update, gateway=gateway)
+        assert parents == ["house", None]
+        with pytest.raises(HTTPException) as err:
+            await update_location(
+                location_id="garage", data=LocationUpdate(name="New", parent_id="garage"), gateway=gateway
+            )
+        assert err.value.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_picker_paginates_and_rejects_repeats():
+    from fastapi import HTTPException
+
+    from server.api.items import list_items
+
+    gateway = AsyncMock()
+
+    def page(key):
+        return {"total": 2, "items": [{"id": key, "name": key}]}
+
+    gateway.list_items.side_effect = [page("A"), page("B"), page("A"), page("A")]
+    assert [row["id"] for row in await list_items(gateway, "box")] == ["A", "B"]
+    with pytest.raises(HTTPException):
+        await list_items(gateway, "box")
+
+    assert gateway.list_items.await_args_list[1].kwargs == {"location_id": "box", "page": 2, "page_size": 500}
+    for bad in ({"items": []}, {"items": [], "total": 2}, {"items": [], "total": 3}):
+        gateway.list_items.side_effect = [page("A"), bad]
+        with pytest.raises(HTTPException) as error:
+            await list_items(gateway, "box")
+        assert error.value.status_code == 503

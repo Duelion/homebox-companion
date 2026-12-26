@@ -3,13 +3,13 @@
 	import { resolve } from '$app/paths';
 	import CircleAlert from '@lucide/svelte/icons/circle-alert';
 	import Lock from '@lucide/svelte/icons/lock';
-	import { auth } from '$lib/api';
-	import { authStore } from '$lib/stores/auth.svelte';
-	import { showToast } from '$lib/stores/ui.svelte';
-	import { resetLocationState } from '$lib/stores/locations.svelte';
-	import { scanWorkflow } from '$lib/workflows/scan.svelte';
-	import { authLogger as log } from '$lib/utils/logger';
-	import { completeLegacyLogin } from '$lib/services/bootstrap';
+	import { auth } from '#lib/api';
+	import { authStore } from '#lib/stores/auth.svelte';
+	import { showToast } from '#lib/stores/ui.svelte';
+	import { resetLocationState } from '#lib/stores/locations.svelte';
+	import { scanWorkflow } from '#lib/workflows/scan.svelte';
+	import { authLogger as log } from '#lib/utils/logger';
+	import { completeLegacyLogin } from '#lib/services/bootstrap';
 	import Button from './Button.svelte';
 	import Modal from './Modal.svelte';
 

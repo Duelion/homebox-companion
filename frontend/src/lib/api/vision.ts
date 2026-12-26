@@ -31,6 +31,7 @@ export interface MergeOptions {
 }
 
 export interface CorrectOptions {
+	additionalImages?: readonly File[];
 	signal?: AbortSignal;
 }
 
@@ -163,6 +164,7 @@ export const vision = {
 
 		const formData = new FormData();
 		formData.append('image', image);
+		for (const file of options.additionalImages ?? []) formData.append('additional_images', file);
 		formData.append('current_item', JSON.stringify(currentItem));
 		formData.append('correction_instructions', correctionInstructions);
 

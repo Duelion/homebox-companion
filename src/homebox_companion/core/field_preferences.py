@@ -24,6 +24,8 @@ from pathlib import Path
 from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+DEFAULT_ITEM_NAME = "[Type] [Brand] [Model] [Specs], Title Case, item type first for searchability"
+
 # Logical location; the Docker image links this file into its data volume.
 CONFIG_DIR = Path("config")
 PREFERENCES_FILE = CONFIG_DIR / "field_preferences.json"
@@ -65,7 +67,7 @@ class FieldPreferences(BaseSettings):
     )
 
     # Item naming instructions - env var: HBC_AI_NAME
-    name: str = "[Type] [Brand] [Model] [Specs], Title Case, item type first for searchability"
+    name: str = DEFAULT_ITEM_NAME
 
     # Naming examples - env var: HBC_AI_NAMING_EXAMPLES
     naming_examples: str = (
@@ -88,7 +90,7 @@ class FieldPreferences(BaseSettings):
     serial_number: str = "Only when S/N text is visible on sticker/label/engraving"
 
     # Purchase price extraction - env var: HBC_AI_PURCHASE_PRICE
-    purchase_price: str = "Only from visible price tag/receipt. Just the number."
+    purchase_price: str = "Visible unit price. Divide pack cost by recorded quantity if clear, else null."
 
     # Purchase from extraction - env var: HBC_AI_PURCHASE_FROM
     purchase_from: str = "Only from visible packaging/receipt or user-specified"

@@ -8,11 +8,11 @@
  * - Default tag loading
  */
 
-import { assetIdError } from '$lib/utils/assetId';
-import { vision, fieldPreferences } from '$lib/api/index';
-import { tagStore } from '$lib/stores/tags.svelte';
-import { workflowLogger as log } from '$lib/utils/logger';
-import type { CapturedImage, ReviewItem, Progress, ImageAnalysisStatus } from '$lib/types';
+import { assetIdError } from '#lib/utils/assetId';
+import { vision, fieldPreferences } from '#lib/api/index';
+import { tagStore } from '#lib/stores/tags.svelte';
+import { workflowLogger as log } from '#lib/utils/logger';
+import type { CapturedImage, ReviewItem, Progress, ImageAnalysisStatus } from '#lib/types';
 
 // =============================================================================
 // CONCURRENCY CONTROL
@@ -283,6 +283,7 @@ export class AnalysisService {
 					allDetectedItems.push({
 						...item,
 						tag_ids: tagIds,
+						sourceCardId: result.image.cardId,
 						sourceImageIndex: result.imageIndex,
 						originalFile: result.image.file,
 						additionalImages: result.image.additionalFiles || [],
@@ -339,7 +340,7 @@ export class AnalysisService {
 			return { success: false, items: [], error: 'No images to analyze', failedCount: 0 };
 		}
 
-		if (images.some((image) => assetIdError(image.assetId))) {
+		if (images.some((image) => !image.separateItems && assetIdError(image.assetId))) {
 			return {
 				success: false,
 				items: [],
@@ -453,7 +454,9 @@ export class AnalysisService {
 
 		// Merge with existing items
 		if (result.cancelled) return result;
-		const allItems = [...existingItems, ...result.items];
+		const allItems = [...existingItems, ...result.items].sort(
+			(a, b) => a.sourceImageIndex - b.sourceImageIndex
+		);
 
 		return {
 			success: result.success || allItems.length > 0,
@@ -477,7 +480,7 @@ export class AnalysisService {
 			return { success: false, items: [], error: 'No images to analyze', failedCount: 0 };
 		}
 
-		if (images.some((image) => assetIdError(image.assetId))) {
+		if (images.some((image) => !image.separateItems && assetIdError(image.assetId))) {
 			return {
 				success: false,
 				items: [],

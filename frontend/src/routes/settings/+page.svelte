@@ -10,15 +10,15 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { onMount, onDestroy } from 'svelte';
-	import { authStore } from '$lib/stores/auth.svelte';
-	import { getInitPromise } from '$lib/services/bootstrap';
-	import { settingsService } from '$lib/workflows/settings.svelte';
+	import { authStore } from '#lib/stores/auth.svelte';
+	import { getInitPromise } from '#lib/services/bootstrap';
+	import { settingsService } from '#lib/workflows/settings.svelte';
 
-	import AccountSection from '$lib/components/settings/AccountSection.svelte';
-	import AboutSection from '$lib/components/settings/AboutSection.svelte';
-	import FieldPrefsSection from '$lib/components/settings/FieldPrefsSection.svelte';
-	import LLMProfilesSection from '$lib/components/settings/LLMProfilesSection.svelte';
-	import LogsSection from '$lib/components/settings/LogsSection.svelte';
+	import AccountSection from '#lib/components/settings/AccountSection.svelte';
+	import AboutSection from '#lib/components/settings/AboutSection.svelte';
+	import FieldPrefsSection from '#lib/components/settings/FieldPrefsSection.svelte';
+	import LLMProfilesSection from '#lib/components/settings/LLMProfilesSection.svelte';
+	import LogsSection from '#lib/components/settings/LogsSection.svelte';
 
 	onMount(async () => {
 		// Wait for auth initialization to complete to avoid race conditions

@@ -4,12 +4,12 @@
 	import ArrowRight from '@lucide/svelte/icons/arrow-right';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { auth, getConfig, setDemoMode } from '$lib/api';
-	import { authStore } from '$lib/stores/auth.svelte';
-	import { showToast, setLoading } from '$lib/stores/ui.svelte';
-	import { authLogger as log } from '$lib/utils/logger';
-	import { completeLegacyLogin, getInitPromise } from '$lib/services/bootstrap';
-	import Button from '$lib/components/Button.svelte';
+	import { auth, getConfig, setDemoMode } from '#lib/api';
+	import { authStore } from '#lib/stores/auth.svelte';
+	import { showToast, setLoading } from '#lib/stores/ui.svelte';
+	import { authLogger as log } from '#lib/utils/logger';
+	import { completeLegacyLogin, getInitPromise } from '#lib/services/bootstrap';
+	import Button from '#lib/components/Button.svelte';
 	import { onMount } from 'svelte';
 
 	let email = $state('');
@@ -99,22 +99,22 @@
 	<title>Login - Homebox Companion</title>
 </svelte:head>
 
-<div class="animate-in flex flex-col items-center justify-center pb-16 pt-8">
+<div class="flex animate-in flex-col items-center justify-center pt-8 pb-16">
 	{#if isCheckingAuth}
 		<!-- Loading state during auth check -->
 		<div class="flex flex-col items-center gap-4">
 			<div
-				class="animate-spin rounded-full border-4 border-primary-500/30 border-t-primary-500 size-12"
+				class="size-12 animate-spin rounded-full border-4 border-primary-500/30 border-t-primary-500"
 			></div>
 			<p class="text-body-sm text-neutral-400">Loading...</p>
 		</div>
 	{:else if authStore.isLegacy && !authStore.isAuthenticated}
 		<!-- Refined logo icon -->
 		<div
-			class="mb-6 flex items-center justify-center rounded-2xl bg-primary-600/20 shadow-lg size-20"
+			class="mb-6 flex size-20 items-center justify-center rounded-2xl bg-primary-600/20 shadow-lg"
 		>
 			<svg
-				class="text-primary-400 size-14"
+				class="size-14 text-primary-400"
 				fill="none"
 				stroke="currentColor"
 				viewBox="0 0 24 24"
@@ -161,7 +161,7 @@
 					<button
 						type="button"
 						onclick={togglePasswordVisibility}
-						class="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-300"
+						class="absolute top-1/2 right-3 -translate-y-1/2 rounded-lg p-1.5 text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-300"
 						aria-label={showPassword ? 'Hide password' : 'Show password'}
 					>
 						{#if showPassword}

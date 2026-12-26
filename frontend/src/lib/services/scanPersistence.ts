@@ -1,5 +1,5 @@
-import { createUuidV4 } from '$lib/utils/uuid';
-import type { CapturedImage, ReviewItem, ConfirmedItem } from '$lib/types';
+import { createUuidV4 } from '#lib/utils/uuid';
+import type { CapturedImage, ReviewItem, ConfirmedItem } from '#lib/types';
 import {
 	type StoredSession,
 	serializeImage,
@@ -12,7 +12,7 @@ import {
 	revokeImageObjectUrls,
 } from './serialize';
 import * as storage from './sessionPersistence';
-import { workflowLogger as log } from '$lib/utils/logger';
+import { workflowLogger as log } from '#lib/utils/logger';
 
 export { captureSessionScope } from './sessionPersistence';
 export type { SessionSummary } from './sessionPersistence';

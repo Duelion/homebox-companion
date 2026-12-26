@@ -1,4 +1,4 @@
-import type { ReviewItem } from '$lib/types';
+import type { ReviewItem } from '#lib/types';
 
 /** Synchronize review photos while retaining compression only for an unchanged ordered list. */
 export function prepareReviewItem(

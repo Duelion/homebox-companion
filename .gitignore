@@ -45,6 +45,11 @@ temp_test_expiry.py
 # Contributor analysis working files
 docs/contributor_analysis/**
 
+# Local release draft, implementation plan and benchmark results
+/RELEASE_NOTES.md
+/docs/implementation-plan.md
+/docs/location-benchmark.md
+
 # Local agent instructions and working files
 /AGENTS.md
 /scratch_pad/

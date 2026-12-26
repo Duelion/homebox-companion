@@ -4,10 +4,13 @@ import asyncio
 import re
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Query
 from loguru import logger
 
 from homebox_companion import HomeboxGateway
+from homebox_companion.core.exceptions import HomeboxAuthError, HomeboxCompanionError
+from homebox_companion.homebox.totals import location_totals
 
 from ..dependencies import get_gateway
 from ..schemas.locations import LocationCreate, LocationUpdate
@@ -60,21 +63,45 @@ async def get_locations(
 @router.get("/locations/tree")
 async def get_locations_tree(
     gateway: Annotated[HomeboxGateway, Depends(get_gateway)],
+    include_item_totals: bool = False,
 ) -> list[dict[str, Any]]:
     """Fetch the full recursive location tree for hierarchical navigation and search.
 
     Uses the native Homebox tree endpoint which returns all nesting levels,
     ensuring deeply nested locations are visible in search results.
+    Totals are opt-in because they also require reading the item inventory.
     """
+    if include_item_totals:
+        try:
+            async with asyncio.timeout(30):
+                return sort_tree_naturally(await location_totals(gateway))
+        except HomeboxAuthError:
+            raise
+        except (
+            HomeboxCompanionError,
+            httpx.HTTPError,
+            TimeoutError,
+            ValueError,
+            KeyError,
+            TypeError,
+            ArithmeticError,
+        ) as exc:
+            logger.warning("Location totals unavailable ({})", type(exc).__name__)
+            raise HTTPException(503, "Recursive totals unavailable") from exc
     return sort_tree_naturally(await gateway.get_location_tree())
 
 
 @router.get("/locations/{location_id}")
 async def get_location(
     location_id: str,
+    *,
+    enrich: bool = True,
     gateway: Annotated[HomeboxGateway, Depends(get_gateway)],
 ) -> dict[str, Any]:
     """Fetch a specific location by ID with its children enriched with their own children info."""
+    if not enrich:
+        location = await gateway.get_location(location_id)
+        return {**location, "children": sort_tree_naturally(location.get("children") or [])}
     # Fetch location details and flat list (for itemCount) in parallel
     location, all_locations = await asyncio.gather(
         gateway.get_location(location_id),
@@ -137,9 +164,13 @@ async def update_location(
     gateway: Annotated[HomeboxGateway, Depends(get_gateway)],
 ) -> dict[str, Any]:
     """Update an existing location."""
-    return await gateway.update_location(
-        location_id=location_id,
-        name=data.name,
-        description=data.description,
-        parent_id=data.parent_id,
-    )
+    try:
+        return await gateway.update_location(
+            location_id=location_id,
+            name=data.name,
+            description=data.description if "description" in data.model_fields_set else None,
+            parent_id=data.parent_id,
+            preserve_parent="parent_id" not in data.model_fields_set,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc

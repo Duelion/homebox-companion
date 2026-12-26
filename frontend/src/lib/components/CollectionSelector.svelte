@@ -1,12 +1,12 @@
 <script lang="ts">
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import Layers from '@lucide/svelte/icons/layers';
-	import { collectionStore } from '$lib/stores/collection.svelte';
-	import { locationStore } from '$lib/stores/locations.svelte';
-	import { clearTagsCache, fetchTags } from '$lib/stores/tags.svelte';
-	import { scanWorkflow } from '$lib/workflows/scan.svelte';
-	import { locationNavigator } from '$lib/services/locationNavigator.svelte';
-	import { showToast } from '$lib/stores/ui.svelte';
+	import { collectionStore } from '#lib/stores/collection.svelte';
+	import { locationStore } from '#lib/stores/locations.svelte';
+	import { clearTagsCache, fetchTags } from '#lib/stores/tags.svelte';
+	import { scanWorkflow } from '#lib/workflows/scan.svelte';
+	import { locationNavigator } from '#lib/services/locationNavigator.svelte';
+	import { showToast } from '#lib/stores/ui.svelte';
 
 	let open = $state(false);
 	let dropdownRef = $state<HTMLDivElement | null>(null);
@@ -82,12 +82,12 @@
 
 		{#if open}
 			<div
-				class="absolute left-0 top-full z-50 mt-1 min-w-48 rounded-xl border border-neutral-700 bg-neutral-900 py-1 shadow-xl"
+				class="absolute top-full left-0 z-50 mt-1 min-w-48 rounded-xl border border-neutral-700 bg-neutral-900 py-1 shadow-xl"
 				role="listbox"
 				aria-labelledby="collection-selector"
 			>
 				{#each collectionStore.groups as group (group.id)}
-					{@const isSelected = group.id === collectionStore.selectedId}
+					{const isSelected = $derived(group.id === collectionStore.selectedId)}
 					<button
 						type="button"
 						role="option"

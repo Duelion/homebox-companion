@@ -71,7 +71,7 @@ test('AI correction applies extended fields and keeps the review photo', async (
 		['Manufacturer', 'Acme'],
 		['Model Number', 'L2'],
 		['Serial Number', 'S2'],
-		['Purchase Price', '12'],
+		['Purchase Price', '24'],
 		['Purchased From', 'Shop'],
 		['Notes', 'Working'],
 	]) {

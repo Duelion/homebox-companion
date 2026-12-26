@@ -273,6 +273,9 @@ async def approve_action(
             display_info=approval.display_info,
         )
 
+        if result.metadata and result.metadata.get("warning"):
+            confirmation += " " + result.metadata["warning"]
+
         # Log successful approval execution for audit trail
         logger.info(
             f"Approved action executed: {approval.tool_name} (approval_id={approval_id}, success={result.success})"

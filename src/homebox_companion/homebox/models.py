@@ -98,7 +98,7 @@ class Location(BaseModel):
     id: str = ""
     name: str = ""
     description: str = ""
-    item_count: int = Field(default=0, alias="itemCount")
+    item_count: float = Field(default=0, alias="itemCount")
     children: list[Location] = Field(default_factory=list)
 
 

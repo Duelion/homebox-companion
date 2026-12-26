@@ -5,7 +5,7 @@
  * messages, streaming state, and pending approvals.
  */
 
-import { browser } from '$app/environment';
+import { browser } from '$app/env';
 import { chat, type ChatEvent, type ChatStatusResponse, type PendingApproval } from '../api/chat';
 import { locationNavigator } from '../services/locationNavigator.svelte';
 import { chatLogger as log } from '../utils/logger';
@@ -29,7 +29,46 @@ export interface ToolResult {
 	isExecuting?: boolean; // Track if tool is currently executing
 }
 
+// Limit persisted receipts to fields that were part of the approved change.
+// The returned Homebox entity is authoritative even if it differs from the draft.
+function savedFields(params: Record<string, unknown>, data: unknown): string[] {
+	if (!data || typeof data !== 'object' || Array.isArray(data)) return [];
+	const row = data as Record<string, unknown>;
+	const fields: string[] = [];
+	for (const [param, key, label] of [
+		['purchase_price', 'purchasePrice', 'Purchase price'],
+		['quantity', 'quantity', 'Quantity'],
+		['name', 'name', 'Name'],
+		['description', 'description', 'Description'],
+		['notes', 'notes', 'Notes'],
+		['manufacturer', 'manufacturer', 'Manufacturer'],
+		['serial_number', 'serialNumber', 'Serial number'],
+		['model_number', 'modelNumber', 'Model number'],
+		['purchase_from', 'purchaseFrom', 'Purchased from'],
+		['color', 'color', 'Color'],
+		['insured', 'insured', 'Insured'],
+		['archived', 'archived', 'Archived'],
+	] as const) {
+		if (params[param] == null && params[key] == null) continue;
+		const value = row[key];
+		if (typeof value === 'number' && Number.isFinite(value)) {
+			fields.push(
+				label +
+					' ' +
+					value.toLocaleString(undefined, {
+						minimumFractionDigits: key === 'purchasePrice' ? 2 : 0,
+						maximumFractionDigits: 20,
+					})
+			);
+		} else if (typeof value === 'string' || typeof value === 'boolean') {
+			fields.push(label + ' ' + (value === '' ? 'cleared' : String(value)));
+		}
+	}
+	return fields;
+}
+
 export interface ExecutedAction {
+	savedFields?: string[];
 	toolName: string;
 	entityName?: string; // Display name of the entity affected (item, location, tag)
 	success: boolean;
@@ -123,8 +162,8 @@ class ChatStore {
 	/** Timeout handles for stuck tool cleanup, keyed by executionId */
 	private toolTimeouts = new Map<string, ReturnType<typeof setTimeout>>();
 
-	/** Timeout duration for stuck tools (90 seconds) */
-	private static readonly TOOL_TIMEOUT_MS = 90_000;
+	/** Results arrive together after the longest tool deadline (120s), plus transport time. */
+	private static readonly TOOL_TIMEOUT_MS = 150_000;
 
 	/** Backend session ID for synchronization */
 	private _sessionId: string | null = null;
@@ -631,9 +670,7 @@ class ChatStore {
 					success: false,
 					rejected: true,
 				} as ExecutedAction,
-				text: entityName
-					? `⊘ ${approval.tool_name}: ${entityName} (superseded)`
-					: `⊘ ${approval.tool_name} (superseded)`,
+				text: entityName ? `Change dismissed · ${entityName}` : 'Change dismissed',
 			};
 		});
 
@@ -712,6 +749,8 @@ class ChatStore {
 		}
 
 		this.cleanupPendingTools('Cancelled');
+		const message = this._messages.find((m) => m.id === this.streamingMessageId);
+		if (message) this.appendContent((message.content ? '\n\n' : '') + 'Response stopped.');
 		this.handleComplete();
 	}
 
@@ -823,9 +862,7 @@ class ChatStore {
 						success: false,
 						rejected: true,
 					} as ExecutedAction,
-					text: entityName
-						? `⊘ ${approval.tool_name}: ${entityName} (expired)`
-						: `⊘ ${approval.tool_name} (expired)`,
+					text: entityName ? `Approval expired · ${entityName}` : 'Approval expired',
 				};
 			});
 
@@ -887,10 +924,15 @@ class ChatStore {
 				},
 			];
 
+			const saved =
+				result.success && toolName.startsWith('update_')
+					? savedFields({ ...approval.parameters, ...modifiedParams }, result.data)
+					: [];
 			// Add executed action to the last assistant message
 			const executedAction: ExecutedAction = {
 				toolName,
 				entityName,
+				savedFields: saved,
 				success: result.success,
 				error: result.success ? undefined : result.error,
 			};
@@ -912,7 +954,7 @@ class ChatStore {
 				};
 
 				// Append confirmation text to existing content
-				if (result.confirmation) {
+				if (result.confirmation && !saved.length) {
 					const separator = msg.content ? '\n\n' : '';
 					updates.content = msg.content + separator + result.confirmation;
 				}
@@ -1007,7 +1049,7 @@ class ChatStore {
 			}
 
 			// Generate rejection confirmation text (similar to approved actions)
-			const rejectionText = entityName ? `⊘ ${toolName}: ${entityName}` : `⊘ ${toolName}`;
+			const rejectionText = entityName ? `Change rejected · ${entityName}` : 'Change rejected';
 
 			this._messages = this._messages.map((msg, idx) => {
 				if (idx !== lastAssistantIndex) return msg;

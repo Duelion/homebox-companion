@@ -1,12 +1,13 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	/**
 	 * ItemCoreFields - Shared form fields for name, quantity, and description
 	 *
 	 * Used by both the review page and approval panel for consistent item editing.
 	 * Supports compact (sm) and regular (md) sizing.
 	 */
-	import { expandable } from '$lib/actions/expandable';
-	import { itemNameError, itemQuantityError } from '$lib/utils/itemValidation';
+	import { expandable } from '#lib/actions/expandable';
+	import { itemNameError, itemQuantityError } from '#lib/utils/itemValidation';
 	import type { FormSize } from './types';
 	import { getInputClass, getLabelClass } from './types';
 
@@ -62,7 +63,7 @@
 				rows="1"
 				placeholder="Item name"
 				class="input-expandable"
-				use:expandable
+				{@attach fromAction(expandable, () => ({}))}
 				{disabled}></textarea>
 		{/if}
 		{#if nameError}<p
@@ -114,7 +115,7 @@
 				rows="1"
 				placeholder="Optional description"
 				class="input-expandable"
-				use:expandable
+				{@attach fromAction(expandable, () => ({}))}
 				{disabled}></textarea>
 		{/if}
 	</div>

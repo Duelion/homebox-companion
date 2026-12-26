@@ -8,6 +8,7 @@ Uses the ToolExecutor service for centralized tool execution.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Annotated, Any
 
@@ -128,11 +129,15 @@ async def execute_mcp_tool(
 
     # Execute via ToolExecutor
     logger.debug(f"Executing MCP tool via HTTP: {tool_name}")
-    result = await executor.execute(
-        tool_name,
-        tool_args,
-        context=ToolExecutionContext.for_gateway(gateway),
-    )
+    try:
+        async with asyncio.timeout(120 if tool_name == "get_inventory_statistics" else None):
+            result = await executor.execute(
+                tool_name,
+                tool_args,
+                context=ToolExecutionContext.for_gateway(gateway),
+            )
+    except TimeoutError:
+        return JSONResponse(status_code=504, content={"success": False, "error": "Tool timed out"})
 
     if not result.success:
         return JSONResponse(status_code=400, content=result.to_dict())

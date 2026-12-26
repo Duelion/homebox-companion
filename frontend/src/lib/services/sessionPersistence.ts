@@ -11,12 +11,12 @@
  * - Storage operations are called by the workflow's autosave and explicit checkpoints
  */
 
-import { browser } from '$app/environment';
+import { browser } from '$app/env';
 import { openDB, type IDBPDatabase } from 'idb';
 import type { StoredSession } from './serialize';
-import { createLogger } from '$lib/utils/logger';
-import { authStore } from '$lib/stores/auth.svelte';
-import { collectionStore } from '$lib/stores/collection.svelte';
+import { createLogger } from '#lib/utils/logger';
+import { authStore } from '#lib/stores/auth.svelte';
+import { collectionStore } from '#lib/stores/collection.svelte';
 
 const log = createLogger({ prefix: 'SessionPersistence' });
 

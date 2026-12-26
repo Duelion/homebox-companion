@@ -9,13 +9,13 @@
  *
  * Uses Svelte 5 runes for fine-grained reactivity.
  */
-import { locations as locationsApi } from '$lib/api';
-import { locationStore } from '$lib/stores/locations.svelte';
-import { scanWorkflow } from '$lib/workflows/scan.svelte';
-import { authStore } from '$lib/stores/auth.svelte';
-import { showToast } from '$lib/stores/ui.svelte';
-import { createLogger } from '$lib/utils/logger';
-import type { Location } from '$lib/types';
+import { locations as locationsApi } from '#lib/api';
+import { locationStore } from '#lib/stores/locations.svelte';
+import { scanWorkflow } from '#lib/workflows/scan.svelte';
+import { authStore } from '#lib/stores/auth.svelte';
+import { showToast } from '#lib/stores/ui.svelte';
+import { createLogger } from '#lib/utils/logger';
+import type { Location } from '#lib/types';
 
 const log = createLogger({ prefix: 'LocationNavigator' });
 
@@ -101,7 +101,11 @@ class LocationNavigator {
 					})
 				: await locationsApi.update(selected!.id, {
 						name: data.name,
-						description: data.description,
+						// Tree rows may omit descriptions. Leave untouched text to Homebox.
+						description:
+							data.description === (selected!.description ?? '').trim()
+								? undefined
+								: data.description,
 					});
 		if (!valid()) return;
 
@@ -129,7 +133,6 @@ class LocationNavigator {
 			const tree = await locationsApi.tree();
 			if (!valid()) return;
 			locationStore.setTree(tree);
-			locationStore.setFlatList(tree);
 			if (sameView() && locationStore.path.length === 0) locationStore.setCurrentLevel(tree);
 			const parentId = locationStore.path.at(-1)?.id;
 			if (sameView() && parentId) {
@@ -164,9 +167,6 @@ class LocationNavigator {
 			log.debug('Loaded location tree, top-level count:', tree.length);
 			locationStore.setTree(tree);
 			locationStore.setCurrentLevel(tree);
-
-			// Build flat list for search from the tree (preserves hierarchy for disambiguation)
-			locationStore.setFlatList(tree);
 		} catch (error) {
 			if (!valid() || (error instanceof Error && error.name === 'AbortError')) return;
 			log.error('Failed to load locations', error);
@@ -204,6 +204,8 @@ class LocationNavigator {
 				const tree = await locationsApi.tree();
 				if (!valid()) return;
 				locationStore.setTree(tree);
+				const path = locationStore.getPathTo(parentId);
+				if (path.length) locationStore.setPath(path);
 			} else {
 				// Refresh top-level locations (tree fetch covers both tree cache and current level)
 				const tree = await locationsApi.tree();
@@ -212,9 +214,6 @@ class LocationNavigator {
 				locationStore.setCurrentLevel(tree);
 				this._currentLocation = null;
 			}
-
-			// Also refresh flat list for search from the refreshed tree
-			locationStore.setFlatList(locationStore.tree);
 		} catch (error) {
 			if (!valid() || (error instanceof Error && error.name === 'AbortError')) return;
 			log.error('Failed to refresh current level', error);
@@ -382,6 +381,7 @@ class LocationNavigator {
 	async clearSelection(): Promise<void> {
 		const valid = this.guardOperation();
 		const previousPath = [...locationStore.path];
+		const selected = locationStore.selected;
 		locationStore.setSelected(null);
 		scanWorkflow.clearLocation();
 
@@ -392,6 +392,11 @@ class LocationNavigator {
 
 			// Fetch the location details to get current children
 			const lastPathItem = previousPath[previousPath.length - 1];
+			// A picker selection may have changed the path without navigating into it.
+			if (this._currentLocation?.id !== lastPathItem.id) {
+				this._currentLocation = selected?.id === lastPathItem.id ? selected : lastPathItem;
+				locationStore.setCurrentLevel(this._currentLocation.children ?? []);
+			}
 			this._isLoading = true;
 			try {
 				const details = await locationsApi.get(lastPathItem.id);
@@ -443,8 +448,14 @@ class LocationNavigator {
 
 		this._isLoading = true;
 		try {
-			const details = await locationsApi.get(locationStore.selected.id);
+			// The picker and destination paths come from the tree, not the details response.
+			// Refresh both before publishing either so they describe the same refresh.
+			const [details, tree] = await Promise.all([
+				locationsApi.get(locationStore.selected.id),
+				locationsApi.tree(),
+			]);
 			if (!valid()) return;
+			locationStore.setTree(tree);
 			locationStore.setSelected({
 				id: details.id,
 				name: details.name,
@@ -452,12 +463,16 @@ class LocationNavigator {
 				itemCount: details.itemCount ?? 0,
 				children: details.children || [],
 			});
-			// Update workflow if name changed
-			if (details.name !== scanWorkflow.state.locationName) {
+			const path = locationStore.getPathTo(details.id);
+			if (path.length) locationStore.setPath(path);
+			else await this.updateBreadcrumbNames();
+			if (
+				valid() &&
+				(details.name !== scanWorkflow.state.locationName ||
+					locationStore.selectedPath !== scanWorkflow.state.locationPath)
+			) {
 				scanWorkflow.setLocation(details.id, details.name, locationStore.selectedPath);
 			}
-			// Also update breadcrumb names in case parent locations were renamed
-			await this.updateBreadcrumbNames();
 		} catch (error) {
 			if (!valid() || (error instanceof Error && error.name === 'AbortError')) return;
 			log.error('Failed to refresh selected location', error);

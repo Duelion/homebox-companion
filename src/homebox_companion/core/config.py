@@ -9,6 +9,7 @@ Environment Variables:
     HBC_LINK_BASE_URL: Optional public-facing URL for Homebox links shown to users.
         Defaults to HBC_HOMEBOX_URL if not set. Useful when the API is accessed
         internally (e.g., 127.0.0.1) but users access via a public domain.
+    HBC_QR_TRUSTED_SHORTENERS: Comma-separated HTTP(S) origins allowed to resolve QR short links.
     HBC_OPENAI_API_KEY: (Legacy) API key for LLM provider (use HBC_LLM_API_KEY instead)
     HBC_OPENAI_MODEL: (Legacy) LLM model to use (use HBC_LLM_MODEL instead, default: gpt-5.6-luna)
     HBC_LLM_API_KEY: API key for the configured LLM provider (preferred)
@@ -42,6 +43,7 @@ from __future__ import annotations
 from enum import StrEnum
 from functools import lru_cache
 
+import httpx
 from pydantic import Field, SecretStr, computed_field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -84,6 +86,47 @@ class Settings(BaseSettings):
     homebox_api_key: SecretStr | None = None
     # Optional public-facing URL for links (defaults to homebox_url)
     link_base_url: str = ""
+    qr_trusted_shorteners: str = ""
+
+    @field_validator("qr_trusted_shorteners")
+    @classmethod
+    def validate_shorteners(cls, value: str) -> str:
+        origins = []
+        for entry in value.split(","):
+            origin = entry.strip()
+            if not origin:
+                continue
+            authority = origin.partition("://")[2].removesuffix("/")
+            # Ignore the colons inside a bracketed IPv6 address. Check the
+            # spelling before HTTPX normalizes explicit default ports.
+            _, separator, port = authority.rpartition("]")[2].partition(":")
+            if separator and not (port.isascii() and port.isdecimal()):
+                raise ValueError("Expected a numeric QR shortener port")
+            try:
+                url = httpx.URL(origin)
+            except httpx.InvalidURL:
+                raise ValueError("Expected a QR shortener origin such as https://links.example.org") from None
+            if (
+                url.scheme not in {"http", "https"}
+                or not url.raw_host
+                or (url.port is not None and not 1 <= url.port <= 65535)
+                or any(c in origin for c in "@?#%*\\")
+                or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in origin)
+                or "/" in authority
+                or not authority
+            ):
+                raise ValueError("Use exact HTTP(S) QR shortener origins without paths, credentials or wildcards")
+            origins.append(str(url.copy_with(path="")))
+        return ",".join(origins)
+
+    @property
+    def qr_shortener_origins(self) -> frozenset[tuple[str, bytes, int | None]]:
+        return frozenset(
+            (url.scheme, url.raw_host, url.port)
+            for origin in self.qr_trusted_shorteners.split(",")
+            if origin
+            for url in [httpx.URL(origin)]
+        )
 
     # Backward compatibility: Also accepts HBC_OPENAI_API_KEY and HBC_OPENAI_MODEL
     # These are legacy env vars from before the LiteLLM migration
@@ -94,6 +137,7 @@ class Settings(BaseSettings):
     llm_api_key: str = ""
     llm_model: str = ""
     llm_api_base: str | None = None
+    llm_trusted_endpoints: str = ""
     llm_allow_unsafe_models: bool = False
 
     # Web server configuration

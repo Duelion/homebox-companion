@@ -14,7 +14,15 @@ export async function selectLocation(page: Page, name = 'Storage') {
 }
 
 export async function uploadPhoto(page: Page) {
-	await page.locator('input[type="file"]').first().setInputFiles(image);
+	const empty = page.getByRole('group', { name: 'New item', exact: true });
+	const add = page.getByRole('button', { name: 'Add Item', exact: true });
+	// The URL can change before the capture controls are mounted.
+	await expect(empty.or(add)).toBeVisible();
+	if (await add.isVisible()) await add.click();
+	const chooser = page.waitForEvent('filechooser');
+	await empty.getByRole('button', { name: 'Upload', exact: true }).click();
+	await (await chooser).setFiles(image);
+	await expect(empty).toHaveCount(0);
 }
 
 export async function analyzePhotos(page: Page) {

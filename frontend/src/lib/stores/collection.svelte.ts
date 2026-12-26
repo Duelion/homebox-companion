@@ -7,11 +7,11 @@
  * When the user switches collections, dependent stores (locations, tags, scan workflow)
  * must be cleared and re-fetched. This is triggered by consumers watching `selectedId`.
  */
-import { browser } from '$app/environment';
-import type { Group } from '$lib/types';
-import { groups as groupsApi } from '$lib/api';
-import { setActiveGroupId } from '$lib/api/client';
-import { createLogger } from '$lib/utils/logger';
+import { browser } from '$app/env';
+import type { Group } from '#lib/types';
+import { groups as groupsApi } from '#lib/api';
+import { setActiveGroupId } from '#lib/api/client';
+import { createLogger } from '#lib/utils/logger';
 import { authStore } from './auth.svelte';
 
 const log = createLogger({ prefix: 'CollectionStore' });
@@ -161,7 +161,7 @@ class CollectionStore {
 		if (changed) {
 			log.info(`Switched from ${previousId} to ${id}`);
 			void import('./chat.svelte').then(({ chatStore }) => chatStore.invalidateContext());
-			void import('$lib/workflows/settings.svelte').then(({ settingsService }) =>
+			void import('#lib/workflows/settings.svelte').then(({ settingsService }) =>
 				settingsService.clearRemoteLogs()
 			);
 		}

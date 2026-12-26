@@ -27,7 +27,7 @@ export default defineConfig({
 		},
 		{
 			name: 'webkit-mobile',
-			grep: /@mobile/,
+			grep: /@mobile|@cross-browser/,
 			grepInvert: /@visual/,
 			use: { ...devices['iPhone 13'], browserName: 'webkit' },
 		},

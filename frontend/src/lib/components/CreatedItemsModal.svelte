@@ -8,10 +8,10 @@
 	import { SvelteSet } from 'svelte/reactivity';
 	import { onMount, onDestroy } from 'svelte';
 	import Modal from './Modal.svelte';
-	import { tagStore } from '$lib/stores/tags.svelte';
-	import { settingsService } from '$lib/workflows/settings.svelte';
-	import { getConfig } from '$lib/api/settings';
-	import { items as itemsApi } from '$lib/api/index';
+	import { tagStore } from '#lib/stores/tags.svelte';
+	import { settingsService } from '#lib/workflows/settings.svelte';
+	import { getConfig } from '#lib/api/settings';
+	import { items as itemsApi } from '#lib/api/index';
 
 	interface CreatedItem {
 		id: string;
@@ -137,7 +137,7 @@
 		{:else}
 			<div class="max-h-80 space-y-2 overflow-y-auto">
 				{#each items as item (item.id)}
-					{@const itemUrl = getItemUrl(item.id)}
+					{const itemUrl = $derived(getItemUrl(item.id))}
 					<div class="rounded-xl border border-neutral-700 bg-neutral-800 p-3 transition-all">
 						<div class="flex items-center gap-3">
 							<!-- Thumbnail or fallback icon -->
@@ -145,12 +145,12 @@
 								<img
 									src={item.thumbnail}
 									alt={item.name}
-									class="shrink-0 rounded-lg object-cover size-10"
+									class="size-10 shrink-0 rounded-lg object-cover"
 									onerror={() => handleImageError(item.id)}
 								/>
 							{:else}
 								<div
-									class="flex shrink-0 items-center justify-center rounded-lg bg-neutral-700 size-10"
+									class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-neutral-700"
 								>
 									<Package class="text-neutral-400" size={20} strokeWidth={1.5} />
 								</div>
@@ -158,9 +158,9 @@
 
 							<!-- Name -->
 							<div class="min-w-0 flex-1">
-								<span class="block truncate text-body-sm font-medium text-neutral-100"
-									>{item.name}</span
-								>
+								<span class="block truncate text-body-sm font-medium text-neutral-100">
+									{item.name}
+								</span>
 							</div>
 
 							<!-- Actions -->
@@ -217,7 +217,7 @@
 							<div class="mt-2 flex flex-wrap items-center gap-1.5 pl-13">
 								{#if item.tag_ids}
 									{#each item.tag_ids as tagId (tagId)}
-										{@const tagName = getTagName(tagId)}
+										{const tagName = $derived(getTagName(tagId))}
 										{#if tagName}
 											<span
 												class="rounded-lg border border-neutral-700 bg-neutral-900 px-2 py-0.5 text-caption text-neutral-300"

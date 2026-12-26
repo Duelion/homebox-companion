@@ -305,7 +305,17 @@ async def lifespan(app: FastAPI):
     # The session store belongs to this app lifespan. The shared tool registry
     # and schema cache are initialized lazily by ToolExecutorHolder.
 
-    yield
+    # Keep API credentials on the configured endpoint even for same-host redirects.
+    import httpx
+    import litellm
+
+    previous = litellm.aclient_session
+    async with httpx.AsyncClient(follow_redirects=False) as provider_http:
+        litellm.aclient_session = provider_http
+        try:
+            yield
+        finally:
+            litellm.aclient_session = previous
 
     # Cleanup
     logger.info("Shutting down Homebox Companion API")

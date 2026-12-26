@@ -7,9 +7,9 @@
  * - Image options (separateItems, extraInstructions)
  */
 
-import { workflowLogger as log } from '$lib/utils/logger';
-import { revokeImageObjectUrls } from '$lib/services/serialize';
-import type { CapturedImage } from '$lib/types';
+import { workflowLogger as log } from '#lib/utils/logger';
+import { revokeImageObjectUrls, photoId } from '#lib/services/serialize';
+import type { CapturedImage } from '#lib/types';
 
 // =============================================================================
 // CAPTURE SERVICE CLASS
@@ -26,7 +26,7 @@ export class CaptureService {
 	/** Add a captured image */
 	addImage(image: CapturedImage): void {
 		log.debug(`Adding image: file="${image.file.name}", size=${image.file.size} bytes`);
-		this.images = [image, ...this.images];
+		this.images = [{ ...image, cardId: image.cardId ?? photoId(image.file) }, ...this.images];
 		log.info(`Image added. Total images: ${this.images.length}`);
 	}
 
@@ -53,6 +53,7 @@ export class CaptureService {
 
 	/** Add additional images to a captured image (multi-angle shots) */
 	addAdditionalImages(imageIndex: number, files: File[], dataUrls: string[]): void {
+		files.forEach((f) => photoId(f));
 		log.debug(`Adding ${files.length} additional image(s) to image ${imageIndex}`);
 		this.images = this.images.map((img, i) => {
 			if (i !== imageIndex) return img;
@@ -86,6 +87,54 @@ export class CaptureService {
 		});
 	}
 
+	/** Keep the same card and promote its next view. */
+	promoteNextPhoto(index: number): void {
+		this.images = this.images.map((img, i) => {
+			const file = img.additionalFiles?.[0],
+				dataUrl = img.additionalDataUrls?.[0];
+			if (i !== index || !file || !dataUrl) return img;
+			return {
+				...img,
+				file,
+				dataUrl,
+				additionalFiles: img.additionalFiles?.slice(1),
+				additionalDataUrls: img.additionalDataUrls?.slice(1),
+			};
+		});
+	}
+	/** One work unit per source photo in separate mode. Keep the original card ID for regrouping. */
+	prepareAnalysis(): void {
+		this.images = this.images.flatMap((img) => {
+			if (!img.separateItems) return [img];
+			return [img.file, ...(img.additionalFiles ?? [])].map((file, i) => ({
+				...img,
+				file,
+				dataUrl: i === 0 ? img.dataUrl : img.additionalDataUrls![i - 1],
+				// Keep card metadata for regrouping. Analysis excludes the ID from separate results.
+				additionalFiles: [],
+				additionalDataUrls: [],
+			}));
+		});
+	}
+	restoreCards(): void {
+		const cards: CapturedImage[] = [];
+		for (const image of this.images) {
+			const last = cards.at(-1);
+			if (last && image.cardId && last.cardId === image.cardId) {
+				last.additionalFiles = [
+					...(last.additionalFiles ?? []),
+					image.file,
+					...(image.additionalFiles ?? []),
+				];
+				last.additionalDataUrls = [
+					...(last.additionalDataUrls ?? []),
+					image.dataUrl,
+					...(image.additionalDataUrls ?? []),
+				];
+			} else cards.push({ ...image });
+		}
+		this.images = cards;
+	}
 	/** Clear all captured images */
 	clear(): void {
 		log.debug(`Clearing all images (was: ${this.images.length})`);

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { uiStore, dismissToast, TOAST_DURATION_MS } from '$lib/stores/ui.svelte';
+	import { uiStore, dismissToast, TOAST_DURATION_MS } from '#lib/stores/ui.svelte';
 	import Info from '@lucide/svelte/icons/info';
 	import CheckCircle from '@lucide/svelte/icons/check-circle';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
@@ -40,7 +40,7 @@
 
 {#if toasts.length > 0}
 	<div
-		class="pointer-events-none fixed top-4 z-50 flex flex-col gap-2 md:left-auto md:right-4 md:w-96 inset-x-4"
+		class="pointer-events-none fixed inset-x-4 top-4 z-50 flex flex-col gap-2 md:right-4 md:left-auto md:w-96"
 	>
 		{#each toasts as toast (toast.id)}
 			<div
@@ -82,7 +82,7 @@
 					</div>
 					<button
 						type="button"
-						class="flex min-h-touch min-w-touch items-center justify-center rounded-lg p-1.5 transition-colors hover:bg-neutral-100/10 focus:outline-hidden focus:ring-2 focus:ring-neutral-100/30"
+						class="flex min-h-touch min-w-touch items-center justify-center rounded-lg p-1.5 transition-colors hover:bg-neutral-100/10 focus:ring-2 focus:ring-neutral-100/30 focus:outline-hidden"
 						aria-label="Dismiss notification"
 						onclick={() => dismissToast(toast.id)}
 					>

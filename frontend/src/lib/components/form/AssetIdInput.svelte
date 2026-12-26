@@ -5,13 +5,14 @@
 	 * Features:
 	 * - Text input for manual entry
 	 * - QR scan button to scan pre-printed QR codes
-	 * - Parses QR URL format: https://homebox.duelion.com/a/{asset_id}
+	 * - Parses QR URL format: https://homebox.example.org/a/{asset_id}
 	 */
-	import { assetIdError } from '$lib/utils/assetId';
+	import { assetIdError } from '#lib/utils/assetId';
 	import { onDestroy } from 'svelte';
 	import QrCode from '@lucide/svelte/icons/qr-code';
-	import QrScanner from '$lib/components/QrScanner.svelte';
-	import { resolveQrUrl } from '$lib/utils/qrUrl';
+	import QrScanner from '#lib/components/QrScanner.svelte';
+	import { showToast } from '#lib/stores/ui.svelte';
+	import { resolveQrUrl } from '#lib/utils/qrUrl';
 
 	interface Props {
 		value: string | null;
@@ -58,9 +59,9 @@
 
 	// Extract asset ID from QR code URL or raw ID
 	function parseAssetIdFromUrl(scannedText: string): string {
-		// Try to parse Homebox asset URL format: https://homebox.duelion.com/a/{asset_id}
+		// Try to parse Homebox asset URL format: https://homebox.example.org/a/{asset_id}
 		// Also supports variations like /a/000-001 or just the raw ID
-		const urlPattern = /\/a\/([^/\s]+)/;
+		const urlPattern = /\/a\/([^/\s]+)/i;
 		const match = scannedText.match(urlPattern);
 
 		if (match && match[1]) {
@@ -80,7 +81,7 @@
 		const change = onChange;
 		const controller = new AbortController();
 		scanController = controller;
-		const resolvedUrl = await resolveQrUrl(scannedText, controller.signal);
+		const result = await resolveQrUrl(scannedText, controller.signal);
 		if (
 			disposed ||
 			controller.signal.aborted ||
@@ -90,7 +91,12 @@
 			identity !== initialIdentity
 		)
 			return;
-		const assetId = parseAssetIdFromUrl(resolvedUrl);
+		if ('error' in result) {
+			showScanner = false;
+			showToast(result.error, 'warning');
+			return;
+		}
+		const assetId = parseAssetIdFromUrl(result.url);
 		change(assetId || null);
 		showScanner = false;
 	}
@@ -138,7 +144,7 @@
 			type="button"
 			onclick={() => (showScanner = true)}
 			{disabled}
-			class="flex items-center justify-center rounded-lg border border-neutral-600 bg-neutral-800 text-neutral-400 transition-colors hover:border-neutral-500 hover:bg-neutral-700 hover:text-neutral-200 disabled:opacity-50 size-9"
+			class="flex size-9 items-center justify-center rounded-lg border border-neutral-600 bg-neutral-800 text-neutral-400 transition-colors hover:border-neutral-500 hover:bg-neutral-700 hover:text-neutral-200 disabled:opacity-50"
 			aria-label="Scan QR code"
 			title="Scan QR code"
 		>

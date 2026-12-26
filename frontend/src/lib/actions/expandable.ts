@@ -4,7 +4,7 @@
  * When unfocused: Shows content truncated to single line height
  * When focused: Expands to show full content, up to max height
  *
- * Usage: <textarea use:expandable>
+ * Usage: <textarea {@attach fromAction(expandable, () => ({}))}>
  */
 
 interface ExpandableOptions {

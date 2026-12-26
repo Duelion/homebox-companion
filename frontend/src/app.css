@@ -1,7 +1,7 @@
 @import 'tailwindcss' source(none);
 @source './';
 
-/* Keep these values aligned with CANVAS_COLORS; tests/browser/design-tokens.spec.ts checks the sync. */
+/* Keep these values aligned with CANVAS_COLORS; tests/unit/canvas-colors.test.js checks the sync. */
 @theme {
 	--color-primary-50: #eef2ff;
 	--color-primary-100: #e0e7ff;
@@ -294,12 +294,10 @@
 	0%,
 	100% {
 		box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-warning-500) 40%, transparent);
-		transform: scale(1);
 		border-color: color-mix(in srgb, var(--color-warning-500) 40%, transparent);
 	}
 	50% {
 		box-shadow: 0 0 8px 4px color-mix(in srgb, var(--color-warning-500) 25%, transparent);
-		transform: scale(1.02);
 		border-color: color-mix(in srgb, var(--color-warning-500) 80%, transparent);
 	}
 }
@@ -820,6 +818,13 @@
 		width: min(90vw, 400px);
 		height: min(90vw, 400px);
 		object-fit: cover;
+	}
+
+	/* In-page camera preview - the whole frame, as large as the dialog allows */
+	.camera-video {
+		max-width: 100%;
+		max-height: 60dvh;
+		object-fit: contain;
 	}
 
 	/* The bottom navigation is hidden from md upward. */

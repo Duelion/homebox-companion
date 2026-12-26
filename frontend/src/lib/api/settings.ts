@@ -296,23 +296,40 @@ export interface LLMProfile {
 	name: string;
 	model: string;
 	has_api_key: boolean;
+	invalid_options?: boolean;
+	invalid_destination?: boolean;
+	key_review_required?: boolean;
+	fallback_unavailable?: boolean;
+	disable_workers_ai_gemma_thinking?: boolean;
+	key_cleared?: boolean;
+	destination?: string;
 	api_base: string | null;
+	reasoning_effort?: string | null;
+	advanced?: Record<string, unknown>;
 	status: ProfileStatus;
 }
 
 export interface LLMProfileCreate {
+	reuse_from?: string;
 	name: string;
 	model: string;
 	api_key?: string | null;
 	api_base?: string | null;
+	reasoning_effort?: string | null;
+	advanced_json?: string;
 	status?: ProfileStatus;
 }
 
 export interface LLMProfileUpdate {
+	disable_workers_ai_gemma_thinking?: boolean;
+	inherit_key?: boolean;
+	reuse_from?: string;
 	new_name?: string | null;
 	model?: string | null;
 	api_key?: string | null;
 	api_base?: string | null;
+	reasoning_effort?: string | null;
+	advanced_json?: string;
 	status?: ProfileStatus | null;
 }
 
@@ -325,7 +342,28 @@ export interface TestConnectionResponse {
 	} | null;
 }
 
+export interface ProfileCapabilities {
+	effort_known?: boolean;
+	sources?: Record<string, string>;
+	levels: string[];
+	parameters: string[];
+	known: boolean;
+	override?: boolean;
+	error?: string;
+	preview: Record<string, unknown>;
+}
 export const llmProfiles = {
+	capabilities: (data: LLMProfileUpdate, signal: AbortSignal) =>
+		request<ProfileCapabilities>('/llm/capabilities', {
+			method: 'POST',
+			body: JSON.stringify(data),
+			signal,
+		}),
+	testDraft: (data: LLMProfileUpdate) =>
+		request<TestConnectionResponse>('/llm/test-draft', {
+			method: 'POST',
+			body: JSON.stringify(data),
+		}),
 	/** List all LLM profiles (API keys masked) */
 	list: () => request<{ profiles: LLMProfile[] }>('/llm/profiles'),
 
@@ -356,7 +394,7 @@ export const llmProfiles = {
 		}),
 
 	/** Test connection to an LLM profile */
-	test: (name: string, overrides?: { model?: string; api_key?: string; api_base?: string }) =>
+	test: (name: string, overrides?: LLMProfileUpdate) =>
 		request<TestConnectionResponse>(`/llm/profiles/${encodeURIComponent(name)}/test`, {
 			method: 'POST',
 			body: overrides ? JSON.stringify(overrides) : undefined,

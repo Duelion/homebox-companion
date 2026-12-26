@@ -373,7 +373,7 @@ class ToolExecutor:
         try:
             validated_params = tool.Params(**params)
         except ValidationError as e:
-            logger.warning(f"Tool {tool_name} parameter validation failed: {e}")
+            logger.warning(f"Tool {tool_name} parameter validation failed ({e.error_count()} errors)")
             return ToolResult(success=False, error=f"Invalid parameters: {e}")
 
         # Execute the tool

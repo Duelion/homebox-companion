@@ -1,5 +1,5 @@
 import { resolve } from '$app/paths';
-import { showToast } from '$lib/stores/ui.svelte';
+import { showToast } from '#lib/stores/ui.svelte';
 
 /**
  * Navigation item configuration.

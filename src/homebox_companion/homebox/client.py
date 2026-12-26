@@ -24,10 +24,11 @@ from ..core.exceptions import (
     HomeboxAuthError,
     HomeboxConnectionError,
     HomeboxTimeoutError,
+    LocationPaginationError,
 )
 from .auth import HomeboxAccess
 from .models import Attachment, Group, Item, ItemCreate, Location, Tag
-from .relationships import item_update_payload
+from .relationships import InvalidMove, check_move, item_update_payload
 
 
 @lru_cache
@@ -607,15 +608,36 @@ class HomeboxClient:
         if include_archived:
             params["includeArchived"] = "true"
 
-        response = await self.client.get(
-            f"{self.base_url}/entities",
-            headers=self._auth_headers(token),
-            params=params,
-        )
-        self._ensure_success(response, "Fetch locations")
-        # 0.26 returns paginated {items: [...], page, pageSize, total}
-        data = response.json()
-        return data.get("items", data) if isinstance(data, dict) else data
+        return await self._location_pages(token, params)
+
+    async def _location_pages(self, token: str, filters: dict[str, str]) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        total = None
+        for page in range(1, 1001):
+            response = await self.client.get(
+                f"{self.base_url}/entities",
+                headers=self._auth_headers(token),
+                params={**filters, "page": str(page), "pageSize": "1000"},
+            )
+            self._ensure_success(response, "Fetch locations")
+            data = response.json()
+            if isinstance(data, list):
+                return data
+            batch = data["items"]
+            if total is None:
+                total = data.get("total", len(batch))
+            if total != data.get("total", total) or any(x["id"] in seen for x in batch):
+                break
+            rows.extend(batch)
+            seen.update(x["id"] for x in batch)
+            if len(seen) != len(rows):
+                break
+            if len(rows) == total:
+                return rows
+            if not batch or len(rows) > total:
+                break
+        raise LocationPaginationError(user_message="Locations changed while loading. Refresh to try again.")
 
     async def list_locations_typed(
         self,
@@ -660,17 +682,7 @@ class HomeboxClient:
 
         # If children are already present (future API change), skip extra call
         if "children" not in location:
-            children_resp = await self.client.get(
-                f"{self.base_url}/entities",
-                headers=headers,
-                params={"parentIds": location_id, "isLocation": "true"},
-            )
-            self._ensure_success(children_resp, "Fetch location children")
-            children_data = children_resp.json()
-            children_items = (
-                children_data.get("items", children_data) if isinstance(children_data, dict) else children_data
-            )
-            location["children"] = children_items
+            location["children"] = await self._location_pages(token, {"parentIds": location_id, "isLocation": "true"})
 
         return location
 
@@ -756,8 +768,10 @@ class HomeboxClient:
         token: str,
         location_id: str,
         name: str,
-        description: str = "",
+        description: str | None = None,
         parent_id: str | None = None,
+        *,
+        preserve_parent: bool = False,
     ) -> dict[str, Any]:
         """Update an existing location.
 
@@ -774,11 +788,15 @@ class HomeboxClient:
         # Locations are entities, and Homebox replaces the whole entity on PUT,
         # so send back everything it already has before applying the changes.
         current = await self.get_item(token, location_id)
+        if preserve_parent:
+            parent_id = (current.get("parent") or {}).get("id")
+        if parent_id and parent_id != (current.get("parent") or {}).get("id"):
+            await check_move(location_id, parent_id, lambda key: self.get_item(token, key))
         payload = {
             **item_update_payload(current),
             "id": location_id,
             "name": name,
-            "description": description,
+            "description": (current.get("description") or "") if description is None else description,
             "parentId": parent_id or None,
         }
 
@@ -1036,6 +1054,7 @@ class HomeboxClient:
         query: str | None = None,
         page: int | None = None,
         page_size: int | None = None,
+        include_archived: bool = False,
     ) -> dict[str, Any]:
         """List items with optional filtering, search, and pagination.
 
@@ -1051,6 +1070,8 @@ class HomeboxClient:
             Full paginated response: {items: [...], page, pageSize, total}
         """
         params = {}
+        if include_archived:
+            params["includeArchived"] = "true"
         if location_id:
             params["parentIds"] = location_id
         if tag_ids:
@@ -1505,6 +1526,8 @@ class HomeboxGateway:
                     "Homebox network request failed",
                     user_message="Homebox is unavailable. Please retry.",
                 ) from exc
+            except InvalidMove:
+                raise
             except (ValueError, TypeError) as exc:
                 raise HomeboxAPIError(
                     "Homebox response could not be processed",

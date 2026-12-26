@@ -14,7 +14,7 @@
 	import { showToast } from '../stores/ui.svelte';
 	import Button from './Button.svelte';
 	import ApprovalItemPanel from './ApprovalItemPanel.svelte';
-	import { modalDialog } from '$lib/actions/dialog';
+	import { modalDialog } from '#lib/actions/dialog';
 
 	interface Props {
 		open: boolean;
@@ -44,11 +44,17 @@
 	// Store user modifications for each approval (used by Approve All)
 	let userModifications = new SvelteMap<string, Record<string, unknown> | undefined>();
 
+	const invalidDrafts = new SvelteSet<string>();
+	const hasInvalidDraft = $derived(approvals.some((a) => invalidDrafts.has(a.id)));
+
 	// Handler for when a panel's modified params change
 	function handleParamsChange(
 		approvalId: string,
-		modifiedParams: Record<string, unknown> | undefined
+		modifiedParams: Record<string, unknown> | undefined,
+		valid: boolean
 	) {
+		if (valid) invalidDrafts.delete(approvalId);
+		else invalidDrafts.add(approvalId);
 		if (modifiedParams) {
 			userModifications.set(approvalId, modifiedParams);
 		} else {
@@ -56,10 +62,18 @@
 		}
 	}
 
+	// Keep keyed editors alive while the dialog is closed. Never reuse a resolved proposal's edits.
+	$effect(() => {
+		const pending = new Set(approvals.map((a) => a.id));
+		for (const id of userModifications.keys()) if (!pending.has(id)) userModifications.delete(id);
+		for (const id of invalidDrafts) if (!pending.has(id)) invalidDrafts.delete(id);
+	});
+
 	// Live countdown timer
 	$effect(() => {
 		if (!open || approvals.length === 0) return;
 
+		now = Date.now();
 		const interval = setInterval(() => {
 			now = Date.now();
 		}, 1000);
@@ -69,8 +83,6 @@
 
 	function handleClose() {
 		open = false;
-		// Clear user modifications when closing
-		userModifications.clear();
 		onclose?.();
 	}
 
@@ -96,7 +108,7 @@
 
 	const countdownSeconds = $derived.by(() => {
 		if (!earliestExpiry) return null;
-		return Math.max(0, Math.floor((earliestExpiry - now) / 1000));
+		return Math.max(0, Math.ceil((earliestExpiry - now) / 1000));
 	});
 
 	function addProcessingId(id: string) {
@@ -115,9 +127,10 @@
 		}
 		try {
 			await chatStore.approveAction(approvalId, modifiedParams);
+		} catch {
+			// The store reports the error. Keep the pending edits available for retry.
 		} finally {
 			removeProcessingId(approvalId);
-			userModifications.delete(approvalId);
 		}
 	}
 
@@ -149,7 +162,6 @@
 				// Error is already captured in chatStore.error - continue with remaining items
 			} finally {
 				processingIds.delete(id);
-				userModifications.delete(id);
 			}
 		}
 	}
@@ -193,11 +205,13 @@
 	});
 </script>
 
-{#if open && approvals.length > 0}
+{#if approvals.length > 0}
 	<dialog
-		use:modalDialog
+		{@attach (dialog) => (open ? modalDialog(dialog).destroy : undefined)}
 		aria-label="Actions Require Approval"
-		class="fixed inset-0 z-50 m-0 flex max-h-none max-w-none animate-fade-in items-center justify-center bg-neutral-950/70 p-4 backdrop-blur-sm backdrop:bg-transparent size-full"
+		class="fixed inset-0 z-50 m-0 {open
+			? 'flex'
+			: 'hidden'} size-full max-h-none max-w-none animate-fade-in items-center justify-center bg-neutral-950/70 p-4 backdrop-blur-sm backdrop:bg-transparent"
 		onclick={handleBackdropClick}
 		oncancel={handleCancel}
 	>
@@ -208,13 +222,13 @@
 			<div
 				class="flex items-center gap-3 border-b border-warning-500/20 bg-warning-500/10 px-5 py-4"
 			>
-				<div class="flex items-center justify-center rounded-xl bg-warning-500/20 size-10">
+				<div class="flex size-10 items-center justify-center rounded-xl bg-warning-500/20">
 					<TriangleAlert class="text-warning-500" size={20} />
 				</div>
 				<div class="flex-1">
 					<h3 class="text-h4 text-neutral-100">
 						{approvals.length}
-						{approvals.length === 1 ? 'Action' : 'Actions'} Require Approval
+						{approvals.length === 1 ? 'Action Requires' : 'Actions Require'} Approval
 					</h3>
 					{#if countdownSeconds !== null}
 						<p class="text-body-sm text-warning-500/80">
@@ -258,7 +272,7 @@
 					variant="warning"
 					size="md"
 					full
-					disabled={isProcessingAny}
+					disabled={isProcessingAny || hasInvalidDraft}
 					loading={isProcessingAny}
 					onclick={handleApproveAll}
 				>

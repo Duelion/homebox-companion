@@ -1,9 +1,12 @@
 <script lang="ts">
+	import { validateCaptureImage } from '#lib/utils/validateCaptureImage';
 	import { onMount } from 'svelte';
 	import { slide } from 'svelte/transition';
 	import { prefersReducedMotion } from 'svelte/motion';
-	import { showToast } from '$lib/stores/ui.svelte';
-	import { createObjectUrlManager } from '$lib/utils/objectUrl';
+	import { showToast } from '#lib/stores/ui.svelte';
+	import { createObjectUrlManager } from '#lib/utils/objectUrl';
+	import { shouldUseInPageCamera } from '#lib/utils/cameraCapture';
+	import CameraCapture from '#lib/components/CameraCapture.svelte';
 	import Camera from '@lucide/svelte/icons/camera';
 	import Upload from '@lucide/svelte/icons/upload';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
@@ -13,6 +16,7 @@
 
 	interface Props {
 		images: File[];
+		importing: boolean;
 		customThumbnail?: string;
 		onCustomThumbnailClear?: () => void;
 		expanded: boolean;
@@ -25,6 +29,7 @@
 
 	let {
 		images = $bindable(),
+		importing = $bindable(),
 		customThumbnail,
 		onCustomThumbnailClear,
 		expanded,
@@ -38,6 +43,12 @@
 
 	// Object URL manager for cleanup
 	const urlManager = createObjectUrlManager();
+	let importGeneration = 0;
+
+	function cancelImport() {
+		importGeneration++;
+		importing = false;
+	}
 
 	// Sync object URLs when images change (cleanup removed files only)
 	$effect(() => {
@@ -52,28 +63,72 @@
 		if (maxImages !== undefined && maxImages < 0) {
 			throw new Error('maxImages must be non-negative');
 		}
-		return () => urlManager.cleanup();
+		return () => {
+			cancelImport();
+			urlManager.cleanup();
+		};
 	});
 
-	function handleAddImages(e: Event) {
-		const input = e.target as HTMLInputElement;
-		if (!input.files) return;
+	// Desktop browsers have no camera app to hand off to, so they get the in-page camera.
+	let showCamera = $state(false);
 
-		for (const file of Array.from(input.files)) {
+	function openCamera() {
+		if (!shouldUseInPageCamera()) cameraInput.click();
+		else if (maxImages !== undefined && images.length >= maxImages)
+			showToast(`Maximum ${maxImages} images allowed`, 'warning');
+		else showCamera = true;
+	}
+
+	async function handleAddImages(e: Event) {
+		const input = e.target as HTMLInputElement;
+		const files = Array.from(input.files ?? []);
+		input.value = '';
+		if (importing || !files.length) return;
+		const generation = ++importGeneration;
+		importing = true;
+		try {
+			for (const file of files) {
+				if (maxImages !== undefined && images.length >= maxImages) {
+					showToast(`Maximum ${maxImages} images allowed`, 'warning');
+					break;
+				}
+				try {
+					const image = await validateCaptureImage(file, maxFileSizeMb);
+					if (generation !== importGeneration) return;
+					images = [...images, image];
+				} catch (error) {
+					if (generation !== importGeneration) return;
+					showToast(
+						error instanceof Error ? error.message : 'Could not read the photo.',
+						'warning'
+					);
+				}
+			}
+		} finally {
+			if (generation === importGeneration) importing = false;
+		}
+	}
+
+	/** Add the files within the limits and return the last rejection, if any. */
+	function addImages(files: File[]): string | undefined {
+		let rejection: string | undefined;
+		for (const file of files) {
 			// Check max images limit if provided
 			if (maxImages !== undefined && images.length >= maxImages) {
-				showToast(`Maximum ${maxImages} images allowed`, 'warning');
+				rejection = `Maximum ${maxImages} images allowed`;
+				showToast(rejection, 'warning');
 				break;
 			}
 
 			// Check file size
 			if (file.size > maxFileSizeMb * 1024 * 1024) {
-				showToast(`${file.name} is too large (max ${maxFileSizeMb}MB)`, 'warning');
+				rejection = `${file.name} is too large (max ${maxFileSizeMb}MB)`;
+				showToast(rejection, 'warning');
 				continue;
 			}
 			images = [...images, file];
 		}
-		input.value = '';
+		return rejection;
 	}
 
 	function removeImage(index: number) {
@@ -99,7 +154,8 @@
 		<button
 			type="button"
 			class="flex flex-1 items-center justify-center gap-2 rounded-lg border border-dashed border-neutral-700/40 px-3 py-2.5 transition-all hover:border-primary-500/40 hover:bg-primary-500/5"
-			onclick={() => cameraInput.click()}
+			disabled={importing}
+			onclick={openCamera}
 		>
 			<Camera class="text-neutral-400" size={16} strokeWidth={1.5} />
 			<span class="text-caption font-medium text-neutral-400">Camera</span>
@@ -107,10 +163,13 @@
 		<button
 			type="button"
 			class="flex flex-1 items-center justify-center gap-2 rounded-lg border border-dashed border-neutral-700/40 px-3 py-2.5 transition-all hover:border-primary-500/40 hover:bg-primary-500/5"
+			disabled={importing}
 			onclick={() => fileInput.click()}
 		>
 			<Upload class="text-neutral-400" size={16} strokeWidth={1.5} />
-			<span class="text-caption font-medium text-neutral-400">Upload</span>
+			<span class="text-caption font-medium text-neutral-400">
+				{importing ? 'Loading…' : 'Upload'}
+			</span>
 		</button>
 	</div>
 {/snippet}
@@ -146,12 +205,17 @@
 		/>
 		<span class="font-medium">Attached Photos</span>
 		{#if images.length > 0}
-			<span class="ml-auto rounded-full bg-neutral-800 px-2 py-0.5 text-caption"
-				>{images.length}</span
-			>
+			<span class="ml-auto rounded-full bg-neutral-800 px-2 py-0.5 text-caption">
+				{images.length}
+			</span>
 		{/if}
 	</button>
 
+	{#if importing}
+		<button type="button" class="min-h-touch text-body-sm text-primary-400" onclick={cancelImport}>
+			Cancel photo import
+		</button>
+	{/if}
 	{#if expanded}
 		<div transition:slide={{ duration: prefersReducedMotion.current ? 0 : 200 }}>
 			{#if images.length > 0}
@@ -164,19 +228,19 @@
 				</div>
 
 				<!-- Thumbnail gallery -->
-				<div class="scrollbar-thin -mx-1 flex gap-2 overflow-x-auto px-1 pb-2">
+				<div class="-mx-1 flex scrollbar-thin gap-2 overflow-x-auto px-1 pb-2">
 					{#each images as img, index (`${img.name}-${img.size}-${index}`)}
 						<div
-							class="group relative shrink-0 overflow-hidden rounded-xl bg-neutral-700 ring-1 ring-neutral-100/10 size-20"
+							class="group relative size-20 shrink-0 overflow-hidden rounded-xl bg-neutral-700 ring-1 ring-neutral-100/10"
 						>
 							<img
 								src={getThumbnailUrl(img, index)}
 								alt="Photo {index + 1}"
-								class="object-cover size-full"
+								class="size-full object-cover"
 							/>
 							<button
 								type="button"
-								class="absolute right-1 top-1 flex items-center justify-center rounded-full bg-neutral-950/70 [@media(hover:hover)]:opacity-0 focus-visible:opacity-100 transition-all hover:bg-error-500 group-hover:opacity-100 size-6"
+								class="absolute top-1 right-1 flex size-6 items-center justify-center rounded-full bg-neutral-950/70 transition-all group-hover:opacity-100 hover:bg-error-500 focus-visible:opacity-100 [@media(hover:hover)]:opacity-0"
 								aria-label="Remove image"
 								onclick={() => removeImage(index)}
 							>
@@ -216,3 +280,19 @@
 		</div>
 	{/if}
 </div>
+
+{#if showCamera}
+	<CameraCapture
+		remaining={maxImages === undefined ? undefined : maxImages - images.length}
+		onCapture={(file) => addImages([file])}
+		onRemove={(file) => {
+			const index = images.indexOf(file);
+			if (index !== -1) removeImage(index);
+		}}
+		onClose={() => (showCamera = false)}
+		onUseFilePicker={() => {
+			showCamera = false;
+			fileInput.click();
+		}}
+	/>
+{/if}

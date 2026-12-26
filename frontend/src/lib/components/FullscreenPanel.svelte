@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	/**
 	 * FullscreenPanel - A full-viewport overlay for expanded content viewing.
 	 *
@@ -12,7 +13,7 @@
 	 */
 	import type { Snippet } from 'svelte';
 	import X from '@lucide/svelte/icons/x';
-	import { modalDialog } from '$lib/actions/dialog';
+	import { modalDialog } from '#lib/actions/dialog';
 
 	interface Props {
 		open: boolean;
@@ -50,9 +51,9 @@
 
 {#if open}
 	<dialog
-		use:modalDialog
+		{@attach fromAction(modalDialog)}
 		aria-labelledby={titleId}
-		class="fixed inset-0 z-modal m-0 flex max-h-none max-w-none flex-col bg-neutral-950 p-0 backdrop:bg-transparent size-full"
+		class="fixed inset-0 z-modal m-0 flex size-full max-h-none max-w-none flex-col bg-neutral-950 p-0 backdrop:bg-transparent"
 		oncancel={handleCancel}
 	>
 		<!-- Header -->

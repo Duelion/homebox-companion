@@ -43,7 +43,9 @@ async function client(authStore, refreshToken = async () => true) {
 		refreshToken,
 		registerRefreshTransport() {},
 		abortSignalAny() {},
-		abortSignalTimeout() {},
+		abortSignalTimeout() {
+			return new AbortController().signal;
+		},
 	});
 }
 
@@ -170,4 +172,65 @@ test('refresh completion cannot install credentials from a previous session', as
 	gate.resolve({ token: 'stale', expires_at: '2030-01-01T00:00:00Z' });
 	assert.equal(await pending, false);
 	assert.equal(installed, false);
+});
+
+test('inventory writes invalidate cached summaries, reads do not', async () => {
+	const original = globalThis.fetch;
+	globalThis.fetch = async () => Response.json({});
+	try {
+		const api = await client(auth());
+		let calls = 0;
+		const stop = api.onInventoryChange(() => calls++);
+		await api.request('/locations');
+		assert.equal(calls, 0);
+		for (const path of ['/items', '/locations/1', '/chat/approve/id'])
+			await api.request(path, { method: 'POST' });
+		assert.equal(calls, 3);
+		stop();
+		api.setActiveGroupId('next');
+		assert.equal(calls, 3);
+	} finally {
+		globalThis.fetch = original;
+	}
+});
+
+test('location reads coalesce and discard stale sessions and failed calculations', async () => {
+	let scope = 'first';
+	let invalidate;
+	const calls = [];
+	const { directCounts, recursiveCounts } = await loadModule('services/locationCounts.svelte.ts', {
+		$state: (value) => value,
+		requestScope: () => scope,
+		onInventoryChange: (callback) => {
+			invalidate = callback;
+		},
+		request: (path, { signal }) => {
+			const gate = deferred();
+			calls.push({ path, signal, ...gate });
+			return gate.promise;
+		},
+	});
+	const cold = directCounts.load();
+	assert.equal(directCounts.load(), cold);
+	calls[0].resolve([]);
+	await cold.result;
+	assert.equal(directCounts.load(), cold);
+	assert.equal(calls.length, 1);
+	assert.equal(calls[0].path, '/locations');
+	const detailed = recursiveCounts.load();
+	scope = 'second';
+	assert.equal(recursiveCounts.current(), undefined);
+	assert.notEqual(directCounts.load(), cold);
+	invalidate();
+	assert.ok(detailed.controller.signal.aborted);
+	assert.equal(directCounts.current(), undefined);
+	calls[1].resolve([]);
+	calls[2].resolve([]);
+	await detailed.result;
+	assert.equal(recursiveCounts.current(), undefined);
+	const retry = recursiveCounts.load();
+	calls[3].resolve(Promise.reject(new Error('timeout')));
+	await assert.rejects(retry.result, /timeout/);
+	assert.equal(recursiveCounts.current(), undefined);
+	assert.equal(calls.length, 4);
 });

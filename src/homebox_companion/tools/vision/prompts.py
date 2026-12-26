@@ -13,6 +13,7 @@ from ...ai.prompts import (
     build_naming_examples,
     build_tag_prompt,
 )
+from ...core.field_preferences import DEFAULT_ITEM_NAME
 
 if TYPE_CHECKING:
     from ...core.persistent_settings import CustomFieldDefinition
@@ -215,6 +216,10 @@ def build_discriminatory_system_prompt(
     naming_examples = build_naming_examples(field_preferences)
     tag_prompt = build_tag_prompt(tags)
 
+    name_rule = ""
+    if not field_preferences.get("name") or field_preferences["name"] == DEFAULT_ITEM_NAME:
+        name_rule = "- Include size, color, brand, model in names when visible\n"
+
     return (
         # 1. Role + critical constraint
         "You are an inventory assistant. Identify items with MAXIMUM SPECIFICITY. "
@@ -224,7 +229,7 @@ def build_discriminatory_system_prompt(
         # 3. Specificity rules (critical for this mode)
         "SPECIFICITY RULES:\n"
         "- Each distinct variant = separate entry (80 Grit vs 120 Grit = 2 items)\n"
-        "- Include size, color, brand, model in names when visible\n"
+        f"{name_rule}"
         "- Only report factual details that are visible or user-stated - do NOT guess\n\n"
         # 4. Schema
         f"{item_schema}"
@@ -259,6 +264,7 @@ def build_analysis_system_prompt(
     field_preferences: dict[str, str] | None = None,
     output_language: str | None = None,
     custom_fields: list[CustomFieldDefinition] | None = None,
+    quantity: int | None = None,
 ) -> str:
     """Build system prompt for detailed item analysis from multiple images.
 
@@ -268,6 +274,7 @@ def build_analysis_system_prompt(
     Args:
         item_name: The name of the item being analyzed.
         item_description: Optional initial description of the item.
+        quantity: Recorded inventory units covered by the item, if known.
         tags: Optional list of tag dicts for assignment.
         field_preferences: Optional dict of field customization instructions.
         output_language: Target language for output (default: English).
@@ -288,13 +295,21 @@ def build_analysis_system_prompt(
     if item_description:
         item_context += f" - {item_description}"
 
+    if quantity is not None:
+        item_context += f"\nRecorded inventory quantity: {quantity}."
+
     # Build extended field schema for analysis (always include extended fields)
     name_instr = field_preferences.get("name", "Title Case, max 255 characters")
     desc_instr = field_preferences.get("description", "max 1000 chars, condition/attributes only")
     serial_instr = field_preferences.get("serial_number", "S/N when visible")
     model_instr = field_preferences.get("model_number", "product code when visible")
     mfr_instr = field_preferences.get("manufacturer", "brand name when visible")
-    price_instr = field_preferences.get("purchase_price", "price from tag, just the number")
+    price_instr = field_preferences.get(
+        "purchase_price",
+        "Visible price per inventory unit. Divide a pack total only when it clearly covers the recorded "
+        "inventory quantity. If the quantity is missing or the pack conversion is ambiguous, return null "
+        "for a pack total.",
+    )
     notes_instr = field_preferences.get("notes", "ONLY for defects/damage")
 
     return (

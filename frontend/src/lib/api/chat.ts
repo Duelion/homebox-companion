@@ -316,6 +316,13 @@ export async function getPendingApprovals(): Promise<PendingApproval[]> {
 	return data.approvals;
 }
 
+interface ApprovalResult {
+	success: boolean;
+	confirmation?: string;
+	error?: string;
+	data?: unknown;
+}
+
 /**
  * Approve a pending action, optionally with modified parameters.
  *
@@ -325,16 +332,13 @@ export async function getPendingApprovals(): Promise<PendingApproval[]> {
 export async function approveAction(
 	approvalId: string,
 	modifiedParams?: Record<string, unknown>
-): Promise<{ success: boolean; confirmation?: string; error?: string }> {
+): Promise<ApprovalResult> {
 	log.info(`Approving action: ${approvalId}`, modifiedParams ? { modifiedParams } : undefined);
-	return request<{ success: boolean; confirmation?: string; error?: string }>(
-		`/chat/approve/${approvalId}`,
-		{
-			method: 'POST',
-			headers: chatContextHeader(),
-			body: modifiedParams ? JSON.stringify({ parameters: modifiedParams }) : undefined,
-		}
-	);
+	return request<ApprovalResult>(`/chat/approve/${approvalId}`, {
+		method: 'POST',
+		headers: chatContextHeader(),
+		body: modifiedParams ? JSON.stringify({ parameters: modifiedParams }) : undefined,
+	});
 }
 
 /**

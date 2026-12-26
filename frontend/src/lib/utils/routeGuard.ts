@@ -5,13 +5,11 @@
  * ensuring consistent access control across all protected pages.
  */
 
-/* eslint-disable svelte/no-navigation-without-resolve -- all goto() calls use resolveNavHref() which wraps resolve() */
-
 import { goto } from '$app/navigation';
-import { authStore } from '$lib/stores/auth.svelte';
-import { scanWorkflow } from '$lib/workflows/scan.svelte';
-import { resolveNavHref } from '$lib/navigation/config';
-import type { ScanStatus } from '$lib/types';
+import { authStore } from '#lib/stores/auth.svelte';
+import { scanWorkflow } from '#lib/workflows/scan.svelte';
+import { resolve } from '$app/paths';
+import type { ScanStatus } from '#lib/types';
 
 /**
  * Route requirements configuration
@@ -32,13 +30,13 @@ export interface GuardResult {
 	/** Whether access is allowed */
 	allowed: boolean;
 	/** Redirect path when navigation is needed; null also preserves the route during auth recovery. */
-	redirectTo: string | null;
+	redirectTo: '/' | (typeof STATUS_TO_ROUTE)[ScanStatus] | null;
 }
 
 /**
  * Map of workflow status to the appropriate page
  */
-const STATUS_TO_ROUTE: Record<ScanStatus, string> = {
+const STATUS_TO_ROUTE = {
 	idle: '/location',
 	location: '/location',
 	capturing: '/capture',
@@ -48,7 +46,7 @@ const STATUS_TO_ROUTE: Record<ScanStatus, string> = {
 	confirming: '/summary',
 	submitting: '/summary',
 	complete: '/success',
-};
+} as const satisfies Record<ScanStatus, string>;
 
 /**
  * Check route requirements and return whether access is allowed
@@ -109,7 +107,7 @@ export function applyRouteGuard(requirements: RouteRequirements): boolean {
 	const result = checkRouteAccess(requirements);
 
 	if (!result.allowed) {
-		if (result.redirectTo) void goto(resolveNavHref(result.redirectTo), { replaceState: true });
+		if (result.redirectTo) void goto(resolve(result.redirectTo), { replaceState: true });
 		return false;
 	}
 
@@ -128,7 +126,7 @@ export const routeGuards = {
 	location: (): boolean => {
 		const result = checkRouteAccess({ auth: true });
 		if (!result.allowed) {
-			if (result.redirectTo) void goto(resolveNavHref(result.redirectTo), { replaceState: true });
+			if (result.redirectTo) void goto(resolve(result.redirectTo), { replaceState: true });
 			return false;
 		}
 
@@ -138,19 +136,19 @@ export const routeGuards = {
 			const status = workflow.state.status;
 			// Block navigation to /location during any active workflow phase
 			if (status === 'capturing' || status === 'analyzing' || status === 'partial_analysis') {
-				void goto(resolveNavHref('/capture'), { replaceState: true });
+				void goto(resolve('/capture'), { replaceState: true });
 				return false;
 			}
 			if (status === 'reviewing') {
-				void goto(resolveNavHref('/review'), { replaceState: true });
+				void goto(resolve('/review'), { replaceState: true });
 				return false;
 			}
 			if (status === 'confirming' || status === 'submitting') {
-				void goto(resolveNavHref('/summary'), { replaceState: true });
+				void goto(resolve('/summary'), { replaceState: true });
 				return false;
 			}
 			if (status === 'complete') {
-				void goto(resolveNavHref('/success'), { replaceState: true });
+				void goto(resolve('/success'), { replaceState: true });
 				return false;
 			}
 		}
@@ -171,7 +169,7 @@ export const routeGuards = {
 		});
 
 		if (!result.allowed) {
-			if (result.redirectTo) void goto(resolveNavHref(result.redirectTo), { replaceState: true });
+			if (result.redirectTo) void goto(resolve(result.redirectTo), { replaceState: true });
 			return false;
 		}
 
@@ -192,7 +190,7 @@ export const routeGuards = {
 		});
 
 		if (!result.allowed) {
-			if (result.redirectTo) void goto(resolveNavHref(result.redirectTo), { replaceState: true });
+			if (result.redirectTo) void goto(resolve(result.redirectTo), { replaceState: true });
 			return false;
 		}
 
@@ -213,7 +211,7 @@ export const routeGuards = {
 		});
 
 		if (!result.allowed) {
-			if (result.redirectTo) void goto(resolveNavHref(result.redirectTo), { replaceState: true });
+			if (result.redirectTo) void goto(resolve(result.redirectTo), { replaceState: true });
 			return false;
 		}
 
@@ -228,7 +226,7 @@ export const routeGuards = {
 		const result = checkRouteAccess({ auth: true });
 
 		if (!result.allowed) {
-			if (result.redirectTo) void goto(resolveNavHref(result.redirectTo), { replaceState: true });
+			if (result.redirectTo) void goto(resolve(result.redirectTo), { replaceState: true });
 			return false;
 		}
 

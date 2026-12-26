@@ -1,30 +1,37 @@
 <script lang="ts">
+	import { SvelteMap } from 'svelte/reactivity';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
-	import { locations as locationsApi } from '$lib/api';
-	import { ApiError } from '$lib/api/client';
-	import { authStore } from '$lib/stores/auth.svelte';
-	import { locationStore } from '$lib/stores/locations.svelte';
-	import { locationNavigator } from '$lib/services/locationNavigator.svelte';
-	import { fetchTags } from '$lib/stores/tags.svelte';
-	import { showToast } from '$lib/stores/ui.svelte';
-	import { scanWorkflow } from '$lib/workflows/scan.svelte';
-	import { routeGuards } from '$lib/utils/routeGuard';
-	import { getInitPromise } from '$lib/services/bootstrap';
-	import { createLogger } from '$lib/utils/logger';
-	import { resolveQrUrl } from '$lib/utils/qrUrl';
-	import type { Location } from '$lib/types';
-	import Button from '$lib/components/Button.svelte';
-	import Skeleton from '$lib/components/Skeleton.svelte';
-	import StepIndicator from '$lib/components/StepIndicator.svelte';
-	import LocationModal from '$lib/components/LocationModal.svelte';
-	import ItemPickerModal from '$lib/components/ItemPickerModal.svelte';
-	import BackLink from '$lib/components/BackLink.svelte';
-	import QrScanner from '$lib/components/QrScanner.svelte';
-	import PullToRefresh from '$lib/components/PullToRefresh.svelte';
-	import RecoveryBanner from '$lib/components/RecoveryBanner.svelte';
-	import type { SessionSummary } from '$lib/services/sessionPersistence';
+	import { locations as locationsApi } from '#lib/api';
+	import {
+		clearCounts,
+		countsRevision,
+		recursiveCounts,
+		directCounts,
+	} from '#lib/services/locationCounts.svelte';
+	import { ApiError } from '#lib/api/client';
+	import { authStore } from '#lib/stores/auth.svelte';
+	import { locationStore } from '#lib/stores/locations.svelte';
+	import { locationNavigator } from '#lib/services/locationNavigator.svelte';
+	import { fetchTags } from '#lib/stores/tags.svelte';
+	import { showToast } from '#lib/stores/ui.svelte';
+	import { scanWorkflow } from '#lib/workflows/scan.svelte';
+	import { routeGuards } from '#lib/utils/routeGuard';
+	import { getInitPromise } from '#lib/services/bootstrap';
+	import { createLogger } from '#lib/utils/logger';
+	import { resolveQrUrl } from '#lib/utils/qrUrl';
+	import type { Location } from '#lib/types';
+	import Button from '#lib/components/Button.svelte';
+	import Skeleton from '#lib/components/Skeleton.svelte';
+	import StepIndicator from '#lib/components/StepIndicator.svelte';
+	import LocationModal from '#lib/components/LocationModal.svelte';
+	import ItemPickerModal from '#lib/components/ItemPickerModal.svelte';
+	import BackLink from '#lib/components/BackLink.svelte';
+	import QrScanner from '#lib/components/QrScanner.svelte';
+	import PullToRefresh from '#lib/components/PullToRefresh.svelte';
+	import RecoveryBanner from '#lib/components/RecoveryBanner.svelte';
+	import type { SessionSummary } from '#lib/services/sessionPersistence';
 	import MapPin from '@lucide/svelte/icons/map-pin';
 	import SquarePen from '@lucide/svelte/icons/square-pen';
 	import ArrowRight from '@lucide/svelte/icons/arrow-right';
@@ -49,6 +56,21 @@
 
 	// Item picker modal state
 	let showItemPicker = $state(false);
+	let availableContainers = $derived.by(() => {
+		// Navigation returns current direct children, often without a type.
+		// The tree supplies type and deeper descendants, never membership.
+		const selected = locationStore.selected;
+		if (!selected?.children?.length) return [];
+		const indexed = new Map(locationStore.flatList.map(({ location }) => [location.id, location]));
+		return selected.children
+			.filter((child) => (child.type ?? indexed.get(child.id)?.type) !== 'item')
+			.map((child) => ({
+				...child,
+				// The detail response only guarantees one level. An empty
+				// child list on a summary does not mean the next level is empty.
+				children: child.children?.length ? child.children : indexed.get(child.id)?.children,
+			}));
+	});
 
 	// QR Scanner state
 	let showQrScanner = $state(false);
@@ -71,7 +93,118 @@
 	);
 
 	let isSearching = $derived(searchQuery.trim().length > 0);
+	const quantityFormatter = new Intl.NumberFormat(undefined, { maximumFractionDigits: 6 });
+	let direct = $state.raw(new Map<string, number>());
+	let directRevision = $state(0);
+	let loadingDirect = $state(true);
+	let directUnavailable = $state(false);
+	$effect(() => {
+		if (authStore.sessionExpired || !authStore.isAuthenticated) return;
+		countsRevision();
+		void directRevision;
+		loadingDirect = true;
+		const entry = directCounts.load();
+		let active = true;
+		direct = new Map();
+		directUnavailable = false;
+		const timer = setTimeout(
+			() => {
+				directRevision++;
+			},
+			Math.max(0, entry.expires - Date.now())
+		);
+		void entry.result
+			.then((rows) => {
+				if (active && directCounts.current() === entry)
+					direct = new Map(rows.map((row) => [row.id, row.itemCount ?? 0] as const));
+			})
+			.catch(() => {
+				if (active) directUnavailable = true;
+			})
+			.finally(() => {
+				if (active) loadingDirect = false;
+			});
+		return () => {
+			active = false;
+			clearTimeout(timer);
+			if (directCounts.current() === entry && direct.size === 0) directCounts.clear();
+		};
+	});
 
+	let detailRevision = $state(0);
+	let totals = $state.raw(new Map<string, string>());
+	let calculating = $state(false);
+	let failed = $state(false);
+	let ready = $state(false);
+	function calculate() {
+		if (ready) recursiveCounts.clear();
+		else recursiveCounts.load();
+		detailRevision++;
+	}
+	$effect(() => {
+		countsRevision();
+		void detailRevision;
+		totals = new Map();
+		failed = false;
+		ready = false;
+		const entry = recursiveCounts.current();
+		calculating = !!entry;
+		if (!entry) return;
+		let active = true;
+		const timer = setTimeout(
+			() => {
+				recursiveCounts.clear();
+				detailRevision++;
+			},
+			Math.max(0, entry.expires - Date.now())
+		);
+		void entry.result
+			.then((rows) => {
+				if (!active || recursiveCounts.current() !== entry) return;
+				const result = new SvelteMap<string, string>();
+				const stack: Location[] = [...rows];
+				while (stack.length) {
+					const row = stack.pop()!;
+					const count = row.totalItemCount;
+					const units = row.totalItemQuantity;
+					if (count == null || units == null || result.has(row.id))
+						throw new Error('Incomplete totals');
+					const label = quantityFormatter.format(count) + (count === 1 ? ' item' : ' items');
+					result.set(
+						row.id,
+						count === units
+							? label
+							: label + ' · ' + quantityFormatter.format(units) + (units === 1 ? ' unit' : ' units')
+					);
+					stack.push(...(row.children ?? []));
+				}
+				totals = result;
+				ready = true;
+				calculating = false;
+			})
+			.catch(() => {
+				if (active) {
+					recursiveCounts.clear();
+					calculating = false;
+					failed = true;
+					clearTimeout(timer);
+				}
+			});
+		return () => {
+			active = false;
+			clearTimeout(timer);
+			if (calculating && recursiveCounts.current() === entry) recursiveCounts.clear();
+		};
+	});
+	function quantityLabel(id: string) {
+		const units = direct.get(id);
+		return (
+			totals.get(id) ??
+			(units === undefined
+				? ''
+				: quantityFormatter.format(units) + (units === 1 ? ' direct unit' : ' direct units'))
+		);
+	}
 	// Reload locations when session is restored after expiry
 	// Use a simple variable to track previous state (not reactive, just storage)
 	let prevSessionExpired = false;
@@ -111,6 +244,7 @@
 
 	// Handler for pull-to-refresh: refreshes current view without resetting navigation
 	async function handlePullRefresh() {
+		clearCounts();
 		const path = locationStore.path;
 
 		if (locationStore.selected) {
@@ -193,7 +327,12 @@
 
 		try {
 			// Resolve shortened URLs (bit.ly, etc.) to their final destination
-			const resolvedUrl = await resolveQrUrl(decodedText);
+			const result = await resolveQrUrl(decodedText);
+			if ('error' in result) {
+				showToast(result.error, 'warning');
+				return;
+			}
+			const resolvedUrl = result.url;
 
 			// Parse the QR code URL to extract location ID
 			// Expected format: https://homebox.example.com/location/{uuid}
@@ -263,6 +402,20 @@
 		} else {
 			scanWorkflow.clearParentItem();
 		}
+	}
+
+	function selectContainer(container: Location) {
+		scanWorkflow.clearParentItem();
+		const parent = locationStore.selected;
+		if (!parent) return;
+		const current = locationStore.path;
+		const path =
+			current.at(-1)?.id === parent.id ? [...current] : locationStore.getPathTo(parent.id);
+		if (!path.length) path.push({ id: parent.id, name: parent.name });
+		path.push({ id: container.id, name: container.name });
+		locationStore.setPath(path);
+		locationNavigator.selectLocation(container, path.map((item) => item.name).join(' / '));
+		showItemPicker = false;
 	}
 
 	// Session recovery handlers
@@ -377,6 +530,9 @@
 									{locationStore.selectedPath}
 								</p>
 							{/if}
+							<p class="text-caption text-neutral-400">
+								{quantityLabel(locationStore.selected.id)}
+							</p>
 							{#if locationStore.selected.description}
 								<p class="mt-1 text-body-sm text-neutral-400">
 									{locationStore.selected.description}
@@ -407,7 +563,7 @@
 						{#if scanWorkflow.state.parentItemName}
 							Inside: {scanWorkflow.state.parentItemName}
 						{:else}
-							Place Inside an Item
+							Place Inside a Container
 						{/if}
 					</span>
 				</Button>
@@ -415,6 +571,31 @@
 		{:else}
 			<!-- SELECTION STATE -->
 
+			<div class="mb-1 flex flex-wrap items-center justify-between gap-x-2 text-caption">
+				<span role="status" class="text-neutral-400">
+					{failed
+						? 'Recursive totals unavailable'
+						: ready
+							? 'Recursive totals'
+							: directUnavailable
+								? 'Direct quantities unavailable'
+								: loadingDirect
+									? 'Loading counts…'
+									: 'Direct quantities'}
+				</span>
+				<button
+					type="button"
+					class="min-h-touch font-medium text-primary-400 hover:underline"
+					disabled={calculating}
+					onclick={calculate}
+				>
+					{calculating
+						? 'Calculating…'
+						: ready
+							? 'Show direct quantities'
+							: 'Calculate recursive totals'}
+				</button>
+			</div>
 			<!-- Search box with elevated style and QR scan button -->
 			<div class="mb-4 flex gap-2">
 				<div class="relative flex-1">
@@ -425,7 +606,7 @@
 						type="text"
 						placeholder="Search all locations..."
 						bind:value={searchQuery}
-						class="h-12 w-full rounded-xl border border-neutral-600 bg-neutral-800 pl-11 pr-10 text-neutral-100 transition-all placeholder:text-neutral-500 focus:border-primary-500 focus:outline-hidden focus:ring-2 focus:ring-primary-500/50"
+						class="h-12 w-full rounded-xl border border-neutral-600 bg-neutral-800 pr-10 pl-11 text-neutral-100 transition-all placeholder:text-neutral-500 focus:border-primary-500 focus:ring-2 focus:ring-primary-500/50 focus:outline-hidden"
 					/>
 					{#if searchQuery}
 						<button
@@ -444,12 +625,12 @@
 					type="button"
 					onclick={openQrScanner}
 					disabled={isProcessingQr}
-					class="flex items-center justify-center rounded-xl border border-neutral-600 bg-neutral-800 text-neutral-400 transition-all hover:border-primary-500/50 hover:bg-primary-500/5 hover:text-primary-400 disabled:opacity-50 size-12"
+					class="flex size-12 items-center justify-center rounded-xl border border-neutral-600 bg-neutral-800 text-neutral-400 transition-all hover:border-primary-500/50 hover:bg-primary-500/5 hover:text-primary-400 disabled:opacity-50"
 					title="Scan QR Code"
 				>
 					{#if isProcessingQr}
 						<div
-							class="animate-spin rounded-full border-2 border-current border-t-transparent size-5"
+							class="size-5 animate-spin rounded-full border-2 border-current border-t-transparent"
 						></div>
 					{:else}
 						<QrCode size={20} strokeWidth={1.5} />
@@ -494,9 +675,9 @@
 										</p>
 									{/if}
 								</div>
-								{#if item.location.itemCount !== undefined}
-									<span class="text-body-sm text-neutral-500">{item.location.itemCount} items</span>
-								{/if}
+								<span class="text-right text-body-sm text-neutral-400">
+									{quantityLabel(item.location.id)}
+								</span>
 							</button>
 						{/each}
 					{/if}
@@ -508,7 +689,7 @@
 					<div class="mb-4 flex items-center gap-1 overflow-x-auto pb-2 text-body-sm">
 						<button
 							type="button"
-							class="flex items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-200"
+							class="flex items-center gap-1 rounded-lg px-2 py-1 whitespace-nowrap text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-200"
 							onclick={() => locationNavigator.navigateToPath(-1)}
 						>
 							<Home size={16} strokeWidth={1.5} />
@@ -516,11 +697,11 @@
 						</button>
 
 						{#each locationStore.path as pathItem (pathItem.id)}
-							{@const index = locationStore.path.indexOf(pathItem)}
+							{const index = $derived(locationStore.path.indexOf(pathItem))}
 							<ChevronRight class="shrink-0 text-neutral-600" size={16} strokeWidth={1.5} />
 							<button
 								type="button"
-								class="whitespace-nowrap rounded-lg px-2 py-1 text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-200"
+								class="rounded-lg px-2 py-1 whitespace-nowrap text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-200"
 								onclick={() => locationNavigator.navigateToPath(index)}
 							>
 								{pathItem.name}
@@ -563,12 +744,12 @@
 
 				<!-- Sublocations section -->
 				{#if locationStore.currentLevel.length > 0 && locationStore.path.length > 0}
-					<div class="flex items-center gap-2 my-2">
+					<div class="my-2 flex items-center gap-2">
 						<div class="flex items-center gap-1.5 text-neutral-500">
 							<FolderOpen size={16} strokeWidth={1.5} />
-							<span class="text-body-sm font-medium"
-								>Inside {locationStore.path[locationStore.path.length - 1].name}</span
-							>
+							<span class="text-body-sm font-medium">
+								Inside {locationStore.path[locationStore.path.length - 1].name}
+							</span>
 						</div>
 						<div class="h-px flex-1 bg-neutral-800"></div>
 					</div>
@@ -604,14 +785,12 @@
 									</p>
 								{/if}
 							</div>
-							{#if location.children && location.children.length > 0}
-								<div class="flex items-center gap-1 text-body-sm text-neutral-500">
-									<span>{location.children.length}</span>
-									<ChevronRight size={16} strokeWidth={1.5} />
-								</div>
-							{:else if location.itemCount !== undefined}
-								<span class="text-body-sm text-neutral-500">{location.itemCount} items</span>
-							{/if}
+							<span class="text-right text-body-sm text-neutral-400">
+								{quantityLabel(location.id)}
+							</span>{#if location.children?.length}<ChevronRight
+									size={16}
+									class="text-neutral-400"
+								/>{/if}
 						</button>
 					{/each}
 
@@ -648,6 +827,9 @@
 <!-- Item Picker Modal -->
 {#if showItemPicker && locationStore.selected}
 	<ItemPickerModal
+		containers={availableContainers}
+		{quantityLabel}
+		onSelectLocation={selectContainer}
 		locationId={locationStore.selected.id}
 		currentItemId={scanWorkflow.state.parentItemId}
 		onSelect={handleParentItemSelect}

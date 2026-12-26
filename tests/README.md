@@ -11,17 +11,23 @@ uv run --no-sync pytest
 The development dependencies include HTTPX2, which Starlette automatically uses
 as its `TestClient` backend. Install them with `uv sync --locked` before testing.
 
-## Optional full-stack smoke test
+## Full-stack browser tests
 
-Before a release or after a substantial integration change, run one real
-browser → Companion → disposable Homebox journey. It uploads a photo, edits the
+Before a release or after a substantial integration change, run the
+browser → Companion → disposable Homebox journey. It groups two photos, runs a correction, edits the
 name and manufacturer, saves the item, and independently verifies the stored
-fields, location, and downloadable image in Homebox. It also sends a chat message
+fields, location, and two distinct downloadable images in Homebox. It also sends a chat message
 through the real LiteLLM SDK, executes a location-listing tool against Homebox,
 and displays the assistant's response. Vision completions are deterministic;
 chat replaces only the provider HTTP endpoint with a local streaming fixture.
 No provider credentials or paid calls are needed. The test uses API-key mode and
 Chromium, with no screenshots to maintain.
+
+A second test edits model settings in the browser. Local HTTP servers capture
+Chat Completions and Responses requests, including the reasoning and verbosity
+settings. They verify Cancel, Continue, clearing the key, refusing an untrusted
+destination and falling back to a different model with its own dummy key
+after a simulated outage.
 
 With Docker running and Node available on `PATH`, from the repository root:
 
@@ -30,21 +36,47 @@ uv sync --locked
 cd frontend
 npm ci
 npm run build
-npx playwright install chromium
+npx playwright install chromium webkit
 cd ..
 uv run --no-sync pytest -m live tests/test_fullstack_smoke.py
 ```
 
-Use Node 26.10.0 to match the frontend build environment. The runner reuses the
+Use Node 26.15.1 to match the frontend build environment. The runner reuses the
 existing isolated Homebox fixtures, starts Companion in a temporary working
 directory, and serves `frontend/build` through FastAPI. It cleans up its server,
 Homebox container, and volume. Diagnostics are in `frontend/test-results/`,
 including a server log and browser traces/screenshots on failure. Docker
 unavailability skips locally and fails in CI, matching the other live tests.
 
-This test is excluded from default pytest and the mocked browser suite, and is
-not a required CI job. It checks successful saving and chat tool execution;
-recovery and failure handling remain covered by the existing focused tests.
+Full CI runs the local-provider tests, including advanced profile validation
+in Chromium and mobile WebKit against the real Companion API. Quick checks,
+default pytest and the mocked browser suite skip these tests. Both vision passes must receive the same two
+distinct views in order, and the corrected name must appear in the review form.
+Focused tests exercise retries and failure recovery.
+
+### Optional live AI browser tests
+
+Use the same build and Docker setup with Homebox 0.27.1. Set
+`TEST_OPENAI_API_KEY` in the shell using a secret manager. The following
+PowerShell command opts into real OpenAI API charges for this run.
+
+```powershell
+$env:TEST_LIVE_CHAT = '1'
+try {
+    uv run --no-sync pytest -m live tests/test_fullstack_smoke.py -k live_ai_chat -rs
+} finally {
+    Remove-Item Env:TEST_LIVE_CHAT
+}
+```
+
+This sends synthetic inventory and three messages to `gpt-5.6-luna` at
+OpenAI. Tool calls can require several model requests per message. The first
+conversation counts unpriced records and asks for their names. The second
+checks a proposed physical move against Homebox before and after approval.
+The OpenAI key stays in the Companion process. Playwright receives a disposable
+Homebox credential for independent reads. Browser traces are off for this run
+and the server log stays in pytest's temporary directory. Review failed runs
+before retrying because model choices can vary and retries incur charges.
 
 ## Live Homebox tests
 
@@ -63,8 +95,8 @@ uv run pytest -m live `
   tests/test_item_relationships_live.py
 ```
 
-The default is digest-pinned Homebox 0.27.0. CI runs this same allowlist against
-both 0.27.0 and 0.26.2. To reproduce the compatibility job locally, set
+The default is digest-pinned Homebox 0.27.1. CI runs this same allowlist against
+both 0.27.1 and 0.26.2. To reproduce the compatibility job locally, set
 `TEST_HOMEBOX_VERSION=0.26.2`; unsupported versions fail before Docker starts,
 and each container's reported build version must match the selected version.
 The isolated server disables Homebox's authentication rate limits so per-test
@@ -99,7 +131,7 @@ API-key-only classes can override `homebox_auth_mode`; see `TestAPIKeyLifecycle`
 `test_homebox_auth_live.py`.
 
 The browser suite uses mocked API responses and a local SvelteKit preview; it
-does not call Homebox or an LLM. Use Node 26.10.0 to match frontend CI and the
+does not call Homebox or an LLM. Use Node 26.15.1 to match frontend CI and the
 Docker frontend builder. From `frontend/`, install dependencies, build
 once, and run Playwright against that build:
 
@@ -117,10 +149,10 @@ contracts, runs without a browser or build:
 npm run test:unit
 ```
 
-The browser `styling-contracts.spec.ts` also checks computed Tailwind utility
-values and saves diagnostic review screenshots. They are separate from the
-visual snapshot tests, whose canonical baselines use Linux Chromium. Update
-those baselines only on that platform after reviewing the rendered change.
+Unit tests check canvas palette synchronization and photo cache invalidation.
+Playwright checks compiled animation timing and review overflow on desktop and
+mobile. Visual snapshots use Linux Chromium. Update those baselines only on
+that platform after reviewing the rendered change.
 
 `frontend/playwright.config.ts` starts the preview server on
 `127.0.0.1:4173` with a strict port and does not build. Its `browser-test` mode
@@ -142,7 +174,7 @@ $repo = (Get-Location).Path
 docker run --rm --init --ipc=host `
   -v "${repo}:/work" `
   -v homebox-browser-node-modules:/work/frontend/node_modules `
-  -w /work/frontend mcr.microsoft.com/playwright:v1.63.0-noble `
+  -w /work/frontend mcr.microsoft.com/playwright:v1.66.1-noble `
   bash -lc "npm ci && npm run build && npm run test:browser:run"
 ```
 
@@ -205,11 +237,34 @@ LLM/provider, nor do mobile emulation and screenshot comparisons replace
 real-device checks. Backend contract and live behavior remain covered by the
 appropriate Python suites.
 
-The validation workflow runs on pull requests and `dev` pushes. Python checks use
-the committed `uv.lock`; frontend checks use `npm ci`. Docker-backed Homebox tests
-run in a separate bounded job with a sentinel LLM key and the explicit seven-file
-allowlist above. Do not broaden that job to all live tests: other live tests may
-require a real LLM account.
+## GitHub Actions
+
+| Trigger | Checks |
+| --- | --- |
+| Push to `dev` or any pull request | Python quality checks and default pytest, plus frontend type checks, lint, formatting and unit tests |
+| Push to `main` or manual **Validate** run | Quick checks plus the frontend build, browser and visual tests, full-stack smoke test, both Homebox versions and production container storage |
+| Release or prerelease | Reuse or wait for full validation of the exact release commit. Run it inline if absent. |
+| Manual Docker build | Fresh full validation before building |
+
+For changes to capture, storage, or Homebox integration, run **Actions → Validate →
+Run workflow** on the working branch for early integration feedback. This workflow
+does not publish images. The Docker workflow runs after GitHub publishes a release,
+so check the `main` run or manually validate the intended commit before tagging.
+
+Only a **Validate** run from a push to `main` or a manual dispatch qualifies.
+The newest matching run takes precedence. The release job waits up to 45 minutes
+for a queued or running check. Failure, cancellation, timeout or a lookup error
+blocks Docker publishing. After validation succeeds, rerun the Docker workflow
+from the release event. A manual Docker build publishes a different test tag.
+
+The separate **Dependency audit** runs weekly, on dependency pull requests and
+on manual dispatch. To see all findings locally, run `uv run pip-audit --local --skip-editable`
+and `npm --prefix frontend audit --package-lock-only`. The [audit workflow](../.github/workflows/audit.yml)
+documents any temporary exceptions and their expiry dates.
+
+Python checks use the committed `uv.lock` and frontend checks use `npm ci`.
+The Homebox matrix uses a sentinel key and the seven-file allowlist above.
+Paid AI tests stay opt-in.
 
 CI runs `ty check --error-on-warning` so both type errors and warnings fail the
 job. Keep the type-check baseline free of diagnostics; validate dynamic inputs
@@ -255,7 +310,7 @@ without changing existing user volumes. Log checks cover viewing and downloading
 unchanged historical files through both Homebox authentication modes, including
 denial after credentials are invalidated. `TEST_HOMEBOX_VERSION` selects the supported
 upstream version through the existing isolated-server fixture. CI builds the image
-once in the production-container job and runs these tests against Homebox 0.27.0.
+once in the production-container job and runs these tests against Homebox 0.27.1.
 
 
 Settings unit coverage is in `test_unified_settings.py` and

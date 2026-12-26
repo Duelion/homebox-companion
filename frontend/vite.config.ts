@@ -1,3 +1,5 @@
+import adapter from '@sveltejs/adapter-static';
+import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import { sveltekit } from '@sveltejs/kit/vite';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
@@ -8,7 +10,16 @@ const isAnalyze = process.env.ANALYZE === 'true';
 export default defineConfig(({ mode }) => ({
 	plugins: [
 		tailwindcss(),
-		sveltekit(),
+		sveltekit({
+			preprocess: vitePreprocess(),
+			adapter: adapter({
+				pages: 'build',
+				assets: 'build',
+				fallback: 'index.html', // SPA mode - all routes handled client-side
+				precompress: false,
+				strict: true,
+			}),
+		}),
 		// Bundle analyzer - generates stats.html when ANALYZE=true
 		isAnalyze &&
 			visualizer({

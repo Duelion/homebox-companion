@@ -24,8 +24,11 @@ export interface Group {
 export interface Location {
 	id: string;
 	name: string;
+	type?: 'location' | 'item';
 	description?: string;
 	itemCount?: number;
+	totalItemQuantity?: number;
+	totalItemCount?: number;
 	children?: Location[];
 }
 
@@ -82,6 +85,7 @@ export interface Item extends ItemCore, ItemExtended {
 
 /** Image captured for analysis */
 export interface CapturedImage {
+	cardId?: string;
 	file: File;
 	/**
 	 * URL for displaying preview thumbnail in UI.
@@ -109,6 +113,7 @@ export interface ThumbnailTransform {
 	rotation: number;
 	offsetX: number;
 	offsetY: number;
+	sourceCardId?: string;
 	sourceImageIndex: number;
 	dataUrl: string | null;
 }
@@ -118,6 +123,7 @@ export interface ReviewItem extends ItemCore, ItemExtended {
 	/** Internal stable identity; never included in inventory API payloads. */
 	reviewId?: string;
 	/** Index of the source image in capturedImages array */
+	sourceCardId?: string;
 	sourceImageIndex: number;
 	/** Additional images for this specific item */
 	additionalImages?: File[];

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { reprice } from '#lib/utils/purchasePrice';
 	/**
 	 * ApprovalItemPanel - Expandable panel for viewing/editing a pending approval action
 	 *
@@ -59,7 +60,8 @@
 		onToggleExpand?: () => void;
 		onParamsChange?: (
 			approvalId: string,
-			modifiedParams: Record<string, unknown> | undefined
+			modifiedParams: Record<string, unknown> | undefined,
+			valid: boolean
 		) => void;
 	}
 
@@ -294,7 +296,7 @@
 
 	// Check if user has modified any editable parameters
 	const hasModifications = $derived.by(() => {
-		if (actionType === 'delete') return false;
+		if (actionType === 'delete' || initializedForApprovalId !== approval.id) return false;
 
 		return (
 			(canModifyField('name') && editedName !== originalName) ||
@@ -360,12 +362,61 @@
 		return Object.keys(mods).length > 0 ? mods : undefined;
 	}
 
+	const proposedFields = $derived.by(() => {
+		if (actionType === 'delete') return [];
+		const edits = initializedForApprovalId === approval.id ? getModifiedParams() : undefined;
+		const params = { ...approval.parameters, ...edits };
+		const target =
+			entityType === 'tag' ? 'tag_id' : entityType === 'location' ? 'location_id' : 'item_id';
+		return Object.entries(params).flatMap(([key, value]) => {
+			if (
+				key === target ||
+				key === 'purchase_price' ||
+				(value == null && !(edits && Object.hasOwn(edits, key))) ||
+				(key.startsWith('clear_') && !value)
+			)
+				return [];
+			const label = key.replace(/_ids?$/, '').replaceAll('_', ' ');
+			const display =
+				key === 'location_override_id' && value === null
+					? 'Keep current override'
+					: Array.isArray(value)
+						? value.join(', ') || 'None'
+						: value === true
+							? 'Yes'
+							: value === false
+								? 'No'
+								: String(value ?? '') || 'Clear';
+			return [
+				{
+					key,
+					label: label.charAt(0).toUpperCase() + label.slice(1),
+					display,
+					edited: !!edits && Object.hasOwn(edits, key),
+				},
+			];
+		});
+	});
+	const invalidQuantity = $derived(
+		(approval.parameters.quantity != null || (actionType === 'create' && entityType === 'item')) &&
+			initializedForApprovalId === approval.id &&
+			(!Number.isInteger(editedQuantity) || editedQuantity < 1)
+	);
+	const proposedPrice = $derived(
+		initializedForApprovalId === approval.id ? editedPurchasePrice : originalPurchasePrice
+	);
+	const invalidPrice = $derived(
+		proposedPrice == null
+			? originalPurchasePrice != null
+			: !Number.isFinite(proposedPrice) || proposedPrice < 0
+	);
+
 	// Notify parent when modifications change (for Approve All functionality)
 	// Only notify after the panel has been initialized to avoid false positives
 	$effect(() => {
 		if (onParamsChange && initializedForApprovalId === approval.id) {
 			const currentMods = getModifiedParams();
-			onParamsChange(approval.id, currentMods);
+			onParamsChange(approval.id, currentMods, !invalidPrice && !invalidQuantity);
 		}
 	});
 
@@ -380,7 +431,7 @@
 
 	function handleApprove() {
 		processingAction = 'approve';
-		const modifiedParams = expanded ? getModifiedParams() : undefined;
+		const modifiedParams = getModifiedParams();
 		onApprove(approval.id, modifiedParams);
 	}
 
@@ -405,7 +456,7 @@
 	<div class="flex items-start gap-3 px-5 py-4">
 		<!-- Action Icon -->
 		<div
-			class="flex shrink-0 items-center justify-center rounded-xl size-9 {actionType === 'delete'
+			class="flex size-9 shrink-0 items-center justify-center rounded-xl {actionType === 'delete'
 				? 'bg-error-500/15'
 				: actionType === 'create'
 					? 'bg-success-500/15'
@@ -424,7 +475,7 @@
 		<div class="min-w-0 flex-1">
 			<p class="text-body-sm font-medium text-neutral-200">
 				<span
-					class="mr-1.5 text-caption font-semibold uppercase tracking-wide {actionType === 'delete'
+					class="mr-1.5 text-caption font-semibold tracking-wide uppercase {actionType === 'delete'
 						? 'text-error-400'
 						: actionType === 'create'
 							? 'text-success-400'
@@ -436,6 +487,30 @@
 					{actionDescription}
 				</span>
 			</p>
+			{#each proposedFields as field (field.key)}
+				<p class="mt-1 text-body-sm wrap-anywhere text-neutral-200">
+					<span class="text-neutral-400">{field.label}{field.edited ? ' (edited)' : ''}</span>
+					{field.display}
+				</p>
+			{/each}
+			{#if invalidQuantity}<p role="alert" class="text-caption text-error-300">
+					Enter a whole quantity of 1 or more.
+				</p>{/if}
+			{#if invalidPrice}
+				<p role="alert" class="mt-1 text-caption text-error-300">Enter a price of zero or more.</p>
+			{:else if proposedPrice != null}
+				<p class="mt-1 text-caption text-neutral-400">
+					{proposedPrice === originalPurchasePrice
+						? 'Purchase price per unit'
+						: 'Edited price per unit'}
+					<strong class="block text-body-sm wrap-anywhere text-neutral-100 tabular-nums">
+						{proposedPrice.toLocaleString(undefined, {
+							minimumFractionDigits: 2,
+							maximumFractionDigits: 20,
+						})}
+					</strong>
+				</p>
+			{/if}
 		</div>
 
 		<!-- Action Buttons -->
@@ -468,7 +543,7 @@
 			>
 				{#if processingAction === 'reject'}
 					<div
-						class="animate-spin rounded-full border-2 border-current border-t-transparent size-4"
+						class="size-4 animate-spin rounded-full border-2 border-current border-t-transparent"
 					></div>
 				{:else}
 					<X size={16} strokeWidth={2} />
@@ -478,18 +553,17 @@
 			<!-- Approve Button -->
 			<button
 				type="button"
-				class="flex min-h-touch min-w-touch items-center justify-center rounded-lg border transition-all disabled:opacity-50 {expanded &&
-				hasModifications
+				class="flex min-h-touch min-w-touch items-center justify-center rounded-lg border transition-all disabled:opacity-50 {hasModifications
 					? 'border-primary-500/50 bg-primary-500/20 text-primary-400 shadow-primary-glow-sm hover:border-primary-400 hover:bg-primary-500/30 hover:text-primary-300'
 					: 'border-neutral-700 bg-neutral-800 text-neutral-400 hover:border-success-500/50 hover:bg-success-500/10 hover:text-success-500'}"
-				disabled={isProcessing || approval.is_expired}
+				disabled={isProcessing || approval.is_expired || invalidPrice || invalidQuantity}
 				onclick={handleApprove}
-				aria-label={expanded && hasModifications ? 'Approve with your changes' : 'Approve'}
-				title={expanded && hasModifications ? 'Apply your edits and approve' : 'Approve action'}
+				aria-label={hasModifications ? 'Approve with your changes' : 'Approve'}
+				title={hasModifications ? 'Apply your edits and approve' : 'Approve action'}
 			>
 				{#if processingAction === 'approve'}
 					<div
-						class="animate-spin rounded-full border-2 border-current border-t-transparent size-4"
+						class="size-4 animate-spin rounded-full border-2 border-current border-t-transparent"
 					></div>
 				{:else}
 					<Check size={16} strokeWidth={2} />
@@ -510,7 +584,13 @@
 					<div class="space-y-3">
 						<ItemCoreFields
 							bind:name={editedName}
-							bind:quantity={editedQuantity}
+							bind:quantity={
+								() => editedQuantity,
+								(quantity) => {
+									editedPurchasePrice = reprice(editedPurchasePrice, editedQuantity, quantity);
+									editedQuantity = quantity;
+								}
+							}
 							bind:description={editedDescription}
 							size="sm"
 							disabled={isProcessing}
@@ -533,6 +613,7 @@
 						/>
 
 						<ItemExtendedFields
+							quantity={editedQuantity}
 							bind:manufacturer={editedManufacturer}
 							bind:modelNumber={editedModelNumber}
 							bind:serialNumber={editedSerialNumber}
@@ -607,31 +688,31 @@
 					<div class="space-y-1 rounded-lg border border-error-500/20 bg-error-500/10 px-3 py-2">
 						{#if approval.display_info?.target_name || approval.display_info?.item_name}
 							<div>
-								<span class="text-caption capitalize text-neutral-500">{entityType}:</span>
-								<span class="text-error-300 ml-1 text-body-sm"
-									>{approval.display_info.target_name ?? approval.display_info.item_name}</span
-								>
+								<span class="text-caption text-neutral-500 capitalize">{entityType}:</span>
+								<span class="ml-1 text-body-sm text-error-300">
+									{approval.display_info.target_name ?? approval.display_info.item_name}
+								</span>
 							</div>
 						{/if}
 						{#if approval.display_info?.asset_id}
 							<div>
 								<span class="text-caption text-neutral-500">Asset ID:</span>
-								<span class="ml-1 text-body-sm text-neutral-300"
-									>{approval.display_info.asset_id}</span
-								>
+								<span class="ml-1 text-body-sm text-neutral-300">
+									{approval.display_info.asset_id}
+								</span>
 							</div>
 						{/if}
 						{#if approval.display_info?.location}
 							<div>
 								<span class="text-caption text-neutral-500">Location:</span>
-								<span class="ml-1 text-body-sm text-neutral-300"
-									>{approval.display_info.location}</span
-								>
+								<span class="ml-1 text-body-sm text-neutral-300">
+									{approval.display_info.location}
+								</span>
 							</div>
 						{/if}
 						{#if !approval.display_info?.target_name && !approval.display_info?.item_name}
 							<div>
-								<span class="text-caption capitalize text-neutral-500">{entityType} ID:</span>
+								<span class="text-caption text-neutral-500 capitalize">{entityType} ID:</span>
 								<span class="ml-1 text-body-sm text-neutral-300">{entityIdParam}</span>
 							</div>
 						{/if}

@@ -16,7 +16,80 @@ env:
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
+  lookup:
+    name: Check for full validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      actions: read
+    outputs:
+      reused: ${{ steps.check.outputs.reused }}
+    steps:
+      - name: Find or wait for validation of the release commit
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: python
+        run: |
+          import json, os, subprocess, time
+
+          if os.environ["GITHUB_EVENT_NAME"] != "release":
+              print("Manual Docker builds always use fresh validation.")
+              raise SystemExit(0)
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          sha = os.environ["GITHUB_SHA"]
+
+          def api(path):
+              return json.loads(subprocess.check_output(["gh", "api", f"repos/{repo}/actions/{path}"]))
+
+          def find_run():
+              data = api(f"workflows/validate.yml/runs?head_sha={sha}&per_page=100")
+              runs = data["workflow_runs"]
+              return max((
+                  run for run in runs
+                  if run["head_sha"] == sha
+                  and (run["event"] == "workflow_dispatch" or
+                       (run["event"] == "push" and run["head_branch"] == "main"))
+              ), key=lambda run: run["run_number"], default=None)
+
+          run = find_run()
+          if run is None:
+              # A tag may be released immediately after pushing main.
+              time.sleep(10)
+              run = find_run()
+          if run is None:
+              print(f"No full run for {sha}. Running validation before publishing.")
+          else:
+              print(f"Using {run['html_url']} for {sha}", flush=True)
+              while run["status"] != "completed":
+                  time.sleep(20)
+                  # A manual validation may supersede the run we started waiting for.
+                  latest = find_run()
+                  if latest is None or latest["run_number"] < run["run_number"]:
+                      raise SystemExit("Cannot verify the latest validation for this commit.")
+                  if latest["id"] != run["id"]:
+                      print(f"Following newer validation {latest['html_url']}", flush=True)
+                  run = latest
+              if run["head_sha"] != sha or run["conclusion"] != "success":
+                  raise SystemExit(f"Validation {run['conclusion']}. Fix or rerun validation before publishing.")
+              with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                  print("reused=true", file=output)
+
+  validate:
+    needs: lookup
+    if: needs.lookup.outputs.reused != 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/validate.yml
+
   build-and-push:
+    needs: [lookup, validate]
+    # A skipped validation is acceptable only after a verified successful run.
+    if: >-
+      ${{ !cancelled() && needs.lookup.result == 'success' &&
+      (needs.validate.result == 'success' ||
+       (needs.validate.result == 'skipped' && needs.lookup.outputs.reused == 'true')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -26,7 +99,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.release.tag_name || github.ref }}
+          ref: ${{ github.sha }}
 
       - name: Verify version matches tag
         if: github.event_name == 'release'
@@ -48,7 +121,7 @@ jobs:
 
       - name: Log in to Container Registry
         if: github.event_name != 'workflow_dispatch' || inputs.dry_run != true
-        uses: docker/login-action@af1e73f918a031802d376d3c8bbc3fe56130a9b0 # v4.4.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -58,7 +131,7 @@ jobs:
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Extract metadata (tags, labels)
         id: meta

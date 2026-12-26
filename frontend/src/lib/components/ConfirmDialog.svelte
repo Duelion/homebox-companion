@@ -1,7 +1,8 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	import Button from './Button.svelte';
 	import Card from './Card.svelte';
-	import { modalDialog } from '$lib/actions/dialog';
+	import { modalDialog } from '#lib/actions/dialog';
 
 	interface Props {
 		open: boolean;
@@ -38,10 +39,10 @@
 
 {#if open}
 	<dialog
-		use:modalDialog
+		{@attach fromAction(modalDialog)}
 		aria-labelledby={`${dialogId}-title`}
 		aria-describedby={`${dialogId}-message`}
-		class="animate-in fixed inset-0 z-50 m-0 flex max-h-none max-w-none items-center justify-center bg-neutral-950/60 p-0 backdrop-blur-sm backdrop:bg-transparent size-full"
+		class="fixed inset-0 z-50 m-0 flex size-full max-h-none max-w-none animate-in items-center justify-center bg-neutral-950/60 p-0 backdrop-blur-sm backdrop:bg-transparent"
 		onclick={handleBackdropClick}
 		oncancel={handleCancel}
 	>

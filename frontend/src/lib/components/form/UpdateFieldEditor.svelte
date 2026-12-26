@@ -6,11 +6,11 @@
 	 * Reduces duplication in ApprovalItemPanel.svelte by centralizing update field rendering.
 	 */
 	import { untrack } from 'svelte';
-	import { locations } from '$lib/api/locations';
+	import { locations } from '#lib/api/locations';
 	import type { FormSize } from './types';
 	import { getInputClass, getLabelClass } from './types';
 	import LocationSelector from './LocationSelector.svelte';
-	import { locationStore } from '$lib/stores/locations.svelte';
+	import { locationStore } from '#lib/stores/locations.svelte';
 	import TagSelector from './TagSelector.svelte';
 
 	interface DisplayInfo {
@@ -106,7 +106,6 @@
 			.then((tree) => {
 				if (controller.signal.aborted) return;
 				locationStore.setTree(tree);
-				locationStore.setFlatList(tree);
 			})
 			.catch(() => {
 				if (!controller.signal.aborted) overrideLocationsError = true;
@@ -138,9 +137,9 @@
 	{#if displayInfo?.target_name || displayInfo?.item_name}
 		<div class="rounded-lg bg-neutral-800/50 px-2.5 py-1.5">
 			<span class="text-caption text-neutral-500">Updating:</span>
-			<span class="ml-1 text-body-sm text-neutral-300"
-				>{displayInfo.target_name ?? displayInfo.item_name}</span
-			>
+			<span class="ml-1 text-body-sm text-neutral-300">
+				{displayInfo.target_name ?? displayInfo.item_name}
+			</span>
 			{#if displayInfo.asset_id}
 				<span class="text-caption text-neutral-500">({displayInfo.asset_id})</span>
 			{/if}
@@ -231,8 +230,9 @@
 
 	{#if fieldsBeingChanged.includes('location_override_id')}
 		<div>
-			<label for="{idPrefix}-location-override" class={labelClass}>Physical location override</label
-			>
+			<label for="{idPrefix}-location-override" class={labelClass}>
+				Physical location override
+			</label>
 			<select
 				id="{idPrefix}-location-override"
 				bind:value={locationOverrideId}
@@ -258,8 +258,10 @@
 					type="button"
 					class="min-h-touch text-body-sm text-accent"
 					onclick={() => overrideLocationsAttempt++}
-					{disabled}>Retry loading locations</button
+					{disabled}
 				>
+					Retry loading locations
+				</button>
 			{/if}
 		</div>
 	{/if}
@@ -333,11 +335,11 @@
 
 	{#if fieldsBeingChanged.includes('purchase_price')}
 		<div>
-			<label for="{idPrefix}-price" class={labelClass}>New Purchase Price</label>
+			<label for="{idPrefix}-price" class={labelClass}>New Purchase Price (per unit)</label>
 			<input
 				type="number"
 				id="{idPrefix}-price"
-				step="0.01"
+				step="any"
 				min="0"
 				bind:value={purchasePrice}
 				placeholder="0.00"

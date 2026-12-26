@@ -27,6 +27,14 @@ async function reviewItems(page: Page) {
 	await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Desk tools');
 }
 
+async function expectReviewToFit(page: Page) {
+	await renderReady(page);
+	const overflow = await page.evaluate(
+		() => document.documentElement.scrollWidth - window.innerWidth
+	);
+	expect(overflow, 'Review should fit without horizontal scrolling').toBeLessThanOrEqual(0);
+}
+
 async function openConfirmAll(page: Page) {
 	const confirm = page.getByRole('button', { name: 'Confirm', exact: true });
 	await confirm.focus();
@@ -52,6 +60,7 @@ test('confirm-all dialog contains keyboard focus and returns it when cancelled',
 	page,
 }) => {
 	await reviewItems(page);
+	await expectReviewToFit(page);
 	const dialog = await openConfirmAll(page);
 	await expect(dialog).toBeVisible();
 	await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
@@ -89,6 +98,7 @@ test('shared info modal contains focus and restores its trigger after dismissal'
 
 test('main scan actions remain usable on a phone @mobile', async ({ page }) => {
 	await reviewItems(page);
+	await expectReviewToFit(page);
 	await page.getByLabel('Name', { exact: true }).fill('Travel tools');
 	await confirmItems(page, 2);
 	await expect(page.getByText('Travel tools', { exact: true })).toBeVisible();
@@ -114,7 +124,7 @@ for (const [layout, viewport] of [
 	}) => {
 		await page.setViewportSize(viewport);
 		await reviewItems(page);
-		await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+		await expect(page.getByText('Draft saved', { exact: true })).toBeVisible();
 		await renderReady(page);
 		await expect(page).toHaveScreenshot(`review-${layout}.png`, { animations: 'disabled' });
 		if (layout === 'desktop') {

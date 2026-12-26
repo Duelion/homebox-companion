@@ -5,22 +5,22 @@
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import type { Snippet } from 'svelte';
 	import '../app.css';
-	import Toast from '$lib/components/Toast.svelte';
-	import SessionExpiredModal from '$lib/components/SessionExpiredModal.svelte';
-	import BottomNav from '$lib/components/BottomNav.svelte';
-	import HeaderNav from '$lib/components/HeaderNav.svelte';
-	import CollectionSelector from '$lib/components/CollectionSelector.svelte';
-	import AppContainer from '$lib/components/AppContainer.svelte';
-	import { authStore } from '$lib/stores/auth.svelte';
-	import { collectionStore } from '$lib/stores/collection.svelte';
-	import { uiStore, showToast } from '$lib/stores/ui.svelte';
-	import { getVersion } from '$lib/api';
-	import { startNavigationTransition } from '$lib/utils/viewTransition';
+	import Toast from '#lib/components/Toast.svelte';
+	import SessionExpiredModal from '#lib/components/SessionExpiredModal.svelte';
+	import BottomNav from '#lib/components/BottomNav.svelte';
+	import HeaderNav from '#lib/components/HeaderNav.svelte';
+	import CollectionSelector from '#lib/components/CollectionSelector.svelte';
+	import AppContainer from '#lib/components/AppContainer.svelte';
+	import { authStore } from '#lib/stores/auth.svelte';
+	import { collectionStore } from '#lib/stores/collection.svelte';
+	import { uiStore, showToast } from '#lib/stores/ui.svelte';
+	import { getVersion } from '#lib/api';
+	import { startNavigationTransition } from '#lib/utils/viewTransition';
 
-	import { initializeApp, retryConnection } from '$lib/services/bootstrap';
-	import Button from '$lib/components/Button.svelte';
+	import { initializeApp, retryConnection } from '#lib/services/bootstrap';
+	import Button from '#lib/components/Button.svelte';
 	import { onMount, onDestroy } from 'svelte';
-	import { browser } from '$app/environment';
+	import { browser } from '$app/env';
 	import { afterNavigate, onNavigate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 
@@ -134,7 +134,7 @@
 	<!-- Header with safe area background - fixed to ensure consistent z-index with pull-to-refresh -->
 	<!-- view-transition-name: header excludes this element from the root page transition, preventing jitter -->
 	<div
-		class="glass fixed top-0 z-40 border-b border-neutral-700 inset-x-0"
+		class="fixed inset-x-0 top-0 z-40 border-b border-neutral-700 glass"
 		style="view-transition-name: header;"
 	>
 		<div class="pt-safe">
@@ -145,7 +145,7 @@
 					class="flex items-center gap-2 overflow-visible font-semibold text-neutral-200"
 				>
 					<svg
-						class="shrink-0 text-primary size-7"
+						class="size-7 shrink-0 text-primary"
 						fill="none"
 						stroke="currentColor"
 						viewBox="0 0 24 24"
@@ -157,7 +157,7 @@
 						<polyline points="3.27 6.96 12 12.01 20.73 6.96" />
 						<line x1="12" y1="22.08" x2="12" y2="12" />
 					</svg>
-					<span class="whitespace-nowrap text-lg">Homebox Companion</span>
+					<span class="text-lg whitespace-nowrap">Homebox Companion</span>
 				</a>
 
 				<!-- Right: Navigation (desktop/tablet only) -->
@@ -172,7 +172,7 @@
 	</div>
 
 	<!-- Spacer for fixed header -->
-	<div class="pt-safe h-14 shrink-0"></div>
+	<div class="h-14 shrink-0 pt-safe"></div>
 
 	<!-- Mobile collection selector (below header, above content) -->
 	{#if isAuthenticated && collectionStore.hasMultiple}
@@ -207,7 +207,7 @@
 	<!-- Offline banner - positioned above bottom nav when authenticated -->
 	{#if !isOnline}
 		<div
-			class="fixed z-40 flex items-center justify-center gap-2 border-t border-warning/30 bg-warning/20 px-4 py-3 text-body-sm text-warning-500 inset-x-0 {isAuthenticated
+			class="fixed inset-x-0 z-40 flex items-center justify-center gap-2 border-t border-warning/30 bg-warning/20 px-4 py-3 text-body-sm text-warning-500 {isAuthenticated
 				? 'bottom-nav-offset'
 				: 'bottom-0'}"
 		>

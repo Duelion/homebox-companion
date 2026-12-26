@@ -145,6 +145,29 @@ def validate_placement_changes(
         raise ValueError("Physical location override controls conflict with location_id and clear_parent")
 
 
+class InvalidMove(ValueError):
+    """Rejected relationship change, distinct from malformed upstream responses."""
+
+
+async def check_move(
+    entity_id: str, parent_id: str, get_entity: Callable[[str], Awaitable[dict[str, Any]]]
+) -> dict[str, Any]:
+    """Reject a cycle before issuing a full replacement PUT."""
+    seen = {entity_id}
+    key = parent_id
+    for _ in range(100):
+        if key in seen:
+            raise InvalidMove("Cannot move under self or a descendant")
+        seen.add(key)
+        row = await get_entity(key)
+        if key == parent_id:
+            parent = row
+        key = (row.get("parent") or {}).get("id")
+        if not key:
+            return parent
+    raise InvalidMove("Parent chain exceeds the move validation limit")
+
+
 async def preflight_item_placement(
     current: dict[str, Any],
     *,
@@ -178,10 +201,14 @@ async def preflight_item_placement(
     effective_parent = parent_id or (current.get("parent") or {}).get("id")
     if parent_id == item_id:
         raise ValueError("An item cannot be its own parent")
+    target = parent_id or location_id
+    checked = None
+    if target and target != (current.get("parent") or {}).get("id"):
+        checked = await check_move(item_id, target, get_entity)
     if explicit:
         if not effective_parent:
             raise ValueError("Physical location overrides require a parent item")
-        parent = await get_entity(effective_parent)
+        parent = checked or await get_entity(effective_parent)
         if (parent.get("entityType") or {}).get("isLocation") is not False:
             raise ValueError("parent_id must identify an item")
     target_location = location_override_id or location_id

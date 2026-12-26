@@ -5,7 +5,8 @@
 	 * Displays manufacturer, model, serial number, purchase info, and notes.
 	 * Works with any object that implements the ItemExtended interface.
 	 */
-	import { itemPriceError } from '$lib/utils/itemValidation';
+	import { purchaseTotal, unitPrice } from '#lib/utils/purchasePrice';
+	import { itemPriceError } from '#lib/utils/itemValidation';
 	import { slide } from 'svelte/transition';
 	import { prefersReducedMotion } from 'svelte/motion';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
@@ -13,6 +14,7 @@
 	import { getInputClass, getLabelClass } from './types';
 
 	interface Props {
+		quantity: number | undefined;
 		manufacturer: string | null | undefined;
 		modelNumber: string | null | undefined;
 		serialNumber: string | null | undefined;
@@ -27,6 +29,7 @@
 	}
 
 	let {
+		quantity,
 		manufacturer = $bindable(),
 		modelNumber = $bindable(),
 		serialNumber = $bindable(),
@@ -64,9 +67,9 @@
 		<ChevronDown class="transition-transform {expanded ? 'rotate-180' : ''}" size={16} />
 		<span>Extended Fields</span>
 		{#if hasData}
-			<span class="rounded bg-primary-500/20 px-1.5 py-0.5 text-caption text-primary-300"
-				>Has data</span
-			>
+			<span class="rounded bg-primary-500/20 px-1.5 py-0.5 text-caption text-primary-300">
+				Has data
+			</span>
 		{/if}
 	</button>
 
@@ -118,9 +121,12 @@
 					<input
 						type="number"
 						id="{idPrefix}-price"
-						step="0.01"
+						step="any"
 						min="0"
-						bind:value={purchasePrice}
+						bind:value={
+							() => purchaseTotal(purchasePrice, quantity),
+							(total) => (purchasePrice = unitPrice(total, quantity))
+						}
 						aria-invalid={!!priceError}
 						aria-describedby={priceError ? `${idPrefix}-price-error` : undefined}
 						placeholder="0.00"
@@ -148,6 +154,18 @@
 				</div>
 			</div>
 
+			{#if quantity && quantity > 1 && Number.isInteger(quantity)}
+				<p class="text-body-sm text-neutral-300" aria-live="polite">
+					Total for {quantity} units.{#if purchasePrice != null && !priceError}
+						<strong class="ms-1 tabular-nums">
+							{purchasePrice.toLocaleString(undefined, {
+								minimumFractionDigits: 2,
+								maximumFractionDigits: 8,
+							})} per unit
+						</strong>
+					{/if}
+				</p>
+			{/if}
 			<div>
 				<label for="{idPrefix}-notes" class={labelClass}>Notes</label>
 				<textarea

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { NavItem } from '$lib/navigation/config';
+	import type { NavItem } from '#lib/navigation/config';
 	import ScanLine from '@lucide/svelte/icons/scan-line';
 	import Settings from '@lucide/svelte/icons/settings';
 	import MessageSquare from '@lucide/svelte/icons/message-square';

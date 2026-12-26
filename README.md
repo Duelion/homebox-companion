@@ -38,8 +38,8 @@ flowchart LR
 
 1. **Connect** – Enter directly with a configured Homebox API key, or use your existing Homebox credentials when no key is configured
 2. **Select Location** – Browse the location tree, search, or scan a Homebox QR code
-3. **Capture Photos** – Take or upload photos of items (supports multiple photos per item)
-4. **AI Detection** – AI vision (via LiteLLM*) identifies items, quantities, and metadata
+3. **Capture Photos** – Take or upload several views in one card. Choose **Add Item** for another card. The first photo is the thumbnail.
+4. **AI Detection** – AI vision (via LiteLLM) identifies items, quantities, and metadata
 5. **Review & Edit** – Adjust AI suggestions or ask AI to correct mistakes
 6. **Submit** – Items are created in your Homebox inventory with photos attached
 
@@ -64,12 +64,27 @@ flowchart LR
 Before you start, you'll need:
 
 - **An OpenAI API key for the default setup** – Get one at [platform.openai.com](https://platform.openai.com/api-keys); other providers are experimental
-- **A compatible Homebox instance** – Your own [Homebox](https://github.com/sysadminsmedia/homebox) server; see [compatibility notes](docs/homebox-compatibility.md)
+- **A compatible Homebox instance** – Tested with [Homebox](https://github.com/sysadminsmedia/homebox) 0.26.2 and 0.27.1. See [compatibility notes](docs/homebox-compatibility.md).
 - **A modern browser** – Safari 16.4+, Chrome/Edge 111+, or Firefox 128+
 
 ## 🚀 Quick Start
 
 ### Docker (Recommended)
+
+> The `dev` documentation includes unreleased changes. The `:latest` image tracks
+> the [latest stable release](https://github.com/Duelion/homebox-companion/releases/latest).
+
+Create a `.env` file next to `docker-compose.yml`. Set the AI provider key and
+a Homebox URL reachable from the Companion container. Replace both examples
+before starting. Keep the file private.
+
+```dotenv
+HBC_LLM_API_KEY=sk-your-api-key-here
+HBC_HOMEBOX_URL=http://homebox:7745
+```
+
+Use the following Compose service for a new installation. If upgrading, keep
+your existing `/app/data` mount and review the [upgrade guide](docs/deployment.md#upgrading-companion).
 
 ```yaml
 # docker-compose.yml
@@ -79,9 +94,15 @@ services:
     container_name: homebox-companion
     restart: always
     environment:
-      - HBC_LLM_API_KEY=sk-your-api-key-here
-      - HBC_HOMEBOX_URL=http://your-homebox-ip:7745
+      - HBC_LLM_API_KEY=${HBC_LLM_API_KEY:-}
+      - HBC_HOMEBOX_URL=${HBC_HOMEBOX_URL:-http://homebox:7745}
       - HBC_HOMEBOX_API_KEY=${HBC_HOMEBOX_API_KEY:-}
+      - HBC_LINK_BASE_URL
+      - HBC_QR_TRUSTED_SHORTENERS=${HBC_QR_TRUSTED_SHORTENERS:-}
+      - HBC_LLM_MODEL=${HBC_LLM_MODEL:-gpt-5.6-luna}
+      - HBC_LLM_API_BASE
+      - HBC_LLM_ALLOW_UNSAFE_MODELS=${HBC_LLM_ALLOW_UNSAFE_MODELS:-false}
+      - HBC_LLM_TRUSTED_ENDPOINTS=${HBC_LLM_TRUSTED_ENDPOINTS:-}
       - HBC_LLM_TIMEOUT=${HBC_LLM_TIMEOUT:-120}
       - HBC_AI_REQUEST_TIMEOUT=${HBC_AI_REQUEST_TIMEOUT:-}
     ports:
@@ -117,7 +138,7 @@ For file locations, backups and Docker storage repair instructions, see the
 
 ### Homebox API key or legacy login
 
-To enter Companion without a login screen, create a key in **Homebox → Profile → API Keys** and copy its one-time token. Set it on the Companion server:
+Direct entry without a login screen requires Homebox 0.26.0 or newer. Create a key in **Homebox → Profile → API Keys** and copy its one-time token. Set it on the Companion server:
 
 ```dotenv
 HBC_HOMEBOX_URL=http://your-homebox-ip:7745
@@ -142,7 +163,30 @@ View and download server and LLM debug logs from Settings. Logs can contain
 inventory details, so share exports carefully. See the
 [deployment guide](docs/deployment.md#logs) for log handling details.
 
-When editing an AI profile, leave the API key blank to keep its saved key, including when changing the model or API base URL. A primary profile without a key uses the configured environment default; a fallback without a key inherits the primary key. Set a profile's own key when it needs different credentials.
+### Shared LLM profile credentials
+
+A blank key in the profile editor keeps the existing credential. The active profile
+applies to everyone using Companion. Before changing where photos and chat messages go,
+check the provider and the full API root, including its path.
+
+- **Same provider and API root** — Companion keeps the saved or inherited key. With no LiteLLM endpoint overrides, the OpenAI default and `https://api.openai.com/v1` are equivalent.
+- **Proxy URLs** — Enter the API root without a query string. Clients append request paths such as `/chat/completions` to the root. If your gateway needs query parameters, configure them on the gateway.
+- **Another root on the same provider** — To permit key reuse, list the exact API roots in `HBC_LLM_TRUSTED_ENDPOINTS`, restart Companion and confirm the change in the editor. For example, use `https://gateway.example.com/v1` for that specific API path.
+- **Other destinations** — Enter a new key or choose **Clear API key and disable inheritance**. This choice survives restarts. **Use inherited API key** restores inheritance.
+
+For OpenAI-compatible services, clearing the key sends a non-secret placeholder to
+prevent automatic key discovery. Companion rejects ambiguous provider changes.
+Specify the provider prefix explicitly if prompted. When upgrading, check
+[profiles that used an environment proxy](docs/deployment.md#ai-profiles-that-used-an-environment-proxy).
+
+### Model options
+
+**Reasoning effort** defaults to the provider setting. The picker uses the installed LiteLLM model metadata. **Unavailable** means no known levels. Use **Advanced parameters** to add validated JSON overrides to this profile. Advanced reasoning takes precedence. Model-specific parameters may still be rejected or ignored by the provider. Use **Test** to send a short connection check without saving your draft. Companion keeps control of authentication, URLs, prompts, schemas, tools, streaming, timeouts and token limits.
+
+For a direct Cloudflare Workers AI profile using
+`openai/@cf/google/gemma-4-26b-a4b-it` and
+`https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1`, enter
+`{"chat_template_kwargs":{"enable_thinking":false}}` in Advanced parameters. Existing profiles using the original Gemma toggle retain this option on the matching endpoint.
 
 ## ✨ Features
 
@@ -153,14 +197,17 @@ When editing an AI profile, leave the API key blank to keep its saved key, inclu
 - Multi-language support
 
 ### Smart Workflow
-- **Multi-image analysis** – Take photos from multiple angles for better accuracy
-- **Single-item mode** – Force AI to treat a photo as one item (for sets/kits)
-- **AI corrections** – Tell the AI what it got wrong and it re-analyzes
+- **One item, several angles** – Add photos to the same card. By default, Companion analyzes all views together. Use **Add Item** for a different item.
+- **Separate into multiple items** – Turn this on to analyze each photo independently and identify distinct objects. Multiple angles of the same object can produce duplicates. Asset ID entry is available when this option is off.
+- **Quantities** – Add a hint in **Description**, such as “box of 12”, and adjust the detected quantity in Review.
+- **AI corrections** – Describe the correction. Companion uses all photos currently attached to the reviewed item.
 - **Custom thumbnails** – Crop and select the best image for each item
 
 ### Location Management
 - Browse hierarchical location tree
 - Search locations by name
+- Browse direct unit counts or choose **Calculate recursive totals** to include nested locations and container contents. Detailed counts expire after five minutes. If the inventory request fails, direct counts remain available.
+- Use **Place Inside a Container** to choose a child location or a parent item. The browser remembers the **All**, **Locations** or **Items** filter.
 - Scan Homebox QR codes
 - Create new locations on the fly
 - Keep parent containers and physical locations separate on Homebox 0.27+
@@ -179,7 +226,7 @@ When editing an AI profile, leave the API key blank to keep its saved key, inclu
 <details>
 <summary>Available Tools</summary>
 
-The chat assistant has access to 24 tools for interacting with your Homebox inventory:
+The following tools are available to the chat assistant.
 
 **Read-Only** (auto-execute):
 | Tool | Description |
@@ -195,6 +242,7 @@ The chat assistant has access to 24 tools for interacting with your Homebox inve
 | `get_location_tree` | Get hierarchical location tree |
 | `get_statistics` | Get inventory statistics |
 | `get_statistics_by_location` | Item counts by location |
+| `get_inventory_statistics` | Exact filtered record counts, field completeness and numeric summaries |
 | `get_statistics_by_tag` | Item counts by tag |
 | `get_attachment` | Get attachment content |
 
@@ -219,9 +267,15 @@ The chat assistant has access to 24 tools for interacting with your Homebox inve
 
 </details>
 
+### Inventory statistics in chat
+
+Ask for counts, missing prices or serial numbers, or sums and averages of prices or quantities. The read-only `get_inventory_statistics` tool supports exact tags, physical locations and archive filters. Use `record_count` for entries and `unit_count` for physical copies. A missing quantity makes the unit count unknown. Enter the total purchase price in Review. Companion divides it by the quantity to save a unit price in Homebox. Changing the quantity in Review keeps the total fixed. Price totals multiply purchase price by quantity by default. These totals describe current stock. They cannot reconstruct historical spending or resale value. For mixed inventories, pass known batch-priced record IDs as `batch_item_ids` with per-unit pricing. Averages divide that total by the priced quantity. Use `price_basis=per_record` for a single price covering a batch. Homebox can return zero for a missing price, so zero and missing prices are excluded from paid averages. Each tag has its own totals. For overlapping tags, `union` counts each item ID once, including all its copies. Room totals include sublocations unless `recursive=false`. Limits affect displayed links only. Arithmetic and count queries omit unpriced links by default. Single-scope price completeness returns up to 50 unpriced links by default. Each list category has a maximum of 100 links shared across tag results and the union. Truncation flags indicate omitted rows.
+
+On two isolated local inventories of 100 records the serial completeness scan took 155 ms on 0.26.2 and 145 ms on 0.27.0. Summary prices took 9 ms and 8 ms respectively. A statistics call has a 120-second deadline. Detail reads are shared across overlapping tags within that call.
+
 ## 🤖 LLM Provider Support
 
-Homebox Companion uses [LiteLLM](https://docs.litellm.ai/) as a Python library to call AI providers. **You don't need to self-host anything** – just get an OpenAI API key from [platform.openai.com](https://platform.openai.com/api-keys) and you're ready to go. We officially support and test with OpenAI GPT models only.
+Companion calls AI providers through the [LiteLLM](https://docs.litellm.ai/) Python library. The default setup uses an [OpenAI API key](https://platform.openai.com/api-keys) and requires no separate model server.
 
 > **Fallback Support:** Configure a secondary LLM profile in Settings to try when the primary provider fails. A chat response interrupted after streaming starts may still need a retry.
 
@@ -294,24 +348,29 @@ existing profiles in Settings; changing `HBC_LLM_MODEL` alone does not replace a
 saved model. AI field preferences use current `HBC_AI_*` values after restart,
 unless overridden by values saved through Settings.
 
+Legacy `HBC_OPENAI_API_KEY` and `HBC_OPENAI_MODEL` remain fallback values for
+`HBC_LLM_API_KEY` and `HBC_LLM_MODEL`. Use the newer names for new installations.
+
 ### Essential Settings
 
-For a quick setup, you only need to provide your OpenAI API key. All other settings have sensible defaults.
+For the default OpenAI setup, supply an API key and a reachable Homebox URL. In Docker, `localhost` points to the Companion container.
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `HBC_LLM_API_KEY` | **Yes** | Your OpenAI API key |
-| `HBC_HOMEBOX_URL` | No | Your Homebox instance URL (defaults to `http://localhost:7745`) |
+| `HBC_LLM_API_KEY` | For default setup | AI provider key used when creating the initial profile |
+| `HBC_HOMEBOX_URL` | If the default is unreachable | Compose defaults to `http://homebox:7745` on a shared network. Local runs default to `http://localhost:7745`. |
 | `HBC_HOMEBOX_API_KEY` | No | Homebox-issued key for direct entry; empty retains legacy login. Server-only; restart after changing. |
+| `HBC_QR_TRUSTED_SHORTENERS` | No | Comma-separated HTTP(S) origins for QR short links, including nonstandard ports. Empty disables short links. |
 | `HBC_LINK_BASE_URL` | No | Public URL for Homebox links in chat (defaults to `HBC_HOMEBOX_URL`) |
 
 <details>
-<summary>⚙️ Full Configuration Reference</summary>
+<summary>AI, image quality and upload settings</summary>
 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `HBC_LLM_MODEL` | `gpt-5.6-luna` | Model to use. Supported: `gpt-5.6-luna` (recommended), `gpt-5-nano`. |
 | `HBC_LLM_API_BASE` | – | Custom API base URL (for proxies or experimental providers) |
+| `HBC_LLM_TRUSTED_ENDPOINTS` | Empty | Comma-separated API roots approved for [key reuse](#shared-llm-profile-credentials) with the same provider. Include the path. |
 | `HBC_LLM_ALLOW_UNSAFE_MODELS` | `false` | Skip capability validation for unrecognized models |
 | `HBC_LLM_TIMEOUT` | `120` | How long the backend waits for one AI model call, in seconds |
 | `HBC_AI_REQUEST_TIMEOUT` | Automatic | How long the browser waits for the whole detection, analysis, merge or correction operation, in seconds (1–86400). Unset/blank uses `HBC_LLM_TIMEOUT + 60`, bounded to 60–86400 seconds. |
@@ -400,11 +459,10 @@ model and account limits; increasing them does not raise the provider's limits.
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `HBC_SERVER_HOST` | `0.0.0.0` | Server bind address |
-| `HBC_SERVER_PORT` | `8000` | Server port |
+| `HBC_SERVER_PORT` | `8000` | Server port. In Docker, change the host port mapping and keep the internal port at 8000 for the health check. |
 | `HBC_LOG_LEVEL` | `INFO` | Logging level |
 | `HBC_DISABLE_UPDATE_CHECK` | `false` | Disable update notifications |
 | `HBC_GITHUB_REPO` | `Duelion/homebox-companion` | Repository used for update checks |
-| `HBC_MAX_UPLOAD_SIZE_MB` | `20` | Maximum file upload size in MiB |
 | `HBC_CORS_ORIGINS` | `*` | Explicit allowed origins, comma-separated. Wildcard applies only in legacy mode; key mode defaults to same-origin. |
 
 </details>
@@ -468,12 +526,12 @@ label via the command configured on your **Homebox server**.
 <details>
 <summary>AI Output Customization</summary>
 
-Customize how AI formats detected item fields. Set via environment variables or the Settings page (UI takes priority).
+Custom instructions replace the default instructions for each field. Values saved in Settings take priority over environment variables.
 
 | Variable | Description |
 |----------|-------------|
 | `HBC_AI_OUTPUT_LANGUAGE` | Language for AI output (default: English) |
-| `HBC_AI_DEFAULT_TAG_ID` | Tag ID to auto-apply to all items |
+| `HBC_AI_DEFAULT_TAG_ID` | Tag ID to auto-apply to all items. Also accepts the deprecated `HBC_AI_DEFAULT_LABEL_ID`. |
 | `HBC_AI_NAME` | Custom instructions for item naming |
 | `HBC_AI_DESCRIPTION` | Custom instructions for descriptions |
 | `HBC_AI_QUANTITY` | Custom instructions for quantity counting |
@@ -493,7 +551,9 @@ Customize how AI formats detected item fields. Set via environment variables or 
 - **Include receipts in your photos** – AI can extract purchase price and retailer from receipt images.
 - **Multiple angles = better results** – Include close-ups of labels, serial numbers, or barcodes for more accurate detection.
 - **Asset IDs** – Enter or scan a numeric Homebox ID, such as `032-303`; leave it blank for automatic assignment. Hyphens and leading zeros are accepted. See [Homebox compatibility](docs/homebox-compatibility.md#asset-ids) for ID limits.
+- **Shortened QR links** - Direct Homebox links and plain IDs work without configuration. If your labels use a URL shortener, follow the [QR upgrade instructions](docs/deployment.md#shortened-qr-labels) to set `HBC_QR_TRUSTED_SHORTENERS`.
 - **HTTPS required for QR scanning** – Native camera QR detection only works over HTTPS. On HTTP, a "Take Photo" fallback is available.
+- **Webcam on desktop browsers** – Desktop browsers have no camera app to hand off to, so the Camera buttons open a camera view in the page. It needs HTTPS (or `localhost`); on plain HTTP the buttons open the file chooser as before. If the camera is blocked or missing, the view offers the file chooser instead.
 - **Use the Settings page** – Customize AI behavior, define custom fields, and manage LLM profiles without restarting.
 - **Long press to confirm all** – On the review screen, long-press the confirm button, then choose **Confirm All** to accept the remaining valid items.
 
@@ -505,8 +565,8 @@ Customize how AI formats detected item fields. Set via environment variables or 
 
 Open pull requests against `dev`.
 
-Use Python 3.14+, Node 26.10.0 (matching CI and the Docker frontend builder),
-uv 0.9.17+ (CI and Docker use 0.12.5), and locked installs:
+Use Python 3.14+, Node 26.15.1 (matching CI and the Docker frontend builder),
+uv 0.9.17+ (CI and Docker use 0.14.0), and locked installs:
 
 ```bash
 uv sync --locked
@@ -532,10 +592,12 @@ uv run pytest
 Python uses Ruff formatting and ty for type checking. Vulture remains an occasional manual dead-code review tool:
 `uv run vulture --sort-by-size`. Dependency audits run weekly and on dependency PRs, outside local hooks.
 
-The PR and `dev` CI workflow runs Python checks, frontend checks, mocked browser
-tests, and disposable Homebox integration tests. See [tests/README.md](tests/README.md)
-for local commands and Docker/browser prerequisites. These suites require no paid
-LLM calls.
+Pull requests and pushes to `dev` run the quick Python and frontend checks.
+Pushes to `main` and manual **Validate** runs also build the frontend and run
+browser, visual, Homebox integration and production storage tests. These checks
+require no paid LLM calls. Release builds reuse or wait for full validation of
+the exact commit and run it themselves if none exists. See the
+[testing guide](tests/README.md) for local commands and release behavior.
 
 Frontend design tokens and reusable utilities live in `frontend/src/app.css`.
 Use the semantic color, typography, spacing, and touch-target tokens when styling
@@ -562,4 +624,9 @@ This project is licensed under the GNU General Public License v3.0 - see the [LI
 - [OpenAI](https://openai.com) – Vision AI capabilities (GPT models)
 - [LiteLLM](https://docs.litellm.ai/) – LLM provider abstraction layer
 - [FastAPI](https://fastapi.tiangolo.com) & [SvelteKit](https://kit.svelte.dev) – Backend & frontend frameworks
+
+Thanks to Oleg Kostin (@kostinos) for the location, inventory statistics, grouped capture and Workers AI contributions in #203, #207, #208 and #202, and to Peter Wilfahrt (@p-w) for the credential protection fix in #205.
+
+Thanks to Ugur Celik (@ucsurf) for reporting the server-side request forgery (SSRF) risk in QR link resolution.
+
 <p align="center"> <a href="https://buymeacoffee.com/duelion" target="_blank" rel="noopener noreferrer"> <img src="https://cdn.buymeacoffee.com/buttons/v2/default-red.png" alt="Buy Me A Coffee" width="125"> </a> </p>

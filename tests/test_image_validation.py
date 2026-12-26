@@ -88,7 +88,8 @@ def test_decompression_warning_is_rejected(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "endpoint,additional", [("detect", False), ("detect", True), ("analyze", False), ("correct", False)]
+    "endpoint,additional",
+    [("detect", False), ("detect", True), ("analyze", False), ("correct", False), ("correct", True)],
 )
 @pytest.mark.parametrize(
     "contents,expected",
@@ -138,3 +139,67 @@ async def test_valid_upload_ignores_spoofed_mime_and_reaches_detection(fmt, monk
     assert response.status_code == 200, response.text
     assert provider.await_args is not None
     assert provider.await_args.kwargs["mime_type"] == validate_image_bytes(photo(fmt))
+
+
+@pytest.mark.asyncio
+async def test_multipart_correction_retains_order_at_completion(monkeypatch):
+    from homebox_companion.tools.vision import corrector
+
+    app = FastAPI()
+    app.state.settings = Settings()
+    app.include_router(vision.router)
+    app.dependency_overrides[get_vision_context] = lambda: SimpleNamespace(
+        tags=[], field_preferences=None, custom_fields=None, output_language=None
+    )
+    app.dependency_overrides[require_llm_configured] = lambda: "dummy"
+    completion = AsyncMock(return_value={"items": []})
+    monkeypatch.setattr(corrector, "vision_completion", completion)
+    files = []
+    for i, color in enumerate(["blue", "red", "green"]):
+        buffer = io.BytesIO()
+        Image.new("RGB", (12, 12), color).save(buffer, format="PNG")
+        files.append(("image" if not i else "additional_images", ("photo.png", buffer.getvalue(), "image/png")))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+        response = await client.post(
+            "/correct", files=files, data={"current_item": '{"name":"lamp"}', "correction_instructions": "read label"}
+        )
+        assert response.status_code == 200
+    assert completion.await_args
+    uris = completion.await_args.kwargs["image_data_uris"]
+    pixels = []
+    for uri in uris:
+        with Image.open(io.BytesIO(base64.b64decode(uri.split(",")[1]))) as frame:
+            pixels.append(frame.convert("RGB").tobytes()[:3])
+    assert [max(range(3), key=lambda i: rgb[i]) for rgb in pixels] == [2, 0, 1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("quantity", [None, 1, 6, 0])
+async def test_analysis_passes_inventory_quantity_to_vision(monkeypatch, quantity):
+    from homebox_companion.tools.vision import analyzer
+
+    app = FastAPI()
+    app.state.settings = Settings()
+    app.include_router(vision.router)
+    app.dependency_overrides[get_vision_context] = lambda: SimpleNamespace(
+        tags=[], custom_fields=[], default_tag_id=None, output_language=None, field_preferences={}
+    )
+    app.dependency_overrides[require_llm_configured] = lambda: "test"
+    completion = AsyncMock(return_value={"name": "Bolts", "description": "Sealed bag", "quantity": 1})
+    monkeypatch.setattr(analyzer, "vision_completion", completion)
+    data = {"item_name": "Bolts"}
+    if quantity is not None:
+        data["quantity"] = str(quantity)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+        response = await client.post("/analyze", files={"images": ("bolts.jpg", photo(), "image/jpeg")}, data=data)
+    if quantity == 0:
+        assert response.status_code == 422
+        completion.assert_not_called()
+        return
+    assert response.status_code == 200
+    assert completion.await_args is not None
+    prompt = completion.await_args.kwargs["system_prompt"]
+    if quantity is None:
+        assert "Recorded inventory quantity:" not in prompt
+    else:
+        assert f"Recorded inventory quantity: {quantity}." in prompt

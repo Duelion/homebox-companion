@@ -96,7 +96,7 @@ test('an old run settling during tag loading cannot clear a newer controller', a
 	await page.getByRole('button', { name: /Analyze with AI/ }).click();
 	await expect.poll(() => tagRequests).toBe(1);
 	await expect.poll(() => detectionRequests).toBe(1);
-	await expect(page.getByText('1 / 1')).toBeVisible();
+	await expect(page.getByText('1 / 1', { exact: true })).toBeVisible();
 	await page.getByRole('button', { name: 'Cancel Analysis' }).click();
 	await page.getByRole('button', { name: /Analyze with AI/ }).click();
 	await expect.poll(() => detectionRequests).toBe(2);
@@ -125,7 +125,8 @@ test('cancelled retry retains failed images and can be retried again', async ({ 
 	api.on('POST', detectPath, async () => {
 		detectionRequests++;
 		if (detectionRequests === 1) return json(detectedItems(['Saved item']));
-		if (detectionRequests === 2) return json({ detail: 'Detection failed' }, 500);
+		if (detectionRequests === 2)
+			return json({ detail: 'Detection failed', code: 'LLM_UNAVAILABLE' }, 502);
 		if (detectionRequests === 3) await retryGate.promise;
 		return json(detectedItems(['Retried item']));
 	});

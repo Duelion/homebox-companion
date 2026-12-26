@@ -20,7 +20,7 @@ from contextlib import suppress
 from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
-from typing import Self
+from typing import Any, Self
 
 import yaml
 from loguru import logger
@@ -33,7 +33,9 @@ DATA_DIR = Path("data")
 SETTINGS_FILE = DATA_DIR / "settings.yaml"
 
 # Current schema version for migrations
-CURRENT_VERSION = 3
+CURRENT_VERSION = 4
+# A v3 saved key without a recorded destination cannot be safely rebound.
+UNVERIFIED_ORIGIN = "unverified-v3"
 
 # Serialize reads and writes within the process. An RLock is required because a
 # first load or migration persists settings while the load lock is held.
@@ -111,7 +113,12 @@ class ModelProfile(BaseModel):
     model: str
     api_key: SecretStr | None = None
     api_base: str | None = None
+    key_cleared: bool = False
+    key_origin: str | None = None
     status: ProfileStatus = ProfileStatus.OFF
+    disable_workers_ai_gemma_thinking: bool = False
+    reasoning_effort: str | None = None
+    advanced: dict[str, Any] = Field(default_factory=dict)
 
 
 class CustomFieldDefinition(BaseModel):
@@ -209,8 +216,18 @@ def _settings_to_yaml_dict(settings: PersistentSettings) -> dict:
         }
         if p.api_key:
             profile_dict["api_key"] = p.api_key.get_secret_value()
+        if p.key_origin:
+            profile_dict["key_origin"] = p.key_origin
+        if p.key_cleared:
+            profile_dict["key_cleared"] = True
         if p.api_base:
             profile_dict["api_base"] = p.api_base
+        if p.reasoning_effort:
+            profile_dict["reasoning_effort"] = p.reasoning_effort
+        if p.advanced:
+            profile_dict["advanced"] = p.advanced
+        if p.disable_workers_ai_gemma_thinking:
+            profile_dict["disable_workers_ai_gemma_thinking"] = True
         profiles.append(profile_dict)
 
     return {
@@ -231,7 +248,12 @@ def _yaml_dict_to_settings(data: dict) -> PersistentSettings:
                 model=p["model"],
                 api_key=SecretStr(p["api_key"]) if p.get("api_key") else None,
                 api_base=p.get("api_base"),
+                key_cleared=p.get("key_cleared", False),
+                key_origin=p.get("key_origin"),
                 status=ProfileStatus(p.get("status", "off")),
+                reasoning_effort=p.get("reasoning_effort"),
+                advanced=p.get("advanced", {}),
+                disable_workers_ai_gemma_thinking=p.get("disable_workers_ai_gemma_thinking", False),
             )
         )
 
@@ -305,6 +327,28 @@ def migrate_settings(data: dict) -> dict:
     if version < 2:
         data.setdefault("custom_fields", [])
         version = 2
+
+    if version < 4:
+        from .config import settings
+        from .profile_credentials import destination
+
+        # Preserve v3.2.2 routing on first upgrade. Only the active profile
+        # inherited the environment API base, even when it had its own key.
+        for profile in data.get("llm_profiles", []):
+            if profile.get("key_origin") or profile.get("key_cleared"):
+                continue
+            if (
+                profile.get("status") == ProfileStatus.PRIMARY
+                and profile.get("api_base") is None
+                and settings.llm_api_base
+            ):
+                profile["api_base"] = settings.llm_api_base
+            if profile.get("api_key"):
+                try:
+                    profile["key_origin"] = destination(profile["model"], profile.get("api_base"))
+                except ValueError:
+                    # Leave an invalid legacy route editable without trusting its key.
+                    profile["key_origin"] = UNVERIFIED_ORIGIN
 
     data["version"] = CURRENT_VERSION
     return data

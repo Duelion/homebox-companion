@@ -15,14 +15,14 @@ function load(filename, imports = {}, globals = {}) {
 	const exports = {};
 	runInNewContext(outputText, {
 		exports,
-		require: (name) => (name === '$lib/utils/uuid' ? uuid : imports[name]),
+		require: (name) => (name === '#lib/utils/uuid' ? uuid : imports[name]),
 		crypto: globalThis.crypto,
 		...globals,
 	});
 	return exports;
 }
 const uuid = load('../utils/uuid.ts');
-const serialize = load('serialize.ts', { '$lib/utils/uuid': uuid });
+const serialize = load('serialize.ts', { '#lib/utils/uuid': uuid });
 function draft(name = 'Original') {
 	return {
 		status: 'reviewing',
@@ -53,7 +53,7 @@ function harness() {
 				return true;
 			},
 		},
-		'$lib/utils/logger': {
+		'#lib/utils/logger': {
 			workflowLogger: {
 				error: (error) => {
 					throw error;
@@ -187,7 +187,7 @@ test('failed storage transaction cannot report a saved checkpoint', async () => 
 			captureSessionScope: () => ({ contextId: 'u', groupId: 'g' }),
 			save: async () => false,
 		},
-		'$lib/utils/logger': { workflowLogger: { error() {} } },
+		'#lib/utils/logger': { workflowLogger: { error() {} } },
 	});
 	const live = { ...draft(), images: [] };
 	assert.equal(
@@ -218,7 +218,7 @@ test('collection changes invalidate pending writes even before a workflow reset'
 				return true;
 			},
 		},
-		'$lib/utils/logger': { workflowLogger: { error() {} } },
+		'#lib/utils/logger': { workflowLogger: { error() {} } },
 	});
 	const saving = new ScanPersistence().save(
 		() => draft(),
@@ -274,7 +274,7 @@ test('review confirmation consumes an identity once and rejects stale same-photo
 	const { ReviewService } = load(
 		'../workflows/review.svelte.ts',
 		{
-			'$lib/services/reviewEditor.svelte': { copyReviewItem: (item) => ({ ...item }) },
+			'#lib/services/reviewEditor.svelte': { copyReviewItem: (item) => ({ ...item }) },
 		},
 		{ $state: (value) => value }
 	);
@@ -333,7 +333,7 @@ test('an obsolete autosave cannot replace the latest completed Saved indicator',
 			'./analysis.svelte': { AnalysisService: EmptyService },
 			'./review.svelte': { ReviewService: EmptyService },
 			'./submission.svelte': { SubmissionService: EmptyService },
-			'$lib/services/scanPersistence': {
+			'#lib/services/scanPersistence': {
 				ScanPersistence: class {
 					save() {
 						return new Promise((resolve) => saves.push(resolve));
@@ -353,4 +353,41 @@ test('an obsolete autosave cannot replace the latest completed Saved indicator',
 	saves[0](false);
 	await older;
 	assert.equal(scanWorkflow.saveState, 'saved');
+});
+
+test('a long statistics call and its sibling stay pending for the backend deadline', (t) => {
+	t.mock.timers.enable({ apis: ['setTimeout'] });
+	const { chatStore } = load(
+		'../stores/chat.svelte.ts',
+		{
+			'$app/env': { browser: false },
+			'../utils/logger': { chatLogger: { trace() {}, warn() {} } },
+		},
+		{ $state: (v) => v, setTimeout, clearTimeout }
+	);
+	chatStore._messages = [{ role: 'assistant', id: 'msg' }];
+	chatStore.markToolExecuting('get_inventory_statistics', 'one');
+	chatStore.markToolExecuting('list_tags', 'two');
+	t.mock.timers.tick(120000);
+	assert.equal(chatStore._messages[0].toolResults.filter((row) => row.isExecuting).length, 2);
+});
+
+test('legacy captures recover stable card, primary and additional identities', async () => {
+	const codec = load('serialize.ts', {}, { File, URL, fetch });
+	const dataUrl = 'data:image/jpeg;base64,AA==';
+	const image = await codec.deserializeImage({
+		id: 'old',
+		filename: 'a.jpg',
+		dataUrl,
+		additionalDataUrls: [dataUrl],
+	});
+	try {
+		assert.equal(image.cardId, 'old');
+		assert.equal(codec.photoId(image.file), 'old');
+		const second = codec.photoId(image.additionalFiles[0]);
+		assert.notEqual(second, 'old');
+		assert.equal(codec.photoId(image.additionalFiles[0]), second);
+	} finally {
+		codec.revokeImageObjectUrls(image);
+	}
 });

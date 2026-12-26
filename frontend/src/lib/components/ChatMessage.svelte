@@ -28,6 +28,9 @@
 	const hasExecutedActions = $derived(
 		message.executedActions && message.executedActions.length > 0
 	);
+	const receipts = $derived(
+		message.executedActions?.filter((action) => action.success && action.savedFields?.length) ?? []
+	);
 	const showApprovalBadge = $derived(!isUser && pendingApprovalCount > 0);
 
 	// Track timeout for cleanup on component destroy
@@ -144,7 +147,10 @@
 	async function handleCopy() {
 		if (!message.content) return;
 		try {
-			await navigator.clipboard.writeText(message.content);
+			const saved = receipts.map((action) =>
+				[`Saved · ${action.entityName || action.toolName}`, ...action.savedFields!].join('\n')
+			);
+			await navigator.clipboard.writeText([message.content, ...saved].join('\n\n'));
 			copySuccess = true;
 			// Clear any existing timeout and set new one
 			if (copyTimeoutId) clearTimeout(copyTimeoutId);
@@ -200,6 +206,9 @@
 				? 'streaming-glow'
 				: ''}"
 		>
+			{#if receipts.length && message.content}
+				<p class="mb-1 text-caption text-neutral-400">Original proposal</p>
+			{/if}
 			{#if message.content}
 				{#if isUser}
 					<p class="m-0 whitespace-pre-wrap">{message.content}</p>
@@ -228,6 +237,17 @@
 				</p>
 			{/if}
 
+			{#each receipts as receipt (receipt)}
+				<div
+					class="mt-2 rounded-lg border border-success-500/30 bg-success-500/10 px-3 py-2 text-body-sm wrap-anywhere"
+				>
+					<strong class="text-success-300">Saved · {receipt.entityName || receipt.toolName}</strong>
+					{#each receipt.savedFields ?? [] as field (field)}
+						<p class="tabular-nums">{field}</p>
+					{/each}
+				</div>
+			{/each}
+
 			<!-- Approval Required Badge (inside bubble, below text) -->
 			{#if showApprovalBadge}
 				<button
@@ -235,7 +255,7 @@
 					class="chat-approval-badge approval-badge border-warning-500/40 bg-warning-500/15 text-warning-500 hover:border-warning-500/60 hover:bg-warning-500/20"
 					onclick={onOpenApprovals}
 				>
-					<div class="flex items-center justify-center rounded-md bg-warning-500/20 size-5">
+					<div class="flex size-5 items-center justify-center rounded-md bg-warning-500/20">
 						<TriangleAlert size={12} />
 					</div>
 					<span class="flex-1">
@@ -277,12 +297,12 @@
 						{/each}
 						<!-- Executed action badges -->
 						{#each groupedExecutedActions as action (action.toolName + (action.entityName || ''))}
-							{@const hasSuccess = action.successCount > 0}
-							{@const hasFail = action.failCount > 0}
-							{@const hasReject = action.rejectCount > 0}
-							{@const displayText = action.entityName
-								? `${action.toolName}: ${action.entityName}`
-								: action.toolName}
+							{const hasSuccess = $derived(action.successCount > 0)}
+							{const hasFail = $derived(action.failCount > 0)}
+							{const hasReject = $derived(action.rejectCount > 0)}
+							{const displayText = $derived(
+								action.entityName ? `${action.toolName}: ${action.entityName}` : action.toolName
+							)}
 							<!-- Show success badge if any succeeded -->
 							{#if hasSuccess}
 								<div class="chat-tool-badge {badgeStyles.success}">
@@ -322,7 +342,7 @@
 		<!-- Copy button (appears on hover for all messages) -->
 		{#if message.content && !message.isStreaming}
 			<button
-				class="absolute -top-1 rounded-md p-1.5 [@media(hover:hover)]:opacity-0 focus-visible:opacity-100 backdrop-blur-sm transition-all group-hover:opacity-100 {isUser
+				class="absolute -top-1 rounded-md p-1.5 backdrop-blur-sm transition-all group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:hover)]:opacity-0 {isUser
 					? '-right-1 bg-primary-700/80 text-primary-200 hover:bg-primary-600 hover:text-neutral-100'
 					: '-left-1 bg-neutral-700/80 text-neutral-400 hover:bg-neutral-600 hover:text-neutral-200'}"
 				onclick={handleCopy}

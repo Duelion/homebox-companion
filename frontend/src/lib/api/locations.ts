@@ -11,14 +11,14 @@ import type {
 } from '../types';
 
 export const locations = {
-	list: (filterChildren?: boolean) => {
-		const params = filterChildren !== undefined ? `?filterChildren=${filterChildren}` : '';
-		return request<Location[]>(`/locations${params}`);
+	list: (filterChildren?: boolean, signal?: AbortSignal) => {
+		const params = filterChildren !== undefined ? `?filter_children=${filterChildren}` : '';
+		return request<Location[]>(`/locations${params}`, { signal });
 	},
 
 	tree: (signal?: AbortSignal) => request<LocationTreeNode[]>('/locations/tree', { signal }),
 
-	get: (id: string) => request<Location>(`/locations/${id}`),
+	get: (id: string) => request<Location>(`/locations/${id}?enrich=false`),
 
 	create: (data: LocationCreateRequest) =>
 		request<Location>('/locations', {

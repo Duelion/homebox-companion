@@ -5,8 +5,7 @@
  * for the specified duration (default: 500ms).
  *
  * Usage:
- *   <button use:longpress={{ onLongPress: handleLongPress }}>Hold me</button>
- *   <button use:longpress={{ onLongPress: handleLongPress, duration: 800 }}>Hold longer</button>
+ *   <button {@attach fromAction(longpress, () => ({ onLongPress: handleLongPress }))}>Hold me</button>
  */
 
 export interface LongPressOptions {

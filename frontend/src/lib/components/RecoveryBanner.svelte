@@ -9,7 +9,7 @@
 	import ImageIcon from '@lucide/svelte/icons/image';
 	import CheckSquare from '@lucide/svelte/icons/check-square';
 	import Play from '@lucide/svelte/icons/play';
-	import type { SessionSummary } from '$lib/services/sessionPersistence';
+	import type { SessionSummary } from '#lib/services/sessionPersistence';
 	import Button from './Button.svelte';
 
 	interface Props {
@@ -57,7 +57,7 @@
 		<!-- Header -->
 		<div class="mb-3 flex items-start gap-3">
 			<!-- Recovery icon -->
-			<div class="flex shrink-0 items-center justify-center rounded-full bg-primary-500/20 size-10">
+			<div class="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary-500/20">
 				<RefreshCw class="text-primary-400" size={20} strokeWidth={1.5} />
 			</div>
 
@@ -84,9 +84,9 @@
 			{#if summary.confirmedCount > 0}
 				<div class="flex items-center gap-1.5">
 					<CheckSquare size={14} strokeWidth={1.5} />
-					<span
-						>{summary.confirmedCount} item{summary.confirmedCount !== 1 ? 's' : ''} confirmed</span
-					>
+					<span>
+						{summary.confirmedCount} item{summary.confirmedCount !== 1 ? 's' : ''} confirmed
+					</span>
 				</div>
 			{/if}
 		</div>
@@ -95,7 +95,7 @@
 			<Button variant="primary" onclick={onResume} disabled={loading}>
 				{#if loading}
 					<div
-						class="animate-spin rounded-full border-2 border-current border-t-transparent size-4"
+						class="size-4 animate-spin rounded-full border-2 border-current border-t-transparent"
 					></div>
 					<span>Recovering...</span>
 				{:else}

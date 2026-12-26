@@ -29,7 +29,7 @@ async function sendProposedCreate(
 	const approvalButton = page.getByRole('button', { name: '1 action requires approval' });
 	await approvalButton.focus();
 	await approvalButton.press('Enter');
-	await expect(page.getByRole('heading', { name: '1 Action Require Approval' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: '1 Action Requires Approval' })).toBeVisible();
 }
 
 test('approving a proposed item creates it once', async ({ page, api }) => {
@@ -53,6 +53,25 @@ test('approving a proposed item creates it once', async ({ page, api }) => {
 	).toHaveLength(1);
 });
 
+test('creating an item submits a converted per-unit price', async ({ page, api }) => {
+	const proposal = proposedCreate('hinges', 'Hinges');
+	proposal.params.quantity = 2;
+	let submitted: unknown;
+	api.on('POST', '/api/chat/approve/hinges', (request) => {
+		submitted = request.postDataJSON();
+		return json({ success: true, confirmation: 'Hinges created' });
+	});
+	await sendProposedCreate(page, api, proposal);
+	const dialog = page.getByRole('dialog');
+	await dialog.getByRole('button', { name: 'Edit', exact: true }).click();
+	await dialog.getByText('Extended Fields', { exact: true }).click();
+	await dialog.getByLabel('Purchase Price', { exact: true }).fill('15');
+	await expect(dialog.getByText('7.50 per unit')).toBeVisible();
+	await dialog.getByRole('button', { name: 'Approve All' }).click();
+	await expect(page.getByText('Hinges created')).toBeVisible();
+	expect(submitted).toEqual({ parameters: { purchase_price: 7.5 } });
+});
+
 test('rejecting a proposed item leaves it uncreated', async ({ page, api }) => {
 	const approval = proposedCreate('approval-backup-battery', 'Backup Battery');
 	const createdItems: string[] = [];
@@ -71,7 +90,7 @@ test('rejecting a proposed item leaves it uncreated', async ({ page, api }) => {
 	await page.getByRole('button', { name: 'Reject', exact: true }).click();
 
 	await expect(
-		page.getByRole('paragraph').filter({ hasText: '\u2298 create_item: Backup Battery' })
+		page.getByRole('paragraph').filter({ hasText: 'Change rejected · Backup Battery' })
 	).toBeVisible();
 	expect(rejectedItems).toEqual(['Backup Battery']);
 	expect(createdItems).toEqual([]);
@@ -116,6 +135,10 @@ for (const selected of ['loc-1', '']) {
 		await expect(
 			page.getByText('Keeps the parent item; changes this item’s physical location.')
 		).toBeVisible();
+		if (!selected) {
+			await page.getByRole('button', { name: 'Edit', exact: true }).click();
+			await expect(page.getByRole('dialog')).toContainText('Keep current override');
+		}
 		await page.getByRole('button', { name: 'Approve with your changes', exact: true }).click();
 		await expect(page.getByText('Camera updated')).toBeVisible();
 		expect(submitted).toEqual({ parameters: { location_override_id: selected || null } });
@@ -171,4 +194,98 @@ test('override approval preserves proposal while locations load and can retry a 
 	await expect(selector).toHaveValue('loc-1');
 	await expect(page.getByText('Could not load locations.')).toHaveCount(0);
 	expect(attempts).toBe(2);
+});
+
+test('price stays visible and edits survive collapse before approval @cross-browser', async ({
+	page,
+	api,
+}) => {
+	const approval = {
+		id: 'price',
+		tool: 'update_item',
+		params: { item_id: 'album', quantity: 8, purchase_price: 18.75 },
+		display_info: { item_name: 'Kind of Blue', action_type: 'update' },
+		expires_at: null,
+	};
+	const attempts: unknown[] = [];
+	api.on('POST', '/api/chat/messages', () =>
+		sse([
+			{ event: 'text', data: { content: 'I will set it to 18.75.' } },
+			{ event: 'approval_required', data: approval },
+			{ event: 'done', data: {} },
+		])
+	);
+	api.on('POST', '/api/chat/approve/price', (request) => {
+		attempts.push(request.postDataJSON());
+		if (attempts.length === 1) return json({ detail: 'Busy' }, 503);
+		return json({
+			success: true,
+			confirmation: 'Album updated',
+			data: { purchasePrice: 18.94, notes: 'Unrelated private notes' },
+		});
+	});
+	await page.goto('/chat');
+	await page.getByLabel('Chat message input').fill('Update Kind of Blue');
+	await page.getByRole('button', { name: 'Send message' }).click();
+	await page.getByRole('button', { name: '1 action requires approval' }).press('Enter');
+	const dialog = page.getByRole('dialog');
+	await expect(dialog.getByText('18.75')).toBeVisible();
+	await expect(dialog).toContainText('Quantity 8');
+	const edit = dialog.getByRole('button', { name: 'Edit', exact: true });
+	await edit.click();
+	const price = dialog.getByLabel('New Purchase Price');
+	const qty = dialog.getByLabel('New Quantity');
+	await qty.fill('');
+	await expect(dialog.getByRole('button', { name: 'Approve All' })).toBeDisabled();
+	await qty.fill('7');
+	await price.fill('');
+	await expect(dialog.getByRole('button', { name: 'Approve All' })).toBeDisabled();
+	await expect(dialog.getByRole('button', { name: 'Approve with your changes' })).toBeDisabled();
+	await price.fill('0');
+	await expect(dialog.getByText('0.00', { exact: true })).toBeVisible();
+	await price.fill('18.95');
+	await dialog.getByRole('button', { name: 'Close' }).click();
+	await expect(dialog).toBeHidden();
+	await page.getByRole('button', { name: '1 action requires approval' }).click();
+	await expect(price).toHaveValue('18.95');
+	await edit.click();
+	await expect(dialog.getByText('18.95')).toBeVisible();
+	await expect(dialog).toContainText('Quantity (edited) 7');
+	await dialog.getByRole('button', { name: 'Approve with your changes' }).click();
+	await expect.poll(() => attempts.length).toBe(1);
+	await dialog.getByRole('button', { name: 'Close' }).click();
+	await page.getByRole('button', { name: '1 action requires approval' }).click();
+	await expect(dialog.getByText('18.95')).toBeVisible();
+	await dialog.getByRole('button', { name: 'Approve All' }).click();
+	await expect(page.getByText('Original proposal')).toBeVisible();
+	await expect(page.getByText('Saved · Kind of Blue')).toBeVisible();
+	await expect(page.getByText('Purchase price 18.94')).toBeVisible();
+	await expect(page.getByText('Unrelated private notes')).toHaveCount(0);
+	const edited = { parameters: { quantity: 7, purchase_price: 18.95 } };
+	expect(attempts).toEqual([edited, edited]);
+});
+
+test('opening an older proposal immediately shows its remaining time', async ({ page, api }) => {
+	const start = new Date('2026-12-01T00:00:00Z');
+	await page.clock.setFixedTime(start);
+	const approval = {
+		...proposedCreate('timed', 'Lamp'),
+		expires_at: new Date(start.getTime() + 300000).toISOString(),
+	};
+	api.on('POST', '/api/chat/messages', () =>
+		sse([
+			{ event: 'approval_required', data: approval },
+			{ event: 'done', data: {} },
+		])
+	);
+	await page.goto('/chat');
+	await page.getByLabel('Chat message input').fill('Add Lamp');
+	await page.getByRole('button', { name: 'Send message' }).click();
+	const badge = page.getByRole('button', { name: '1 action requires approval' });
+	await expect(badge).toBeVisible();
+	await page.clock.setFixedTime(new Date(start.getTime() + 90000));
+	await badge.click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog).toBeVisible();
+	expect(await dialog.innerText()).toContain('Expires in 210s');
 });

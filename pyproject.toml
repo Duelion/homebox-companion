@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "homebox-companion"
-version = "3.2.2"
+version = "3.3.0"
 description = "AI-powered companion app for Homebox - detect and catalog household items from photos"
 readme = "README.md"
 license = {text = "GPL-3.0-or-later"}
@@ -22,8 +22,8 @@ classifiers = [
     "Topic :: Home Automation",
 ]
 dependencies = [
-    # MCP extra supplies the dependencies LiteLLM currently imports for chat tools (#199).
-    "litellm[mcp]==1.108.1",
+    # Keep MCP support enabled for LiteLLM chat tools (#199).
+    "litellm[mcp]==1.115.1",
     "httpx>=0.27.0",
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.32.0",
@@ -79,10 +79,16 @@ select = [
     "B",
     "UP",
     "I",
+    "TID251",
 ]
 ignore = [
     "B008",  # FastAPI Depends() in function defaults is idiomatic
 ]
+
+# Remove with the temporary Pillow audit exception once a patched release is locked.
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"PIL.ImageMath".msg = "Avoid ImageMath while Pillow is affected by CVE-2026-137940."
+"PIL._imagingmath".msg = "Avoid the native ImageMath extension affected by CVE-2026-137940."
 
 [tool.pytest.ini_options]
 # Default: run unit + integration tests (fast, reliable)

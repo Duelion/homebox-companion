@@ -1,9 +1,17 @@
 # Frontend architecture
 
-The frontend is a SvelteKit app using Svelte 5 runes and Tailwind CSS 4. Pages
+The frontend is a SvelteKit 3 app using Svelte 5 runes and Tailwind CSS 4. Pages
 coordinate user interaction and delegate durable workflow state and operations
 to services. This guide records conventions visible in the current code; it is
 intended for contributors changing the frontend.
+
+## Build and imports
+
+`frontend/vite.config.ts` configures SvelteKit and the static adapter. The
+production build writes an `index.html` fallback for routes served by Companion.
+Use `#lib/...` for imports from `src/lib`. Keep the import mapping in
+`package.json` aligned with the TypeScript paths in `tsconfig.json`.
+Read the current page from `$app/state` and browser flags from `$app/env`.
 
 ## Workflow state and ownership
 
@@ -100,15 +108,14 @@ delay. Radius utilities follow the theme values: for example `rounded-xs` is
 token is 0.875rem).
 
 Canvas drawing colors live in `frontend/src/lib/utils/canvas-colors.ts` and
-mirror the CSS values used by canvas operations. The browser
-`design-tokens.spec.ts` checks their synchronization with `app.css`; keep them
-synchronized when changing the theme.
+mirror the CSS values used by canvas operations. The unit test
+`canvas-colors.test.js` checks that the palette stays in sync with `app.css`.
 
 ## Checks
 
 `npm run lint` includes a local ESLint rule that flags discouraged utility
 classes in Svelte markup and class-building expressions. Its rule behavior is
 covered by `npm run test:unit`. The browser `styling-contracts.spec.ts` checks
-computed utility behavior and captures diagnostic review screenshots. See
+compiled animation timing. Review flows check for horizontal overflow. See
 [tests/README.md](../tests/README.md) for commands and canonical Linux Chromium
 visual snapshot guidance.

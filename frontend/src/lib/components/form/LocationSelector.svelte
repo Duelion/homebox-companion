@@ -5,7 +5,7 @@
 	 * Displays available locations from the global store as a select dropdown.
 	 * Falls back to displaying a text value when locations aren't loaded.
 	 */
-	import { locationStore } from '$lib/stores/locations.svelte';
+	import { locationStore } from '#lib/stores/locations.svelte';
 	import type { FormSize } from './types';
 	import { getInputClass, getLabelClass } from './types';
 

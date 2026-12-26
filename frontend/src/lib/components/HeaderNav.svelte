@@ -1,18 +1,18 @@
 <script lang="ts">
-	import { page } from '$app/stores';
-	import { scanWorkflow } from '$lib/workflows/scan.svelte';
-	import { getIsDemoModeExplicit } from '$lib/api/settings';
-	import NavIcon from '$lib/components/NavIcon.svelte';
+	import { page } from '$app/state';
+	import { scanWorkflow } from '#lib/workflows/scan.svelte';
+	import { getIsDemoModeExplicit } from '#lib/api/settings';
+	import NavIcon from '#lib/components/NavIcon.svelte';
 	import {
 		getNavItems,
 		getScanHref,
 		isNavItemActive,
 		handleDisabledNavClick,
 		resolveNavHref,
-	} from '$lib/navigation/config';
+	} from '#lib/navigation/config';
 
 	// Get current path reactively
-	let currentPath = $derived($page.url.pathname);
+	let currentPath = $derived(page.url.pathname);
 
 	// Scan tab href - use workflow status to determine the best route
 	let scanHref = $derived(getScanHref(scanWorkflow.state.status));
@@ -27,8 +27,8 @@
 <!-- Desktop/Tablet header navigation - icons with labels -->
 <nav class="flex items-center gap-1" aria-label="Main navigation">
 	{#each navItems as item (item.id)}
-		{@const active = isNavItemActive(item, currentPath)}
-		{@const disabled = item.disabled ?? false}
+		{const active = $derived(isNavItemActive(item, currentPath))}
+		{const disabled = $derived(item.disabled ?? false)}
 		{#if disabled}
 			<button
 				type="button"

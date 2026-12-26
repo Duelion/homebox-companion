@@ -2,20 +2,20 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { onMount, onDestroy } from 'svelte';
-	import { tagStore } from '$lib/stores/tags.svelte';
-	import { showToast } from '$lib/stores/ui.svelte';
-	import { markSessionExpired } from '$lib/stores/auth.svelte';
-	import { scanWorkflow } from '$lib/workflows/scan.svelte';
-	import { createObjectUrlManager } from '$lib/utils/objectUrl';
-	import { routeGuards } from '$lib/utils/routeGuard';
-	import { getInitPromise } from '$lib/services/bootstrap';
-	import type { ConfirmedItem } from '$lib/types';
-	import Button from '$lib/components/Button.svelte';
-	import StepIndicator from '$lib/components/StepIndicator.svelte';
-	import StatusIcon from '$lib/components/StatusIcon.svelte';
-	import AnalysisProgressBar from '$lib/components/AnalysisProgressBar.svelte';
-	import AppContainer from '$lib/components/AppContainer.svelte';
-	import DuplicateWarningIcon from '$lib/components/DuplicateWarningIcon.svelte';
+	import { tagStore } from '#lib/stores/tags.svelte';
+	import { showToast } from '#lib/stores/ui.svelte';
+	import { markSessionExpired } from '#lib/stores/auth.svelte';
+	import { scanWorkflow } from '#lib/workflows/scan.svelte';
+	import { createObjectUrlManager } from '#lib/utils/objectUrl';
+	import { routeGuards } from '#lib/utils/routeGuard';
+	import { getInitPromise } from '#lib/services/bootstrap';
+	import type { ConfirmedItem } from '#lib/types';
+	import Button from '#lib/components/Button.svelte';
+	import StepIndicator from '#lib/components/StepIndicator.svelte';
+	import StatusIcon from '#lib/components/StatusIcon.svelte';
+	import AnalysisProgressBar from '#lib/components/AnalysisProgressBar.svelte';
+	import AppContainer from '#lib/components/AppContainer.svelte';
+	import DuplicateWarningIcon from '#lib/components/DuplicateWarningIcon.svelte';
 	import MapPin from '@lucide/svelte/icons/map-pin';
 	import ImageIcon from '@lucide/svelte/icons/image';
 	import Pencil from '@lucide/svelte/icons/pencil';
@@ -234,7 +234,7 @@
 	<!-- Items list with improved cards -->
 	<div class="mb-6 space-y-3">
 		{#each confirmedItems as item, index (`${item.name}-${index}`)}
-			{@const thumbnail = getThumbnail(item)}
+			{const thumbnail = $derived(getThumbnail(item))}
 			<div
 				class="flex items-start gap-4 rounded-xl border bg-neutral-900 p-4 shadow-md transition-all {item.duplicate_match
 					? 'border-warning-500/70 hover:border-warning-400'
@@ -242,11 +242,11 @@
 			>
 				<!-- Larger thumbnail -->
 				{#if thumbnail}
-					<div class="shrink-0 overflow-hidden rounded-lg bg-neutral-800 size-20">
-						<img src={thumbnail} alt={item.name} class="object-cover size-full" />
+					<div class="size-20 shrink-0 overflow-hidden rounded-lg bg-neutral-800">
+						<img src={thumbnail} alt={item.name} class="size-full object-cover" />
 					</div>
 				{:else}
-					<div class="flex shrink-0 items-center justify-center rounded-lg bg-neutral-800 size-20">
+					<div class="flex size-20 shrink-0 items-center justify-center rounded-lg bg-neutral-800">
 						<ImageIcon class="text-neutral-600" size={32} strokeWidth={1} />
 					</div>
 				{/if}
@@ -265,6 +265,17 @@
 							×{item.quantity}
 						</span>
 					</div>
+					{#if item.purchase_price != null}
+						<p class="mb-2 text-body-sm text-neutral-300 tabular-nums">
+							{item.purchase_price.toLocaleString(undefined, {
+								minimumFractionDigits: 2,
+								maximumFractionDigits: 8,
+							})} per unit · Total {(item.purchase_price * item.quantity).toLocaleString(
+								undefined,
+								{ minimumFractionDigits: 2, maximumFractionDigits: 2 }
+							)}
+						</p>
+					{/if}
 					{#if item.description}
 						<p class="mb-2 line-clamp-2 text-body-sm text-neutral-400">
 							{item.description}
@@ -292,7 +303,7 @@
 						<StatusIcon status="failed" />
 						<button
 							type="button"
-							class="flex items-center justify-center rounded-lg text-neutral-400 transition-colors hover:bg-primary-500/10 hover:text-primary-400 focus:outline-hidden focus:ring-2 focus:ring-primary-500/50 size-11"
+							class="flex size-11 items-center justify-center rounded-lg text-neutral-400 transition-colors hover:bg-primary-500/10 hover:text-primary-400 focus:ring-2 focus:ring-primary-500/50 focus:outline-hidden"
 							aria-label={`Edit failed item ${item.name}`}
 							title="Edit failed item"
 							disabled={isSubmitting}
@@ -306,7 +317,7 @@
 					{:else}
 						<button
 							type="button"
-							class="flex items-center justify-center rounded-lg text-neutral-400 transition-colors hover:bg-primary-500/10 hover:text-primary-400 focus:outline-hidden focus:ring-2 focus:ring-primary-500/50 size-11"
+							class="flex size-11 items-center justify-center rounded-lg text-neutral-400 transition-colors hover:bg-primary-500/10 hover:text-primary-400 focus:ring-2 focus:ring-primary-500/50 focus:outline-hidden"
 							aria-label="Edit item"
 							title="Edit item"
 							disabled={isSubmitting}
@@ -316,7 +327,7 @@
 						</button>
 						<button
 							type="button"
-							class="hover:text-error-400 flex items-center justify-center rounded-lg text-neutral-400 transition-colors hover:bg-error-500/10 focus:outline-hidden focus:ring-2 focus:ring-error-500/50 size-11"
+							class="flex size-11 items-center justify-center rounded-lg text-neutral-400 transition-colors hover:bg-error-500/10 hover:text-error-400 focus:ring-2 focus:ring-error-500/50 focus:outline-hidden"
 							aria-label="Remove item"
 							title="Remove item"
 							disabled={isSubmitting}
@@ -352,16 +363,16 @@
 	{#if submissionErrors.length > 0}
 		<div class="mb-6 rounded-xl border border-error-500/30 bg-error-500/10 p-4">
 			<div class="flex items-start gap-3">
-				<AlertCircle class="text-error-400 mt-0.5 shrink-0" size={20} strokeWidth={2} />
+				<AlertCircle class="mt-0.5 shrink-0 text-error-400" size={20} strokeWidth={2} />
 				<div class="min-w-0 flex-1">
-					<h4 class="text-error-300 mb-2 text-body-sm font-semibold">
+					<h4 class="mb-2 text-body-sm font-semibold text-error-300">
 						{submissionErrors.length === 1 ? 'Error' : `${submissionErrors.length} Errors`} occurred during
 						submission
 					</h4>
-					<ul class="text-error-200/80 space-y-1.5 text-body-sm">
+					<ul class="space-y-1.5 text-body-sm text-error-200/80">
 						{#each submissionErrors as error, i (i)}
 							<li class="flex items-start gap-2">
-								<span class="text-error-400 shrink-0">•</span>
+								<span class="shrink-0 text-error-400">•</span>
 								<span class="wrap-break-word">{error}</span>
 							</li>
 						{/each}
@@ -374,7 +385,7 @@
 
 <!-- Sticky Submit button at bottom - above navigation bar -->
 <div
-	class="bottom-nav-offset fixed z-40 border-t border-neutral-800 bg-neutral-950/95 p-4 backdrop-blur-lg inset-x-0"
+	class="fixed inset-x-0 bottom-nav-offset z-40 border-t border-neutral-800 bg-neutral-950/95 p-4 backdrop-blur-lg"
 >
 	<AppContainer class="space-y-3">
 		{#if !workflow.hasFailedItems() && !workflow.allItemsSuccessful()}

@@ -6,12 +6,12 @@
 	import Camera from '@lucide/svelte/icons/camera';
 	import MapPin from '@lucide/svelte/icons/map-pin';
 	import Eye from '@lucide/svelte/icons/eye';
-	import { resetLocationState } from '$lib/stores/locations.svelte';
-	import { scanWorkflow } from '$lib/workflows/scan.svelte';
-	import { routeGuards } from '$lib/utils/routeGuard';
-	import { getInitPromise } from '$lib/services/bootstrap';
-	import Button from '$lib/components/Button.svelte';
-	import CreatedItemsModal from '$lib/components/CreatedItemsModal.svelte';
+	import { resetLocationState } from '#lib/stores/locations.svelte';
+	import { scanWorkflow } from '#lib/workflows/scan.svelte';
+	import { routeGuards } from '#lib/utils/routeGuard';
+	import { getInitPromise } from '#lib/services/bootstrap';
+	import Button from '#lib/components/Button.svelte';
+	import CreatedItemsModal from '#lib/components/CreatedItemsModal.svelte';
 
 	const workflow = scanWorkflow;
 
@@ -78,7 +78,7 @@
 	<title>Success - Homebox Companion</title>
 </svelte:head>
 
-<div class="animate-in flex min-h-[60vh] flex-col items-center justify-center px-4 text-center">
+<div class="flex min-h-[60vh] animate-in flex-col items-center justify-center px-4 text-center">
 	<!-- Success animation with animated checkmark -->
 	<div class="relative mb-8 size-28">
 		<!-- Ping animation (stops after 3 seconds) -->
@@ -95,7 +95,7 @@
 		<div
 			class="success-scale absolute inset-0 flex items-center justify-center animation-delay-150"
 		>
-			<Check class="checkmark-draw text-success-500 size-14" strokeWidth={2.5} />
+			<Check class="checkmark-draw size-14 text-success-500" strokeWidth={2.5} />
 		</div>
 	</div>
 

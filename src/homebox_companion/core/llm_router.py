@@ -23,6 +23,7 @@ from litellm.router import Router
 from loguru import logger
 
 from .persistent_settings import get_fallback_profile
+from .profile_credentials import credentials, destination
 
 if TYPE_CHECKING:
     from .persistent_settings import ModelProfile
@@ -154,7 +155,7 @@ def _build_router_from_profiles() -> Router:
     Returns:
         Configured Router with retry and cooldown settings.
     """
-    from .llm_utils import resolve_llm_credentials
+    from .llm_utils import profile_options, resolve_llm_credentials
 
     # Register our fallback logger with litellm (idempotent check)
     if _fallback_logger not in litellm.callbacks:
@@ -172,6 +173,9 @@ def _build_router_from_profiles() -> Router:
             "or configure a PRIMARY LLM profile in Settings."
         )
 
+    if not primary_creds.api_key and destination(primary_creds.model, primary_creds.api_base).startswith("openai|"):
+        raise ValueError("LLM API key not configured")
+
     primary_params: dict[str, Any] = {
         "model": primary_creds.model,
     }
@@ -179,7 +183,7 @@ def _build_router_from_profiles() -> Router:
         primary_params["api_key"] = primary_creds.api_key
     if primary_creds.api_base:
         primary_params["api_base"] = primary_creds.api_base
-
+    primary_params.update(primary_creds.options)
     model_list.append(
         {
             "model_name": "primary",
@@ -194,7 +198,19 @@ def _build_router_from_profiles() -> Router:
     # Add fallback deployment if configured
     fallback = get_fallback_profile()
     if fallback:
-        fallback_params = _profile_to_params(fallback, inherit_key=primary_creds.api_key)
+        try:
+            fallback_params = _profile_to_params(
+                fallback,
+                inherit_key=primary_creds.api_key,
+                origin=primary_creds.key_origin or destination(primary_creds.model, primary_creds.api_base),
+            )
+            fallback_params.update(profile_options(fallback))
+            if not fallback_params["api_key"]:
+                raise ValueError("Missing fallback credentials")
+        except ValueError:
+            logger.warning("Fallback disabled. Review its destination, credentials and options in Settings.")
+            fallback = None
+    if fallback:
         model_list.append(
             {
                 "model_name": "fallback",
@@ -226,6 +242,7 @@ def _build_router_from_profiles() -> Router:
 def _profile_to_params(
     profile: ModelProfile,
     inherit_key: str | None = None,
+    origin: str | None = None,
 ) -> dict[str, Any]:
     """Convert a ModelProfile to Router litellm_params format.
 
@@ -240,12 +257,7 @@ def _profile_to_params(
         "model": profile.model,
     }
 
-    # Use profile's key, or inherit from primary if not specified
-    if profile.api_key:
-        params["api_key"] = profile.api_key.get_secret_value()
-    elif inherit_key:
-        params["api_key"] = inherit_key
-
+    params["api_key"] = credentials(profile, inherit_key, origin)[0]
     if profile.api_base:
         params["api_base"] = profile.api_base
 

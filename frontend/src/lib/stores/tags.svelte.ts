@@ -4,9 +4,9 @@
  * Tags are cached after the first fetch to avoid redundant API calls.
  * The cache is cleared on logout via the auth store calling clearTagsCache.
  */
-import { tags as tagsApi } from '$lib/api';
-import type { Tag } from '$lib/types';
-import { createLogger } from '$lib/utils/logger';
+import { tags as tagsApi } from '#lib/api';
+import type { Tag } from '#lib/types';
+import { createLogger } from '#lib/utils/logger';
 
 const log = createLogger({ prefix: 'TagStore' });
 
