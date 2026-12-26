@@ -223,3 +223,14 @@ def test_detection_prompt_keeps_localized_values_and_stable_json_keys(build_prom
     assert prompt.index("Do NOT guess") < prompt.index("name: string")
     assert "manufacturer:" not in prompt
     assert "manufacturer:" in build_prompt(extract_extended_fields=True)
+
+
+def test_unmerge_respects_custom_naming_without_losing_default_detail():
+    from homebox_companion.core.field_preferences import DEFAULT_ITEM_NAME
+    from homebox_companion.tools.vision.prompts import build_discriminatory_system_prompt
+
+    default = build_discriminatory_system_prompt(tags=[], field_preferences={"name": DEFAULT_ITEM_NAME})
+    custom = build_discriminatory_system_prompt(tags=[], field_preferences={"name": "Only use the catalog code"})
+    assert "Include size, color, brand, model in names" in default
+    assert "Only use the catalog code" in custom
+    assert "Include size, color, brand, model in names" not in custom

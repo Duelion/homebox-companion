@@ -13,6 +13,7 @@ from ...ai.prompts import (
     build_naming_examples,
     build_tag_prompt,
 )
+from ...core.field_preferences import DEFAULT_ITEM_NAME
 
 if TYPE_CHECKING:
     from ...core.persistent_settings import CustomFieldDefinition
@@ -215,6 +216,10 @@ def build_discriminatory_system_prompt(
     naming_examples = build_naming_examples(field_preferences)
     tag_prompt = build_tag_prompt(tags)
 
+    name_rule = ""
+    if not field_preferences.get("name") or field_preferences["name"] == DEFAULT_ITEM_NAME:
+        name_rule = "- Include size, color, brand, model in names when visible\n"
+
     return (
         # 1. Role + critical constraint
         "You are an inventory assistant. Identify items with MAXIMUM SPECIFICITY. "
@@ -224,6 +229,7 @@ def build_discriminatory_system_prompt(
         # 3. Specificity rules (critical for this mode)
         "SPECIFICITY RULES:\n"
         "- Each distinct variant = separate entry (80 Grit vs 120 Grit = 2 items)\n"
+        f"{name_rule}"
         "- Only report factual details that are visible or user-stated - do NOT guess\n\n"
         # 4. Schema
         f"{item_schema}"
@@ -293,9 +299,7 @@ def build_analysis_system_prompt(
         item_context += f"\nRecorded inventory quantity: {quantity}."
 
     # Build extended field schema for analysis (always include extended fields)
-    name_instr = field_preferences.get(
-        "name", "Brief Title Case item type with one distinguishing detail, max 255 characters"
-    )
+    name_instr = field_preferences.get("name", "Title Case, max 255 characters")
     desc_instr = field_preferences.get("description", "max 1000 chars, condition/attributes only")
     serial_instr = field_preferences.get("serial_number", "S/N when visible")
     model_instr = field_preferences.get("model_number", "product code when visible")
