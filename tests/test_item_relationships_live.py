@@ -9,20 +9,15 @@ from typing import Any
 import httpx
 import pytest
 from conftest import HomeboxAuth, HomeboxTestAccount
+from inventory_helpers import gateway, mutation
 from pydantic import SecretStr, ValidationError
 
 from homebox_companion import HomeboxClient, ItemCreate
 from homebox_companion.core.config import Settings
 from homebox_companion.homebox.auth import HomeboxAccess, HomeboxAuthKind
 from homebox_companion.homebox.client import HomeboxGateway
-from homebox_companion.mcp.tools import (
-    GetItemByAssetIdTool,
-    GetItemTool,
-    ListItemsTool,
-    SearchItemsTool,
-    UpdateItemTool,
-    UpdateLocationTool,
-)
+from homebox_companion.inventory import queries as q
+from homebox_companion.inventory.commands import ItemEdit, LocationEdit, edit_item, edit_location
 from server.app import create_app
 from server.dependencies import get_gateway, get_verified_gateway
 
@@ -121,14 +116,13 @@ async def test_inherited_location_follows_container_after_mcp_and_http_edits(
     assert before.get("locationId") is None
     await _assert_physical_location(homebox_test_account, homebox_auth, child["id"], first["id"])
 
-    tool = UpdateItemTool()
-    await tool.execute(homebox_client, token, tool.Params(item_id=child["id"], notes="MCP ordinary edit"))
+    await edit_item(mutation(homebox_client, token), ItemEdit(item_id=child["id"], notes="MCP ordinary edit"))
     after_mcp = await _fresh_item(homebox_test_account, homebox_auth, child["id"])
     assert after_mcp["parent"]["id"] == container["id"]
     assert after_mcp.get("locationId") is None
     await _assert_physical_location(homebox_test_account, homebox_auth, child["id"], first["id"])
 
-    await tool.execute(homebox_client, token, tool.Params(item_id=container["id"], location_id=second["id"]))
+    await edit_item(mutation(homebox_client, token), ItemEdit(item_id=container["id"], location_id=second["id"]))
     after_container_move = await _fresh_item(homebox_test_account, homebox_auth, child["id"])
     assert after_container_move["parent"]["id"] == container["id"]
     assert after_container_move.get("locationId") is None
@@ -181,8 +175,7 @@ async def test_edits_keep_every_existing_field(
     def fields(current: dict[str, Any]) -> list[tuple[str, str]]:
         return [(field["name"], field["textValue"]) for field in current["fields"]]
 
-    tool = UpdateItemTool()
-    await tool.execute(homebox_client, token, tool.Params(item_id=item["id"], name="Retention hammer drill"))
+    await edit_item(mutation(homebox_client, token), ItemEdit(item_id=item["id"], name="Retention hammer drill"))
     after_mcp = await _fresh_item(homebox_test_account, homebox_auth, item["id"])
     assert after_mcp["name"] == "Retention hammer drill"
     assert kept(after_mcp) == expected
@@ -287,20 +280,18 @@ async def test_summary_tools_classify_parents_from_real_list_responses(
     container = await _create_item(homebox_client, homebox_auth, cleanup_items, "Summarycontainer", location["id"])
     child = await _create_item(homebox_client, homebox_auth, cleanup_items, "Summarychild", container["id"])
 
-    search = SearchItemsTool()
-    searched = await search.execute(homebox_client, token, search.Params(query="Summarycontainer"))
-    [direct] = [item for item in searched.data["items"] if item["id"] == container["id"]]
+    searched = await q.items(gateway(homebox_client, token), q.Items(query="Summarycontainer"))
+    [direct] = [item for item in searched.rows if item["id"] == container["id"]]
     assert direct["location"]["id"] == location["id"]
     assert direct["parent"] is None
 
-    searched = await search.execute(homebox_client, token, search.Params(query="Summarychild"))
-    [nested] = [item for item in searched.data["items"] if item["id"] == child["id"]]
+    searched = await q.items(gateway(homebox_client, token), q.Items(query="Summarychild"))
+    [nested] = [item for item in searched.rows if item["id"] == child["id"]]
     assert nested["parent"]["id"] == container["id"]
     assert nested["location"] is None
 
-    listing = ListItemsTool()
-    listed = await listing.execute(homebox_client, token, listing.Params(location_id=location["id"]))
-    by_id = {item["id"]: item for item in listed.data["items"]}
+    listed = await q.items(gateway(homebox_client, token), q.Items(location_id=location["id"]))
+    by_id = {item["id"]: item for item in listed.rows}
     assert by_id[container["id"]]["location"]["id"] == location["id"]
     assert by_id[container["id"]]["parent"] is None
     # Location filters are not recursive: items inside containers there are not returned.
@@ -320,8 +311,6 @@ async def test_detail_tools_report_container_and_location(
     container = await _create_item(homebox_client, homebox_auth, cleanup_items, "Detail container", location["id"])
     child = await _create_item(homebox_client, homebox_auth, cleanup_items, "Detail child", container["id"])
     await homebox_client.ensure_asset_ids(token)
-    by_id = GetItemTool()
-    by_asset = GetItemByAssetIdTool()
 
     for item, expected_parent, expected_location in (
         (container, None, location["id"]),
@@ -330,13 +319,14 @@ async def test_detail_tools_report_container_and_location(
         asset_id = (await homebox_client.get_item(token, item["id"]))["assetId"]
         assert asset_id
         results = (
-            await by_id.execute(homebox_client, token, by_id.Params(item_id=item["id"])),
-            await by_asset.execute(homebox_client, token, by_asset.Params(asset_id=asset_id)),
+            await q.item(gateway(homebox_client, token), q.Item(item_id=item["id"])),
+            await q.item(gateway(homebox_client, token), q.Item(asset_id=asset_id)),
         )
-        for result in results:
-            assert result.data["id"] == item["id"]
-            assert (result.data["parent"] or {}).get("id") == expected_parent
-            assert (result.data["location"] or {}).get("id") == expected_location
+        for detail in results:
+            result = detail.item.model_dump(by_alias=True)
+            assert result["id"] == item["id"]
+            assert (result["parent"] or {}).get("id") == expected_parent
+            assert (result["location"] or {}).get("id") == expected_location
 
 
 @pytest.mark.asyncio
@@ -355,15 +345,14 @@ async def test_location_filter_reports_overridden_nested_item_there(
     sibling = await _create_item(homebox_client, homebox_auth, cleanup_items, "Filter sibling", container["id"])
     await _set_override(homebox_client, homebox_auth, child, container["id"], second["id"])
 
-    listing = ListItemsTool()
-    at_second = await listing.execute(homebox_client, token, listing.Params(location_id=second["id"]))
-    second_ids = {item["id"] for item in at_second.data["items"]}
-    [nested] = [item for item in at_second.data["items"] if item["id"] == child["id"]]
+    at_second = await q.items(gateway(homebox_client, token), q.Items(location_id=second["id"]))
+    second_ids = {item["id"] for item in at_second.rows}
+    [nested] = [item for item in at_second.rows if item["id"] == child["id"]]
     assert nested["parent"]["id"] == container["id"]
     assert nested["location"]["id"] == second["id"]
 
-    at_first = await listing.execute(homebox_client, token, listing.Params(location_id=first["id"]))
-    first_ids = {item["id"] for item in at_first.data["items"]}
+    at_first = await q.items(gateway(homebox_client, token), q.Items(location_id=first["id"]))
+    first_ids = {item["id"] for item in at_first.rows}
     assert container["id"] in first_ids
     # Only direct children and override matches are returned; inheriting nested items never are.
     assert sibling["id"] not in first_ids | second_ids
@@ -392,22 +381,21 @@ async def test_mcp_intentional_moves(
     cleanup_locations.extend((first["id"], second["id"]))
     container = await _create_item(homebox_client, homebox_auth, cleanup_items, "Move container", first["id"])
     child = await _create_item(homebox_client, homebox_auth, cleanup_items, "Move child", first["id"])
-    tool = UpdateItemTool()
 
     with pytest.raises(ValidationError, match="Pass only one of parent_id, location_id or clear_parent"):
-        tool.Params(item_id=child["id"], parent_id=container["id"], location_id=second["id"])
+        ItemEdit(item_id=child["id"], parent_id=container["id"], location_id=second["id"])
 
-    await tool.execute(homebox_client, token, tool.Params(item_id=child["id"], parent_id=container["id"]))
+    await edit_item(mutation(homebox_client, token), ItemEdit(item_id=child["id"], parent_id=container["id"]))
     under_container = await _fresh_item(homebox_test_account, homebox_auth, child["id"])
     assert under_container["parent"]["id"] == container["id"]
     await _assert_physical_location(homebox_test_account, homebox_auth, child["id"], first["id"])
 
-    await tool.execute(homebox_client, token, tool.Params(item_id=child["id"], location_id=second["id"]))
+    await edit_item(mutation(homebox_client, token), ItemEdit(item_id=child["id"], location_id=second["id"]))
     at_second = await _fresh_item(homebox_test_account, homebox_auth, child["id"])
     assert at_second["parent"]["id"] == second["id"]
     await _assert_physical_location(homebox_test_account, homebox_auth, child["id"], second["id"])
 
-    await tool.execute(homebox_client, token, tool.Params(item_id=child["id"], clear_parent=True))
+    await edit_item(mutation(homebox_client, token), ItemEdit(item_id=child["id"], clear_parent=True))
     top_level = await _fresh_item(homebox_test_account, homebox_auth, child["id"])
     assert top_level.get("parent") is None
     assert top_level.get("locationId") is None
@@ -435,8 +423,7 @@ async def test_explicit_location_override_survives_edits_and_clears_on_parent_ch
     assert overridden["locationId"] == second["id"]
     assert overridden["location"]["id"] == second["id"]
 
-    tool = UpdateItemTool()
-    await tool.execute(homebox_client, token, tool.Params(item_id=child["id"], notes="Keep override"))
+    await edit_item(mutation(homebox_client, token), ItemEdit(item_id=child["id"], notes="Keep override"))
     after_mcp = await _fresh_item(homebox_test_account, homebox_auth, child["id"])
     assert after_mcp["locationId"] == second["id"]
     assert after_mcp["parent"]["id"] == container["id"]
@@ -449,21 +436,21 @@ async def test_explicit_location_override_survives_edits_and_clears_on_parent_ch
     assert after_http["location"]["id"] == second["id"]
 
     # Switching containers drops the override; the item follows its new container.
-    await tool.execute(homebox_client, token, tool.Params(item_id=child["id"], parent_id=other["id"]))
+    await edit_item(mutation(homebox_client, token), ItemEdit(item_id=child["id"], parent_id=other["id"]))
     switched = await _fresh_item(homebox_test_account, homebox_auth, child["id"])
     assert switched["parent"]["id"] == other["id"]
     assert switched.get("locationId") is None
     assert switched["location"]["id"] == first["id"]
 
     await _set_override(homebox_client, homebox_auth, child, container["id"], second["id"])
-    await tool.execute(homebox_client, token, tool.Params(item_id=child["id"], clear_parent=True))
+    await edit_item(mutation(homebox_client, token), ItemEdit(item_id=child["id"], clear_parent=True))
     cleared = await _fresh_item(homebox_test_account, homebox_auth, child["id"])
     assert cleared.get("parent") is None
     assert cleared.get("locationId") is None
     assert cleared.get("location") is None
 
     await _set_override(homebox_client, homebox_auth, child, container["id"], second["id"])
-    await tool.execute(homebox_client, token, tool.Params(item_id=child["id"], location_id=first["id"]))
+    await edit_item(mutation(homebox_client, token), ItemEdit(item_id=child["id"], location_id=first["id"]))
     moved = await _fresh_item(homebox_test_account, homebox_auth, child["id"])
     assert moved["parent"]["id"] == first["id"]
     assert moved.get("locationId") is None
@@ -494,8 +481,7 @@ async def test_location_rename_keeps_existing_fields(
         },
     )
 
-    tool = UpdateLocationTool()
-    await tool.execute(homebox_client, token, tool.Params(location_id=garage["id"], name="Rename workshop"))
+    await edit_location(mutation(homebox_client, token), LocationEdit(location_id=garage["id"], name="Rename workshop"))
 
     renamed = await _fresh_item(homebox_test_account, homebox_auth, garage["id"])
     assert renamed["name"] == "Rename workshop"
@@ -549,18 +535,15 @@ async def test_detail_custom_fields_survive_unrelated_edit(
         ]
 
     results = [
-        await GetItemTool().execute(homebox_client, token, GetItemTool.Params(item_id=item["id"])),
-        await GetItemByAssetIdTool().execute(
-            homebox_client, token, GetItemByAssetIdTool.Params(asset_id=official["assetId"])
-        ),
+        await q.item(gateway(homebox_client, token), q.Item(item_id=item["id"])),
+        await q.item(gateway(homebox_client, token), q.Item(asset_id=official["assetId"])),
     ]
-    for result in results:
-        assert result.success
-        assert values(result.data["fields"]) == values(official["fields"])
+    for detail in results:
+        result = detail.item.model_dump(by_alias=True)
+        assert values(result["fields"]) == values(official["fields"])
         for expected in fields:
-            assert any(all(entry[key] == value for key, value in expected.items()) for entry in result.data["fields"])
-    update = UpdateItemTool()
-    await update.execute(homebox_client, token, update.Params(item_id=item["id"], notes="Unrelated custom-field edit"))
+            assert any(all(entry[key] == value for key, value in expected.items()) for entry in result["fields"])
+    await edit_item(mutation(homebox_client, token), ItemEdit(item_id=item["id"], notes="Unrelated custom-field edit"))
     await _http_edit(homebox_client, homebox_auth, item["id"])
     fresh = await _fresh_item(homebox_test_account, homebox_auth, item["id"])
     assert fresh["fields"] == official["fields"]
@@ -580,14 +563,13 @@ async def test_setting_and_clearing_override_preserves_parent(
     cleanup_locations.extend((first["id"], other["id"]))
     parent = await _create_item(homebox_client, homebox_auth, cleanup_items, "Explicit control parent", first["id"])
     child = await _create_item(homebox_client, homebox_auth, cleanup_items, "Explicit control child", parent["id"])
-    tool = UpdateItemTool()
-    params = tool.Params(item_id=child["id"], location_override_id=other["id"])
+    params = ItemEdit(item_id=child["id"], location_override_id=other["id"])
 
-    await tool.execute(homebox_client, token, params)
+    await edit_item(mutation(homebox_client, token), params)
     overridden = await _fresh_item(homebox_test_account, homebox_auth, child["id"])
     assert overridden["parent"]["id"] == parent["id"]
     assert overridden["locationId"] == other["id"]
-    await tool.execute(homebox_client, token, tool.Params(item_id=child["id"], clear_location_override=True))
+    await edit_item(mutation(homebox_client, token), ItemEdit(item_id=child["id"], clear_location_override=True))
     cleared = await _fresh_item(homebox_test_account, homebox_auth, child["id"])
     assert cleared["parent"]["id"] == parent["id"]
     assert cleared.get("locationId") is None

@@ -4,15 +4,11 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from chat_helpers import chat_tools
+from inventory_helpers import gateway
 
 from homebox_companion.core.exceptions import HomeboxTimeoutError
 from homebox_companion.homebox.views import CompactItemView, ItemView
-from homebox_companion.mcp.tools import (
-    GetItemByAssetIdTool,
-    GetItemTool,
-    ListItemsTool,
-    SearchItemsTool,
-)
+from homebox_companion.inventory import queries as q
 
 NESTED_ITEM = {
     "id": "drill",
@@ -146,12 +142,12 @@ def test_compact_summary_exposes_parent_and_unknown_location() -> None:
 async def test_get_item_returns_both_relationships() -> None:
     client = MagicMock()
     client.get_item = AsyncMock(return_value=NESTED_ITEM)
-    tool = GetItemTool()
 
-    result = await tool.execute(client, "token", tool.Params(item_id="drill"))
+    client.get_item_path = AsyncMock(return_value=[])
+    result = await q.item(gateway(client), q.Item(item_id="drill"))
 
-    assert result.data["parent"]["name"] == "Toolchest"
-    assert result.data["location"]["name"] == "Workshop"
+    assert result.item.model_dump()["parent"]["name"] == "Toolchest"
+    assert result.item.model_dump()["location"]["name"] == "Workshop"
 
 
 @pytest.mark.asyncio
@@ -160,33 +156,21 @@ async def test_asset_lookup_reads_details_because_asset_summaries_are_untyped() 
     # GET /v1/assets/{id} returns summaries: untyped parent, no resolved location.
     client.get_item_by_asset_id = AsyncMock(return_value=NESTED_SUMMARY)
     client.get_item = AsyncMock(return_value=NESTED_ITEM)
-    tool = GetItemByAssetIdTool()
 
-    result = await tool.execute(client, "token", tool.Params(asset_id="000-001"))
+    client.get_item_path = AsyncMock(return_value=[])
+    result = await q.item(gateway(client), q.Item(asset_id="000-001"))
 
     client.get_item.assert_awaited_once_with("token", "drill")
-    assert result.data["parent"]["name"] == "Toolchest"
-    assert result.data["location"]["name"] == "Workshop"
+    assert result.item.model_dump()["parent"]["name"] == "Toolchest"
+    assert result.item.model_dump()["location"]["name"] == "Workshop"
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("compact", [True, False])
-@pytest.mark.parametrize(
-    "tool_type,params",
-    [
-        (ListItemsTool, {}),
-        (SearchItemsTool, {"query": "tool"}),
-    ],
-)
-async def test_summary_tools_classify_real_summaries_without_fetching_details(
-    tool_type: type, params: dict[str, str], compact: bool
-) -> None:
+@pytest.mark.parametrize("query", [None, "tool"])
+async def test_summary_tools_classify_real_summaries_without_fetching_details(query):
     client = _summary_client(NESTED_SUMMARY, DIRECT_SUMMARY)
-    tool = tool_type()
-
-    result = await tool.execute(client, "token", tool.Params(**params, compact=compact))
-
-    by_id = {item["id"]: item for item in result.data["items"]}
+    result = await q.items(gateway(client), q.Items(query=query))
+    by_id = {item["id"]: item for item in result.rows}
     assert by_id["saw"]["location"]["name"] == "Workshop"
     assert by_id["saw"]["parent"] is None
     assert by_id["drill"]["parent"]["name"] == "Toolchest"
@@ -196,52 +180,23 @@ async def test_summary_tools_classify_real_summaries_without_fetching_details(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("params", [{"location_id": "garage"}, {"location_name": "garage"}])
-async def test_location_filtered_list_reports_filtered_location_for_nested_items(params: dict[str, str]) -> None:
-    """A nested result of a location filter is an override match, so it lives there."""
+async def test_location_filtered_list_reports_filtered_location_for_nested_items():
     client = _summary_client(NESTED_SUMMARY)
-    tool = ListItemsTool()
-
-    result = await tool.execute(client, "token", tool.Params(**params))
-
-    summary = result.data["items"][0]
+    result = await q.items(gateway(client), q.Items(location_id="garage"))
+    summary = result.rows[0]
     assert summary["parent"]["name"] == "Toolchest"
     assert summary["location"]["id"] == "garage"
     assert summary["location"]["name"] == "Garage"
-    # One location fetch serves both name resolution and classification.
+
     client.list_locations.assert_awaited_once_with("token", include_archived=True)
 
 
 @pytest.mark.asyncio
-async def test_location_name_prefers_active_but_reaches_archived_locations() -> None:
-    client = _summary_client()
-    client.list_locations = AsyncMock(
-        return_value=[
-            {"id": "old-garage", "name": "Garage", "archived": True},
-            {"id": "garage", "name": "Garage", "archived": False},
-            {"id": "attic", "name": "Attic", "archived": True},
-        ]
-    )
-    tool = ListItemsTool()
-
-    await tool.execute(client, "token", tool.Params(location_name="garage"))
-    assert client.list_items.await_args.kwargs["location_id"] == "garage"
-    await tool.execute(client, "token", tool.Params(location_name="attic"))
-    assert client.list_items.await_args.kwargs["location_id"] == "attic"
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("tool_type,params", [(ListItemsTool, {}), (SearchItemsTool, {"query": "saw"})])
-async def test_failed_location_fetch_leaves_parents_unclassified(tool_type: type, params: dict[str, str]) -> None:
+async def test_failed_location_fetch_does_not_misclassify_parents():
     client = _summary_client(DIRECT_SUMMARY)
-    client.list_locations = AsyncMock(side_effect=HomeboxTimeoutError("slow"))
-    tool = tool_type()
-
-    result = await tool.execute(client, "token", tool.Params(**params))
-
-    assert result.success is True
-    assert result.data["items"][0]["location"] is None
-    assert result.data["items"][0]["parent"] is None
+    client.list_locations.side_effect = HomeboxTimeoutError("slow")
+    with pytest.raises(HomeboxTimeoutError):
+        await q.items(gateway(client), q.Items())
 
 
 @pytest.mark.asyncio
@@ -253,30 +208,11 @@ async def test_archived_location_parent_is_classified_as_location() -> None:
             [*LOCATIONS, {"id": "attic", "name": "Attic", "archived": True}] if include_archived else LOCATIONS
         )
     )
-    tool = SearchItemsTool()
 
-    result = await tool.execute(client, "token", tool.Params(query="old"))
-
-    summary = result.data["items"][0]
+    result = await q.items(gateway(client), q.Items(query="old"))
+    summary = result.rows[0]
     assert summary["location"]["name"] == "Attic"
     assert summary["parent"] is None
-
-
-@pytest.mark.asyncio
-async def test_summaries_sort_by_location_then_container_then_name() -> None:
-    items = [
-        {"id": "b", "name": "B", "parent": {"id": "workshop", "name": "Workshop"}},
-        {"id": "c", "name": "C", "parent": {"id": "toolchest", "name": "Toolchest"}},
-        {"id": "a", "name": "A", "parent": {"id": "garage", "name": "Garage"}},
-        {"id": "d", "name": "D", "parent": {"id": "bin", "name": "Bin"}},
-    ]
-    client = _summary_client(*items)
-    tool = SearchItemsTool()
-
-    result = await tool.execute(client, "token", tool.Params(query="x"))
-
-    # Unknown locations sort first, grouped by container; then by location name.
-    assert [item["id"] for item in result.data["items"]] == ["d", "c", "a", "b"]
 
 
 @pytest.mark.asyncio
@@ -355,31 +291,22 @@ def test_missing_custom_fields_are_empty(data: dict) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "tool_type,params", [(GetItemTool, {"item_id": "drill"}), (GetItemByAssetIdTool, {"asset_id": "000-001"})]
-)
-async def test_detail_tools_expose_custom_values(tool_type: type, params: dict) -> None:
+@pytest.mark.parametrize("params", [{"item_id": "drill"}, {"asset_id": "000-001"}])
+async def test_detail_tools_expose_custom_values(params: dict) -> None:
     client = MagicMock()
     client.get_item = AsyncMock(return_value={**NESTED_ITEM, "fields": CUSTOM_FIELDS})
     client.get_item_by_asset_id = AsyncMock(return_value=NESTED_SUMMARY)
-    tool = tool_type()
-    result = await tool.execute(client, "token", tool.Params(**params))
+    client.get_item_path = AsyncMock(return_value=[])
+    result = await q.item(gateway(client), q.Item(**params))
     assert [
         {key: field[key] for key in original}
-        for field, original in zip(result.data["fields"], CUSTOM_FIELDS, strict=True)
+        for field, original in zip(result.item.model_dump()["fields"], CUSTOM_FIELDS, strict=True)
     ] == CUSTOM_FIELDS
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("tool_type,params", [(ListItemsTool, {}), (SearchItemsTool, {"query": "drill"})])
-@pytest.mark.parametrize("compact", [True, False])
-async def test_summary_custom_field_projection(tool_type: type, params: dict, compact: bool) -> None:
+@pytest.mark.parametrize("params", [{}, {"query": "drill"}])
+async def test_summary_custom_field_projection(params: dict):
     client = _summary_client({**NESTED_SUMMARY, "fields": CUSTOM_FIELDS})
-    tool = tool_type()
-    result = await tool.execute(client, "token", tool.Params(**params, compact=compact))
-    [item] = result.data["items"]
-    if compact:
-        assert "fields" not in item
-    else:
-        assert item["fields"][0]["textValue"] == "木材"
-    assert "fetch get_item" in tool.Params.model_fields["compact"].description
+    result = await q.items(gateway(client), q.Items(**params))
+    assert "fields" not in result.rows[0]

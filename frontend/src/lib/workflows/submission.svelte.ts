@@ -296,7 +296,6 @@ export class SubmissionService {
 	}
 
 	// =========================================================================
-	// PUBLIC METHODS
 	private unknown(index: number, name: string) {
 		this.itemStatuses = { ...this.itemStatuses, [index]: 'unknown' };
 		return {
@@ -319,6 +318,18 @@ export class SubmissionService {
 		parentId: string | null,
 		options?: { validateAuth?: boolean }
 	): Promise<SubmitResult> {
+		return this.submitItems(items, locationId, parentId, false, options?.validateAuth !== false);
+	}
+	private async submitItems(
+		items: ConfirmedItem[],
+		locationId: string | null,
+		parentId: string | null,
+		retry: boolean,
+		validateAuth: boolean
+	): Promise<SubmitResult> {
+		const indices = items
+			.map((_, i) => i)
+			.filter((i) => !retry || this.itemStatuses[i] === 'failed');
 		const result: SubmitResult = {
 			success: false,
 			successCount: 0,
@@ -328,52 +339,46 @@ export class SubmissionService {
 			errors: [],
 		};
 
-		if (items.length === 0) {
+		if (!indices.length) {
+			result.success = this.allItemsSuccessful();
 			return result;
 		}
-
-		if (items.some((item) => itemValidationError(item))) {
-			result.failCount = items.length;
-			result.errors = [items.map(itemValidationError).find((error) => error !== null)!];
+		const error = indices.map((i) => itemValidationError(items[i])).find(Boolean);
+		if (error) {
+			result.failCount = indices.length;
+			result.errors = [error];
 			return result;
 		}
-		items = items.map((item) => ({ ...item, asset_id: normalizeAssetId(item.asset_id) }));
-
-		// Validate auth token if requested (default: true)
-		if (options?.validateAuth !== false) {
-			if (!hasToken()) {
-				result.sessionExpired = true;
-				return result;
-			}
+		if (validateAuth && !hasToken()) {
+			result.sessionExpired = true;
+			return result;
 		}
-
 		this.abortController = new AbortController();
-
-		// Clear created item IDs from previous submissions
-		this.createdItemIds.clear();
-
-		// Initialize all items as pending
-		const initialStatuses: Record<number, ItemSubmissionStatus> = {};
-		items.forEach((_, index) => {
-			initialStatuses[index] = 'pending';
-		});
-		this.itemStatuses = initialStatuses;
-
+		if (!retry) {
+			this.createdItemIds.clear();
+			this.itemStatuses = Object.fromEntries(indices.map((i) => [i, 'pending']));
+		}
 		this.progress = {
 			current: 0,
-			total: items.length,
+			total: indices.length,
 			message: 'Creating items...',
 		};
 
 		const signal = this.abortController?.signal;
 
 		try {
-			for (let i = 0; i < items.length; i++) {
+			for (const [position, i] of indices.entries()) {
 				if (signal?.aborted) {
 					return result;
 				}
 
-				const itemResult = await this.submitItem(i, items[i], locationId, parentId, signal);
+				const itemResult = await this.submitItem(
+					i,
+					{ ...items[i], asset_id: normalizeAssetId(items[i].asset_id) },
+					locationId,
+					parentId,
+					signal
+				);
 
 				if (itemResult.status === 'success') {
 					result.successCount++;
@@ -400,20 +405,13 @@ export class SubmissionService {
 				}
 
 				this.progress = {
-					current: i + 1,
-					total: items.length,
-					message: `Created ${result.successCount + result.partialSuccessCount} of ${items.length}...`,
+					current: position + 1,
+					total: indices.length,
+					message: `Created ${result.successCount + result.partialSuccessCount} of ${indices.length}...`,
 				};
 			}
 
-			// Determine overall success
-			if (result.failCount === 0) {
-				result.success = true;
-			} else if (result.successCount > 0 || result.partialSuccessCount > 0) {
-				// Partial success - some items created
-				result.success = false;
-			}
-
+			result.success = this.allItemsSuccessful();
 			// Save errors for UI display
 			this.lastErrors = result.errors;
 			return result;
@@ -454,98 +452,8 @@ export class SubmissionService {
 	 * @param locationId - Target location ID
 	 * @param parentId - Optional parent item ID (for sub-items)
 	 */
-	async retryFailed(
-		items: ConfirmedItem[],
-		locationId: string | null,
-		parentId: string | null
-	): Promise<SubmitResult> {
-		const result: SubmitResult = {
-			success: false,
-			successCount: 0,
-			partialSuccessCount: 0,
-			failCount: 0,
-			sessionExpired: false,
-			errors: [],
-		};
-
-		const failedIndices = Object.entries(this.itemStatuses)
-			.filter(([_, status]) => status === 'failed')
-			.map(([index]) => parseInt(index));
-
-		if (failedIndices.length === 0) {
-			result.success = true;
-			return result;
-		}
-
-		// Validate auth token before retrying
-		if (!hasToken()) {
-			result.sessionExpired = true;
-			return result;
-		}
-
-		this.abortController = new AbortController();
-		const signal = this.abortController?.signal;
-
-		try {
-			for (const i of failedIndices) {
-				if (signal?.aborted) {
-					return result;
-				}
-
-				const itemResult = await this.submitItem(i, items[i], locationId, parentId, signal);
-
-				if (itemResult.createdId) this.createdItemIds.set(i, itemResult.createdId);
-
-				if (itemResult.status === 'success') {
-					result.successCount++;
-				} else if (itemResult.status === 'partial_success') {
-					result.partialSuccessCount++;
-					if (itemResult.error) {
-						result.errors.push(`${items[i].name}: ${itemResult.error}`);
-					}
-				} else {
-					result.failCount++;
-					if (itemResult.error) {
-						result.errors.push(itemResult.error);
-					} else {
-						result.errors.push(`Failed to create '${items[i].name}'`);
-					}
-				}
-			}
-
-			// Check if all items are now successful
-			const allSuccess = Object.values(this.itemStatuses).every(
-				(s) => s === 'success' || s === 'partial_success'
-			);
-
-			if (allSuccess) {
-				result.success = true;
-			}
-
-			// Save errors for UI display
-			this.lastErrors = result.errors;
-			return result;
-		} catch (error) {
-			if (
-				this.abortController?.signal.aborted ||
-				(error instanceof Error && error.name === 'AbortError')
-			) {
-				this.lastErrors = result.errors;
-				return result;
-			}
-			if (error instanceof ApiError && error.status === 401) {
-				result.sessionExpired = true;
-				this.lastErrors = result.errors;
-				return result;
-			}
-			log.error('Retry failed', error);
-			const errorMsg = error instanceof Error ? error.message : 'Unknown error';
-			result.errors.push(`Retry failed: ${errorMsg}`);
-			this.lastErrors = result.errors;
-			return result;
-		} finally {
-			this.abortController = null;
-		}
+	async retryFailed(items: ConfirmedItem[], locationId: string | null, parentId: string | null) {
+		return this.submitItems(items, locationId, parentId, true, true);
 	}
 
 	/** Cancel ongoing submission */

@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from inventory_helpers import mutation
 
 from homebox_companion import HomeboxClient
 from homebox_companion.core import HomeboxAPIError
@@ -11,11 +12,13 @@ from homebox_companion.core.config import Settings
 from homebox_companion.core.exceptions import HomeboxConnectionError, HomeboxTimeoutError
 from homebox_companion.homebox.models import Item, ItemUpdate
 from homebox_companion.homebox.relationships import (
+    ItemPlacement,
     item_relationship_payload,
     item_update_payload,
     location_override_for_parent,
 )
-from homebox_companion.mcp.tools import UpdateItemTool, UpdateLocationTool
+from homebox_companion.inventory.commands import ItemEdit, LocationEdit, edit_item, edit_location
+from homebox_companion.inventory.dispatch import QueryError
 from server.app import create_app
 from server.dependencies import get_verified_gateway
 from server.services.duplicate_checker import DuplicateChecker
@@ -77,14 +80,13 @@ async def test_mcp_update_preserves_override_then_clears_on_move():
         "locationId": "other-location",
         "location": {"id": "resolved"},
     }
-    current = client.get_item.return_value
-    client.get_item.side_effect = [current, current, {"id": "new-container"}]
+    current = {**client.get_item.return_value, "entityType": ITEM_TYPE}
+    client.get_item.side_effect = [current, current, {"id": "new-container", "entityType": ITEM_TYPE}]
     client.update_item.return_value = {"id": "item", "name": "Item"}
-    tool = UpdateItemTool()
 
-    await tool.execute(client, "token", tool.Params(item_id="item", notes="New note"))
+    await edit_item(mutation(client), ItemEdit(item_id="item", notes="New note"))
     assert client.update_item.await_args.args[2]["locationId"] == "other-location"
-    await tool.execute(client, "token", tool.Params(item_id="item", parent_id="new-container"))
+    await edit_item(mutation(client), ItemEdit(item_id="item", parent_id="new-container"))
     assert "locationId" not in client.update_item.await_args.args[2]
     assert client.update_item.await_args.args[2]["parentId"] == "new-container"
     assert client.get_item.await_count == 3
@@ -248,9 +250,8 @@ async def test_mcp_update_keeps_every_existing_field():
     client = AsyncMock()
     client.get_item.return_value = FULL_ITEM
     client.update_item.return_value = {"id": "item", "name": "Hammer drill"}
-    tool = UpdateItemTool()
 
-    await tool.execute(client, "token", tool.Params(item_id="item", name="Hammer drill"))
+    await edit_item(mutation(client), ItemEdit(item_id="item", name="Hammer drill"))
 
     payload = client.update_item.await_args.args[2]
     assert payload["name"] == "Hammer drill"
@@ -421,14 +422,18 @@ async def test_location_update_keeps_existing_entity_fields(
 @pytest.mark.asyncio
 async def test_update_location_tool_handles_top_level_location():
     client = AsyncMock()
-    client.get_location.return_value = {"id": "garage", "name": "Garage", "parent": None}
-    client.update_location.return_value = {"id": "garage", "name": "Shed"}
-    tool = UpdateLocationTool()
+    client.get_item.return_value = {
+        "id": "garage",
+        "name": "Garage",
+        "parent": None,
+        "entityType": {"isLocation": True},
+    }
+    client.update_item.return_value = {"id": "garage", "name": "Shed"}
 
-    result = await tool.execute(client, "token", tool.Params(location_id="garage", name="Shed"))
+    result = await edit_location(mutation(client), LocationEdit(location_id="garage", name="Shed"))
 
-    assert result.success is True
-    assert client.update_location.await_args.kwargs["parent_id"] is None
+    assert result.status == "completed"
+    assert client.update_item.await_args.args[2]["parentId"] is None
 
 
 @pytest.mark.parametrize(
@@ -444,11 +449,11 @@ async def test_update_location_tool_handles_top_level_location():
 async def test_explicit_override_update_preserves_full_item(changes, parent, override):
     client = AsyncMock()
     client.get_version.return_value = "v0.27.1"
-    client.update_item.return_value = {"name": "Item"}
+    client.update_item.return_value = {"id": "item", "name": "Item"}
     client.get_item.side_effect = lambda token, entity_id: (
         FULL_ITEM if entity_id == "item" else {"id": entity_id, "entityType": {"isLocation": entity_id == "room"}}
     )
-    await UpdateItemTool().execute(client, "token", UpdateItemTool.Params(item_id="item", **changes))
+    await edit_item(mutation(client), ItemEdit(item_id="item", **changes))
     payload = client.update_item.await_args.args[2]
     assert payload["parentId"] == parent
     assert payload.get("locationId") == override
@@ -462,13 +467,11 @@ async def test_explicit_override_requires_known_supported_version(version):
     client = AsyncMock()
     client.get_item.return_value = FULL_ITEM
     client.get_version.return_value = version
-    client.update_item.return_value = {"name": "Item"}
+    client.update_item.return_value = {"id": "item", "name": "Item"}
     with pytest.raises(ValueError, match="recognized Homebox version"):
-        await UpdateItemTool().execute(
-            client, "token", UpdateItemTool.Params(item_id="item", clear_location_override=True)
-        )
+        await edit_item(mutation(client), ItemEdit(item_id="item", clear_location_override=True))
     client.update_item.assert_not_awaited()
-    await UpdateItemTool().execute(client, "token", UpdateItemTool.Params(item_id="item", notes="ordinary"))
+    await edit_item(mutation(client), ItemEdit(item_id="item", notes="ordinary"))
     client.update_item.assert_awaited_once()
 
 
@@ -484,7 +487,7 @@ async def test_explicit_override_requires_known_supported_version(version):
 )
 def test_explicit_override_conflicts(changes):
     with pytest.raises(ValueError):
-        UpdateItemTool.Params(item_id="item", **changes)
+        ItemEdit(item_id="item", **changes)
 
 
 @pytest.mark.parametrize(
@@ -504,18 +507,18 @@ async def test_explicit_override_rejects_invalid_targets_before_put(parent, loca
     client.get_item.side_effect = lambda token, entity_id: (
         current
         if entity_id == "item"
-        else ({"entityType": {"isLocation": location_is_location}} if entity_id == "room" else parent)
+        else ({"id": "room", "entityType": {"isLocation": location_is_location}} if entity_id == "room" else parent)
     )
-    with pytest.raises(ValueError):
-        await UpdateItemTool().execute(client, "token", UpdateItemTool.Params(item_id="item", **changes))
+    with pytest.raises((ValueError, QueryError)):
+        await edit_item(mutation(client), ItemEdit(item_id="item", **changes))
     client.update_item.assert_not_awaited()
 
 
 def test_blank_override_cancels_request_and_normalizes_ids():
-    assert UpdateItemTool.Params(item_id="item", location_override_id="  ").location_override_id is None
-    assert UpdateItemTool.Params(item_id="item", location_override_id=" room ").location_override_id == "room"
+    assert ItemPlacement(location_override_id="  ").location_override_id is None
+    assert ItemPlacement(location_override_id=" room ").location_override_id == "room"
     with pytest.raises(ValueError):
-        UpdateItemTool.Params.model_validate({"item_id": "item", "clear_location_override": "true"})
+        ItemEdit.model_validate({"item_id": "item", "clear_location_override": "true"})
 
 
 @pytest.mark.asyncio

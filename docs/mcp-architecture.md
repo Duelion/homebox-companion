@@ -6,6 +6,12 @@ Based on Homebox Companion `2dcdb91c`, PsurApi `c9167c2` and MCP revision `2026-
 
 **Implementation status · 28 December 2026.** The shared catalog, chat approval adapter, durable receipts, independent profiles and experimental host-mediated transfers are implemented on `dev`. See [private MCP setup](deployment.md#private-mcp-profiles) for the five settings, file access and recovery procedures. The file interoperability target is Companion File Host 1.0, the [de5d3fb draft](https://github.com/modelcontextprotocol/experimental-ext-file-uploads/blob/de5d3fb0e82cbc6ed3c5f2644704f6d81897106b/specification/draft/file-uploads.md), Python SDK 2.4.1 and Caddy 2.10.2. The delivery table below records the original acceptance plan.
 
+## Python integrations
+
+The deprecated `homebox_companion.mcp` classes and registry have been removed.
+Use the [inventory handlers](../src/homebox_companion/inventory/) for in-process
+operations or connect through the [MCP endpoints](mcp.md).
+
 ## Decision
 
 See the [external MCP guide](mcp.md) for current profiles and examples. A shared registration can specify an `external` contract with a separate schema, description and projection. The catalog keeps the same permission and operation name. Chat receives the original contract. The dispatcher binds the normalized intent to the same receipt format, including integer quantities from earlier receipts.
@@ -67,7 +73,7 @@ flowchart TB
 | PsurApi's `src/psurapi/mcp/server.py`, `lifespan.py` and `tests/api/test_mcp.py` register domain tools explicitly, run two stateless profiles and test both discovery and direct invocation. Its README places both behind Tailscale. | Copy the profile split, shared runtime and wire tests. Require an explicit permission on every operation. Describe possible side effects separately in MCP hints. A network boundary alone cannot distinguish readers from writers. |
 | PsurApi's paging, timing and SQLite outcome store keep results bounded and make retries easier to reason about. Its server also installs a subscription handler through a private FastMCP member. | Keep result budgets, timing and durable mutation receipts. Reserve keys before executing. Use the official SDK's public hooks. Defer snapshots, export jobs and saved queries until an inventory workflow needs them. |
 | Companion's retired router served REST discovery, individual POSTs and health under `/api/mcp/v1`. It depends on chat enablement and in legacy mode accepts a Homebox token in the body. | Retire this API with a documented breaking change. A real MCP host speaks JSON-RPC to one URL per profile. Credentials stay outside tool arguments. |
-| [The tool module](../src/homebox_companion/mcp/tools.py) has 14 reads, 8 writes and 3 deletes. The retired executor mixed function schemas, permission classification, display lookups and a placeholder token for an already-bound gateway. | Replace the registry and executor. Retain tested inventory logic. Move approval display and chat phrasing into chat. Drop token-shaped handler signatures. |
+| The retired Python registry had 14 reads, 8 writes and 3 deletes. The retired executor mixed function schemas, permission classification, display lookups and a placeholder token for an already-bound gateway. | Replace the registry and executor. Retain tested inventory logic. Move approval display and chat phrasing into chat. Drop token-shaped handler signatures. |
 | [The approval service](../src/homebox_companion/chat/approvals.py) validates edits before claiming and checks identity and group. [The chat prompt](../src/homebox_companion/chat/llm_client.py) assumes writes return approval badges. | Preserve chat's safety properties and SSE experience. External tool descriptions contain inventory semantics only. |
 
 ## Tool registration and exposure
@@ -194,7 +200,7 @@ The external variants of `list_items`, `list_locations` and `get_inventory_stati
 
 ### Existing tool review
 
-Evaluate the 25 current [tool definitions](../src/homebox_companion/mcp/tools.py) against user workflows before switching the adapters. The table accounts for the existing tools. `list_attachments` and `delete_attachment` are additions.
+This migration table covers the original 25 Python tools. See the [shared catalog](../src/homebox_companion/tooling/) for active registrations. `list_attachments` and `delete_attachment` are additions.
 
 | Existing tools | Migration decision |
 | --- | --- |
