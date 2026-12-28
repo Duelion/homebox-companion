@@ -101,7 +101,7 @@ export class SubmissionService {
 		itemId: string,
 		confirmedItem: ConfirmedItem,
 		signal?: AbortSignal
-	): Promise<{ primaryFailed: boolean; additionalFailed: boolean; rejected?: boolean }> {
+	): Promise<{ primaryFailed: boolean; additionalFailed: boolean }> {
 		let additionalFailed = false;
 		const data = confirmedItem.customThumbnail || confirmedItem.compressedDataUrl;
 		try {
@@ -120,7 +120,6 @@ export class SubmissionService {
 			return {
 				primaryFailed: true,
 				additionalFailed: false,
-				rejected: error instanceof ApiError && [400, 413, 415, 422].includes(error.status),
 			};
 		}
 
@@ -239,7 +238,7 @@ export class SubmissionService {
 					this.itemStatuses = { ...this.itemStatuses, [index]: 'failed' };
 					return { status: 'failed', error: errorMsg };
 				}
-				// Creation succeeded, but a later update or cleanup failed. Never
+				// Creation succeeded, but details are incomplete. Never
 				// upload/delete/recreate this item as if the initial POST had failed.
 				this.itemStatuses = { ...this.itemStatuses, [index]: 'partial_success' };
 				return {
@@ -249,76 +248,40 @@ export class SubmissionService {
 				};
 			}
 
-			if (response.created.length > 0) {
-				const createdItem = response.created[0];
+			const createdItem = response.created[0];
+			if (!createdItem?.id) return this.unknown(index, confirmedItem.name);
+			this.createdItemIds.set(index, createdItem.id);
 
-				if (createdItem?.id) {
-					this.createdItemIds.set(index, createdItem.id);
-					this.lastErrors = [
-						...this.lastErrors,
-						confirmedItem.name + ': Submission interrupted. Check details and photos in Homebox.',
-					];
-					this.itemStatuses = { ...this.itemStatuses, [index]: 'partial_success' };
-					await this.checkpoint();
-					signal?.throwIfAborted();
-					const uploadResult = await this.uploadAttachments(createdItem.id, confirmedItem, signal);
+			this.itemStatuses = { ...this.itemStatuses, [index]: 'partial_success' };
+			await this.checkpoint();
+			signal?.throwIfAborted();
+			const uploadResult = await this.uploadAttachments(createdItem.id, confirmedItem, signal);
 
-					// If primary image failed, delete the created item and mark as failed
-					if (uploadResult.primaryFailed && uploadResult.rejected) {
-						log.warn(`Primary image upload failed, deleting item ${createdItem.id}`);
-						try {
-							await itemsApi.delete(createdItem.id, signal);
-							log.info(`Deleted item ${createdItem.id} after image upload failure`);
-						} catch (deleteError) {
-							log.error(
-								`Failed to cleanup item ${createdItem.id} after upload failure`,
-								deleteError
-							);
-							this.itemStatuses = { ...this.itemStatuses, [index]: 'partial_success' };
-							return {
-								status: 'partial_success',
-								createdId: createdItem.id,
-								error:
-									'Image upload failed and item deletion could not be confirmed. Review this item in Homebox before creating it again.',
-							};
-						}
-						this.itemStatuses = { ...this.itemStatuses, [index]: 'failed' };
-						return {
-							status: 'failed',
-							error: `Failed to upload image for '${confirmedItem.name}'`,
-						};
-					}
-
-					const warnings: string[] = [];
-					if (uploadResult.primaryFailed)
-						warnings.push(
-							'Primary photo upload could not be confirmed. Check the item in Homebox.'
-						);
-					if (uploadResult.additionalFailed)
-						warnings.push('Some additional photos could not be confirmed.');
-					if (confirmedItem.asset_id) {
-						try {
-							await itemsApi.update(createdItem.id, { assetId: confirmedItem.asset_id }, signal);
-						} catch (error) {
-							if (signal?.aborted) throw error;
-							warnings.push(`Asset ID '${confirmedItem.asset_id}' could not be confirmed.`);
-						}
-					}
-					if (warnings.length) {
-						this.itemStatuses = { ...this.itemStatuses, [index]: 'partial_success' };
-						return {
-							status: 'partial_success',
-							createdId: createdItem.id,
-							error: warnings.join(' '),
-						};
-					}
-					// All uploads succeeded
-					const status: ItemSubmissionStatus = 'success';
-					this.itemStatuses = { ...this.itemStatuses, [index]: status };
-					return { status, createdId: createdItem.id };
+			const warnings: string[] = [];
+			if (uploadResult.primaryFailed)
+				warnings.push('Primary photo upload could not be confirmed. Check the photos in Homebox.');
+			if (uploadResult.additionalFailed)
+				warnings.push('Some additional photos could not be confirmed.');
+			if (confirmedItem.asset_id) {
+				try {
+					await itemsApi.update(createdItem.id, { assetId: confirmedItem.asset_id }, signal);
+				} catch (error) {
+					if (signal?.aborted) throw error;
+					warnings.push(`Asset ID '${confirmedItem.asset_id}' could not be confirmed.`);
 				}
 			}
-			return this.unknown(index, confirmedItem.name);
+			if (warnings.length) {
+				this.itemStatuses = { ...this.itemStatuses, [index]: 'partial_success' };
+				return {
+					status: 'partial_success',
+					createdId: createdItem.id,
+					error: warnings.join(' '),
+				};
+			}
+			// All uploads succeeded
+			const status: ItemSubmissionStatus = 'success';
+			this.itemStatuses = { ...this.itemStatuses, [index]: status };
+			return { status, createdId: createdItem.id };
 		} catch (error) {
 			if (error instanceof Error && error.name === 'AbortError') {
 				throw error;

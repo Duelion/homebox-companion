@@ -24,8 +24,10 @@ services own their respective state and operations; for example,
 and confirmed items.
 
 `ScanWorkflow` persists workflow state to IndexedDB through `ScanPersistence`.
-Ordinary state changes schedule a debounced save; transient phases such as
-analysis and submission are skipped. Critical transitions use explicit
+Ordinary state changes schedule a debounced save. Analysis and submission
+skip automatic saves. Submission explicitly saves a row key before
+each create and its Homebox ID before photo uploads. After a reload, interrupted
+creates require a receipt check and untouched rows can be retried. Critical transitions use explicit
 awaited persistence where needed because the `beforeunload` flush is best
 effort. Saves snapshot image metadata and item fields together before asynchronous
 conversion; superseded saves cannot overwrite a newer revision. During recovery,

@@ -25,7 +25,7 @@ async function openSummary(
 		rejectedItems?: string[];
 		expireOnItem?: string;
 		incompleteItem?: string;
-		failedUploadCleanup?: boolean;
+		failedUpload?: boolean;
 		lostResponse?: boolean;
 		operations?: string[];
 	} = {}
@@ -73,12 +73,7 @@ async function openSummary(
 		return json(createdItem(`created-${submissions.length}`, name));
 	});
 	api.on('POST', /^\/api\/items\/[^/]+\/attachments$/, () =>
-		options.failedUploadCleanup ? json({ detail: 'Upload failed' }, 400) : json({})
-	);
-	api.on('DELETE', /^\/api\/items\/[^/]+$/, () =>
-		options.failedUploadCleanup
-			? json({ detail: 'Cleanup failed' }, 400)
-			: json({ message: 'deleted' })
+		options.failedUpload ? json({ detail: 'Upload failed' }, 400) : json({})
 	);
 	await selectLocation(page);
 	await uploadPhoto(page);
@@ -167,19 +162,16 @@ for (const reload of [false, true]) {
 	});
 }
 
-test('failed primary-photo cleanup is an incomplete item, not a retryable create', async ({
-	page,
-}) => {
+test('failed primary photo keeps the created item available in Homebox', async ({ page }) => {
 	const submissions: Submission[] = [];
 	const operations: string[] = [];
-	await openSummary(page, ['Created lamp'], submissions, { failedUploadCleanup: true, operations });
+	await openSummary(page, ['Created lamp'], submissions, { failedUpload: true, operations });
 	await expect(page.getByRole('heading', { name: 'Items need attention' })).toBeVisible();
-	await expect(
-		page.getByText(/Image upload failed and item deletion could not be confirmed/)
-	).toBeVisible();
-	expect(operations.filter((op) => op.startsWith('DELETE'))).toEqual([
-		'DELETE /api/items/created-1',
-	]);
+	await expect(page.getByText(/Primary photo upload could not be confirmed/)).toBeVisible();
+	expect(operations.filter((op) => op.startsWith('DELETE'))).toEqual([]);
+	expect(operations.filter((op) => op.includes('/attachments'))).toHaveLength(1);
+	await page.getByRole('button', { name: 'See Items' }).click();
+	await expect(page.getByTitle('Open in Homebox')).toHaveAttribute('href', /item\/created-1$/);
 	expect(submissions).toEqual([{ name: 'Created lamp' }]);
 });
 

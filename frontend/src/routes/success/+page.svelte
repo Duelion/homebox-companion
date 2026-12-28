@@ -110,8 +110,8 @@
 			role="status"
 		>
 			<p>
-				Some items were created with incomplete details or attachments. Review and finish them in
-				Homebox; they will not be created again by Retry Failed Items.
+				Choose <strong>See Items</strong> and open the saved record in Homebox to finish missing details
+				or photos. You can leave the other items as they are.
 			</p>
 			{#if submissionErrors.length > 0}
 				<ul class="mt-2 list-inside list-disc space-y-2">

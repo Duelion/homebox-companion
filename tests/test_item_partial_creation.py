@@ -85,28 +85,14 @@ async def test_post_create_auth_failure_returns_created_id_and_stops_batch(gatew
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("cleanup_error", [RuntimeError("Unavailable"), HomeboxAuthError("Expired")])
-async def test_failed_cleanup_returns_known_id_as_incomplete(gateway, cleanup_error):
-    gateway.update_item.side_effect = RuntimeError("Update failed")
-    gateway.delete_item.side_effect = cleanup_error
-
+@pytest.mark.parametrize("failure", [RuntimeError("Unavailable"), TimeoutError()])
+async def test_failed_enrichment_preserves_the_item(gateway, failure):
+    gateway.update_item.side_effect = failure
     response = await submit(gateway, [{"name": "Lamp", "manufacturer": "Example"}])
-
     assert response.status_code == 207
     assert response.json()["created"][0]["id"] == "created-id"
-    assert response.json()["errors"]
-    gateway.delete_item.assert_awaited_once_with("created-id")
-
-
-@pytest.mark.asyncio
-async def test_confirmed_cleanup_leaves_failure_safe_to_retry(gateway):
-    gateway.update_item.side_effect = RuntimeError("Update failed")
-
-    response = await submit(gateway, [{"name": "Lamp", "manufacturer": "Example"}])
-
-    assert response.status_code == 207
-    assert response.json()["created"] == []
-    gateway.delete_item.assert_awaited_once_with("created-id")
+    assert "Check its details" in response.json()["errors"][0]
+    gateway.delete_item.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -225,17 +211,23 @@ async def test_attachment_preparation_precedes_collection_lock(gateway, monkeypa
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("lost", [False, True])
-async def test_scan_receipt_replay_is_bound_to_collection_and_row(gateway, lost):
+@pytest.mark.parametrize("status", ["completed", "outcome_unknown", "created_incomplete"])
+async def test_scan_receipt_replay_is_bound_to_collection_and_row(gateway, status):
     from uuid import uuid4
 
     gateway.access.identity_scope = "alice"
     gateway.list_tags.return_value = []
-    if lost:
+    if status == "outcome_unknown":
         gateway.create_item.side_effect = TimeoutError()
+    if status == "created_incomplete":
+        gateway.update_item.side_effect = TimeoutError()
     app = create_app(Settings(disable_update_check=True))
     app.dependency_overrides[get_verified_gateway] = lambda: gateway
-    payload = {"submission_id": str(uuid4()), "items": [{"name": "Lamp"}], "location_id": "location"}
+    payload = {
+        "submission_id": str(uuid4()),
+        "items": [{"name": "Lamp", "manufacturer": "Acme"}],
+        "location_id": "location",
+    }
     receipts = app.state.receipts
     try:
         async with httpx.AsyncClient(
@@ -245,7 +237,9 @@ async def test_scan_receipt_replay_is_bound_to_collection_and_row(gateway, lost)
             assert missing.json()["status"] == "outcome_unknown"
             gateway.create_item.assert_not_awaited()
             first = await client.post("/api/items", json=payload)
-            assert first.json()["status"] == ("outcome_unknown" if lost else "completed")
+            assert first.json()["status"] == status
+            if status != "outcome_unknown":
+                assert first.json()["created"][0]["id"] == "created-id"
             receipts.close()
             receipts.recover()
             for lookup in (True, False):
@@ -256,6 +250,9 @@ async def test_scan_receipt_replay_is_bound_to_collection_and_row(gateway, lost)
             gateway.access.group_id = "other"
             assert (await client.post("/api/items", json=payload)).status_code == 409
             gateway.create_item.assert_awaited_once()
+            gateway.delete_item.assert_not_awaited()
+            if status != "outcome_unknown":
+                gateway.update_item.assert_awaited_once()
     finally:
         receipts.close()
 
