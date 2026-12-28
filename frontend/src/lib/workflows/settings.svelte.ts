@@ -552,12 +552,14 @@ class SettingsService {
 	// =========================================================================
 
 	async checkForUpdates(): Promise<void> {
+		const generation = this.generation;
 		this.isLoading.updateCheck = true;
 		this.errors.updateCheck = null;
 		this.updateCheckDone = false;
 
 		try {
 			const versionResult = await getVersion(true);
+			if (generation !== this.generation) return;
 
 			if (!versionResult.latest_version) {
 				this.errors.updateCheck = 'Unable to check for updates. Please try again.';
@@ -574,10 +576,11 @@ class SettingsService {
 				}, 5000);
 			}
 		} catch (error) {
+			if (generation !== this.generation) return;
 			log.error('Failed to check for updates:', error);
 			this.errors.updateCheck = getErrorMessage(error, 'Failed to check for updates');
 		} finally {
-			this.isLoading.updateCheck = false;
+			if (generation === this.generation) this.isLoading.updateCheck = false;
 		}
 	}
 

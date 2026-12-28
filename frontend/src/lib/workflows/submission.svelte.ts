@@ -54,6 +54,12 @@ export class SubmissionService {
 	itemStatuses = $state<Record<number, ItemSubmissionStatus>>({});
 
 	/** Result of last successful submission (for success page) */
+	private resultUrls: string[] = [];
+	private clearResult() {
+		for (const url of this.resultUrls) URL.revokeObjectURL(url);
+		this.resultUrls = [];
+		this.lastResult = null;
+	}
 	lastResult = $state<SubmissionResult | null>(null);
 
 	/** Error messages from the last submission attempt */
@@ -488,6 +494,7 @@ export class SubmissionService {
 	 * @param locationId - ID of the target location
 	 */
 	saveResult(items: ConfirmedItem[], locationName: string | null, locationId: string | null): void {
+		this.clearResult();
 		// Count successful items
 		const successfulIndices = Object.entries(this.itemStatuses)
 			.filter(([_, status]) => status === 'success' || status === 'partial_success')
@@ -524,10 +531,11 @@ export class SubmissionService {
 			if (createdId && items[index]) {
 				const item = items[index];
 				// Use custom thumbnail, compressed image, or create object URL from original file
-				const thumbnail =
-					item.customThumbnail ||
-					item.compressedDataUrl ||
-					(item.originalFile ? URL.createObjectURL(item.originalFile) : undefined);
+				let thumbnail = item.customThumbnail || item.compressedDataUrl;
+				if (!thumbnail && item.originalFile) {
+					thumbnail = URL.createObjectURL(item.originalFile);
+					this.resultUrls.push(thumbnail);
+				}
 				createdItems.push({
 					id: createdId,
 					name: item.name,
@@ -589,7 +597,7 @@ export class SubmissionService {
 		this.progress = null;
 		this.itemStatuses = {};
 		this.submissionIds = {};
-		this.lastResult = null;
+		this.clearResult();
 		this.lastErrors = [];
 		this.createdItemIds.clear();
 	}

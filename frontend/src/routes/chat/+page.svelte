@@ -108,44 +108,57 @@
 		}
 	});
 
-	onMount(async () => {
-		log.info('Chat page mounted');
+	onMount(() => {
+		let disposed = false;
+		void initialize();
+		return () => {
+			disposed = true;
+		};
+		async function initialize() {
+			log.info('Chat page mounted');
 
-		// Wait for auth initialization to complete to avoid race conditions
-		// where we check isAuthenticated before initializeAuth clears expired tokens
-		await getInitPromise();
+			// Wait for auth initialization to complete to avoid race conditions
+			// where we check isAuthenticated before initializeAuth clears expired tokens
+			await getInitPromise();
+			if (disposed) return;
 
-		// Redirect if not authenticated
-		if (!authStore.isAuthenticated) {
-			goto(resolve('/'));
-			return;
-		}
+			// Redirect if not authenticated
+			if (!authStore.isAuthenticated) {
+				goto(resolve('/'));
+				return;
+			}
 
-		// Ensure demo mode state is initialized before checking it
-		// (guards against race condition where this page mounts before layout's config fetch completes)
-		try {
-			const config = await getConfig();
-			setDemoMode(config.is_demo_mode, config.demo_mode_explicit);
-		} catch (error) {
-			log.debug('Failed to fetch config:', error);
-		}
+			// Ensure demo mode state is initialized before checking it
+			// (guards against race condition where this page mounts before layout's config fetch completes)
+			try {
+				const config = await getConfig();
+				if (disposed) return;
+				setDemoMode(config.is_demo_mode, config.demo_mode_explicit);
+			} catch (error) {
+				if (disposed) return;
+				log.debug('Failed to fetch config:', error);
+			}
 
-		// Check if in explicit demo mode (HBC_DEMO_MODE env var) - chat is disabled
-		isDemoMode = getIsDemoModeExplicit();
-		if (isDemoMode) {
-			isEnabled = false;
-			log.debug('Chat disabled: explicit demo mode (HBC_DEMO_MODE=true)');
-			return;
-		}
+			// Check if in explicit demo mode (HBC_DEMO_MODE env var) - chat is disabled
+			isDemoMode = getIsDemoModeExplicit();
+			if (isDemoMode) {
+				isEnabled = false;
+				log.debug('Chat disabled: explicit demo mode (HBC_DEMO_MODE=true)');
+				return;
+			}
 
-		isEnabled = await chatStore.checkEnabled();
-		log.debug(`Chat enabled: ${isEnabled}`);
-		if (isEnabled) {
-			// Validate session state with backend - clears local messages if backend was reset
-			await chatStore.validateSession();
+			const enabled = await chatStore.checkEnabled();
+			if (disposed) return;
+			isEnabled = enabled;
+			log.debug(`Chat enabled: ${isEnabled}`);
+			if (isEnabled) {
+				// Validate session state with backend - clears local messages if backend was reset
+				await chatStore.validateSession();
+				if (disposed) return;
 
-			await chatStore.refreshPendingApprovals();
-			log.debug(`Pending approvals: ${chatStore.pendingApprovals.length}`);
+				await chatStore.refreshPendingApprovals();
+				log.debug(`Pending approvals: ${chatStore.pendingApprovals.length}`);
+			}
 		}
 	});
 

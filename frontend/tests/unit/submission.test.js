@@ -119,3 +119,21 @@ test('the persisted review identity is reused on first submission and rotated af
 	assert.deepEqual(keys.slice(0, 2), [row.reviewId, row.reviewId]);
 	assert.notEqual(keys[2], row.reviewId);
 });
+
+test('result thumbnails stay available until replacement or reset', async (t) => {
+	const revoked = [];
+	t.mock.method(URL, 'revokeObjectURL', (url) => revoked.push(url));
+	t.mock.method(URL, 'createObjectURL', () => 'blob:thumbnail');
+	const scan = await service({
+		create: () => ({ created: [{ id: 'lamp' }] }),
+		uploadAttachment: () => ({}),
+	});
+	const items = [{ ...item, originalFile: new File(['photo'], 'test.jpg') }];
+	await scan.submitAll(items, 'room', null);
+	scan.saveResult(items, 'Storage', 'room');
+	assert.deepEqual(revoked, []);
+	scan.saveResult(items, 'Storage', 'room');
+	assert.deepEqual(revoked, ['blob:thumbnail']);
+	scan.reset();
+	assert.deepEqual(revoked, ['blob:thumbnail', 'blob:thumbnail']);
+});

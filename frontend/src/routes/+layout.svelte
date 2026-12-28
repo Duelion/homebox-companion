@@ -19,7 +19,7 @@
 
 	import { initializeApp, retryConnection } from '#lib/services/bootstrap';
 	import Button from '#lib/components/Button.svelte';
-	import { onMount, onDestroy } from 'svelte';
+	import { onMount } from 'svelte';
 	import { browser } from '$app/env';
 	import { afterNavigate, onNavigate } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -93,8 +93,16 @@
 	});
 
 	// Fetch version on mount and register event listeners
-	onMount(async () => {
-		if (browser) {
+	onMount(() => {
+		let disposed = false;
+		void initialize();
+		return () => {
+			disposed = true;
+			window.removeEventListener('online', handleOnline);
+			window.removeEventListener('offline', handleOffline);
+			document.documentElement.classList.remove('vt-enabled');
+		};
+		async function initialize() {
 			// Disable per-page "animate-in" when View Transitions are supported
 			// (prevents double-animations on modern browsers; falls back cleanly elsewhere)
 			if ('startViewTransition' in document) {
@@ -102,6 +110,7 @@
 			}
 
 			await initializeApp();
+			if (disposed) return;
 
 			// Check online status and register listeners
 			uiStore.setOnline(navigator.onLine);
@@ -111,21 +120,14 @@
 			// Fetch app version and check for updates
 			try {
 				const versionInfo = await getVersion();
+				if (disposed) return;
 				uiStore.setAppVersion(versionInfo.version);
 				if (versionInfo.update_available && versionInfo.latest_version) {
 					uiStore.setLatestVersion(versionInfo.latest_version);
 				}
 			} catch {
-				uiStore.setAppVersion('unknown');
+				if (!disposed) uiStore.setAppVersion('unknown');
 			}
-		}
-	});
-
-	// Cleanup window event listeners on destroy
-	onDestroy(() => {
-		if (browser) {
-			window.removeEventListener('online', handleOnline);
-			window.removeEventListener('offline', handleOffline);
 		}
 	});
 </script>
