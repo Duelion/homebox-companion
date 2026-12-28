@@ -154,7 +154,7 @@ export async function hasRecoverableSession(scope = captureSessionScope()): Prom
 		// Check TTL expiration
 		if (isSessionExpired(session)) {
 			log.info('Session expired (TTL), clearing');
-			await clear(scope);
+			await clear(scope, session);
 			return false;
 		}
 
@@ -228,14 +228,14 @@ export async function load(scope = captureSessionScope()): Promise<StoredSession
 		if (isSessionExpired(session)) {
 			const ageDays = Math.floor((Date.now() - session.createdAt) / (1000 * 60 * 60 * 24));
 			log.info(`Session expired (${ageDays} days old), clearing`);
-			await clear(scope);
+			await clear(scope, session);
 			return null;
 		}
 
 		// Basic validation
 		if (!session.id || typeof session.status !== 'string') {
 			log.warn('Session data appears corrupted, clearing');
-			await clear(scope);
+			await clear(scope, session);
 			return null;
 		}
 
@@ -243,23 +243,19 @@ export async function load(scope = captureSessionScope()): Promise<StoredSession
 		return session;
 	} catch (error) {
 		log.error('Error loading session:', error);
-		// Clear corrupted data
-		try {
-			await clear(scope);
-		} catch (clearError) {
-			log.warn('Failed to clear corrupted session during recovery:', clearError);
-		}
+		// A failed read is not evidence that a stored draft is corrupt.
 		return null;
 	}
 }
 
 /**
  * Save the current session state.
- * Overwrites the existing session for the supplied identity and collection.
+ * Compare and replace in a single transaction so a stale tab cannot reopen a completed scan.
  */
 export async function save(
 	session: StoredSession,
-	scope = captureSessionScope()
+	scope: SessionScope,
+	expected: number | null
 ): Promise<boolean> {
 	if (!browser) {
 		return false;
@@ -273,10 +269,23 @@ export async function save(
 		const db = await getDb();
 		const key = sessionKey(scope);
 
-		// Update the updatedAt timestamp
-		session.updatedAt = Date.now();
-
-		await db.put(STORE_NAME, session, key);
+		const tx = db.transaction(STORE_NAME, 'readwrite');
+		const current: StoredSession | undefined = await tx.store.get(key);
+		if (
+			expected === null
+				? current &&
+					!isSessionExpired(current) &&
+					(current.images?.length ||
+						current.detectedItems?.length ||
+						current.confirmedItems?.length)
+				: current?.id !== session.id || current.updatedAt !== expected
+		) {
+			await tx.done;
+			return false;
+		}
+		session.updatedAt = Math.max(Date.now(), (expected ?? 0) + 1);
+		await tx.store.put(session, key);
+		await tx.done;
 		log.debug(`Saved session: status=${session.status}, images=${session.images?.length ?? 0}`);
 		return true;
 	} catch (error) {
@@ -290,13 +299,21 @@ export async function save(
  * Clear the stored session.
  * Called on successful submission, logout, "start fresh", etc.
  */
-export async function clear(scope = captureSessionScope()): Promise<void> {
+export async function clear(
+	scope = captureSessionScope(),
+	expected?: Pick<StoredSession, 'id' | 'updatedAt'>
+): Promise<void> {
 	if (!browser) return;
 	if (!scope) return;
 
 	try {
 		const db = await getDb();
-		await db.delete(STORE_NAME, sessionKey(scope));
+		const tx = db.transaction(STORE_NAME, 'readwrite');
+		const key = sessionKey(scope);
+		const current: StoredSession | undefined = await tx.store.get(key);
+		if (!expected || (current?.id === expected.id && current.updatedAt === expected.updatedAt))
+			await tx.store.delete(key);
+		await tx.done;
 		log.info('Session cleared');
 	} catch (error) {
 		log.warn('Error clearing session:', error);

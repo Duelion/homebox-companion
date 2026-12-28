@@ -102,3 +102,20 @@ test('a failed preflight save prevents a create without a recovery key', async (
 	assert.match(result.errors[0], /browser storage/);
 	assert.equal(posts, 0);
 });
+
+test('the persisted review identity is reused on first submission and rotated after rejection', async () => {
+	const keys = [];
+	const row = { ...item, reviewId: crypto.randomUUID() };
+	const api = {
+		create(body) {
+			keys.push(body.submission_id);
+			return { created: [], errors: ['Rejected'] };
+		},
+	};
+	const scan = await service(api);
+	await scan.submitAll([row], 'room', null);
+	await (await service(api)).submitAll([row], 'room', null);
+	await scan.retryFailed([row], 'room', null);
+	assert.deepEqual(keys.slice(0, 2), [row.reviewId, row.reviewId]);
+	assert.notEqual(keys[2], row.reviewId);
+});

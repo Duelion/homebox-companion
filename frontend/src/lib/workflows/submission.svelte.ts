@@ -174,14 +174,19 @@ export class SubmissionService {
 		const validationError = itemValidationError(confirmedItem);
 		if (validationError) return { status: 'failed', error: validationError };
 		if (!lookup) {
-			this.submissionIds[index] = createUuidV4();
+			// The review identity is already persisted and shared by recovered tabs.
+			this.submissionIds[index] =
+				this.itemStatuses[index] === 'failed' && this.submissionIds[index]
+					? createUuidV4()
+					: (confirmedItem.reviewId ?? createUuidV4());
 			this.itemStatuses = { ...this.itemStatuses, [index]: 'creating' };
 			if (!(await this.checkpoint())) {
 				signal?.throwIfAborted();
 				this.itemStatuses = { ...this.itemStatuses, [index]: 'failed' };
 				return {
 					status: 'failed',
-					error: 'Unable to save the scan draft. Free browser storage and retry.',
+					error:
+						'Unable to save the scan draft. Check for a newer scan in another tab or free browser storage before retrying.',
 				};
 			}
 			signal?.throwIfAborted();

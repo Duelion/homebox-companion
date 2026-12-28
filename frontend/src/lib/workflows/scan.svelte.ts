@@ -90,6 +90,7 @@ class ScanWorkflow {
 
 	/** Flag to skip the initial effect run (avoids persist on construction) */
 	private _isFirstEffectRun = true;
+	private restoringDraft = false;
 	private contextGeneration = 0;
 	/** Changes synchronously whenever an analysis is started or invalidated. */
 	private _analysisAttemptId = 0;
@@ -159,7 +160,8 @@ class ScanWorkflow {
 				void isEditingFailedItem;
 
 				// Skip the very first effect run (avoids persisting on construction)
-				if (this._isFirstEffectRun) {
+				if (this._isFirstEffectRun || this.restoringDraft) {
+					this.restoringDraft = false;
 					this._isFirstEffectRun = false;
 					return;
 				}
@@ -1049,6 +1051,8 @@ class ScanWorkflow {
 
 			log.info(`Recovering session: status=${session.status}, images=${session.images.length}`);
 
+			// Loading a draft must not invalidate the version still open in another tab.
+			this.restoringDraft = true;
 			// Restore location state
 			this._locationId = session.locationId;
 			this._locationName = session.locationName;
@@ -1097,8 +1101,7 @@ class ScanWorkflow {
 			return true;
 		} catch (error) {
 			log.error('Session recovery failed', error);
-			// Clear corrupted session
-			if (generation === this.contextGeneration) await this.persistence.clear(scope);
+			this.restoringDraft = false;
 			return false;
 		}
 	}
@@ -1155,8 +1158,8 @@ class ScanWorkflow {
 		this._parentItemId = null;
 		this._parentItemName = null;
 		this._error = null;
+		if (clearPersisted && scope) void this.persistence.clear(scope, true);
 		this.persistence.resetMetadata();
-		if (clearPersisted && scope) void this.persistence.clear(scope);
 	}
 
 	/** Drop in-memory work when changing collection while preserving the old scoped draft. */

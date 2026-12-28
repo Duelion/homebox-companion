@@ -38,6 +38,7 @@ type RecoveredScan = ScanDraft & Pick<StoredSession, 'id' | 'createdAt' | 'updat
 export class ScanPersistence {
 	private createdAt: number | null = null;
 	private sessionId: string | null = null;
+	private updatedAt: number | null = null;
 	private metadataScope: string | null = null;
 	private revision = 0;
 	private writeQueue: Promise<void> = Promise.resolve();
@@ -45,6 +46,7 @@ export class ScanPersistence {
 	resetMetadata(): void {
 		this.createdAt = null;
 		this.sessionId = null;
+		this.updatedAt = null;
 		this.metadataScope = null;
 		this.revision++;
 	}
@@ -102,6 +104,7 @@ export class ScanPersistence {
 				if (this.metadataScope !== scopeKey) {
 					this.createdAt = null;
 					this.sessionId = null;
+					this.updatedAt = null;
 					this.metadataScope = scopeKey;
 				}
 				const now = Date.now();
@@ -114,7 +117,8 @@ export class ScanPersistence {
 					updatedAt: now,
 					images,
 				};
-				saved = await storage.save(session, scope);
+				saved = await storage.save(session, scope, this.updatedAt);
+				if (saved && this.sessionId === session.id) this.updatedAt = session.updatedAt;
 			});
 			this.writeQueue = write.catch(() => {});
 			await write;
@@ -174,6 +178,7 @@ export class ScanPersistence {
 			this.metadataScope = JSON.stringify(scope);
 			this.createdAt = session.createdAt;
 			this.sessionId = session.id;
+			this.updatedAt = session.updatedAt;
 			recovered = true;
 			return { ...session, images, detectedItems, confirmedItems, activeReviewDraft };
 		} finally {
@@ -187,9 +192,14 @@ export class ScanPersistence {
 	getRecoverySummary(): Promise<storage.SessionSummary | null> {
 		return storage.getSessionSummary();
 	}
-	clear(scope: storage.SessionScope): Promise<void> {
+	clear(scope: storage.SessionScope, ownedOnly = false): Promise<void> {
 		this.revision++;
-		const clear = this.writeQueue.then(() => storage.clear(scope));
+		const expected =
+			this.sessionId && this.updatedAt !== null
+				? { id: this.sessionId, updatedAt: this.updatedAt }
+				: undefined;
+		if (ownedOnly && !expected) return Promise.resolve();
+		const clear = this.writeQueue.then(() => storage.clear(scope, expected));
 		this.writeQueue = clear.catch(() => {});
 		return clear;
 	}

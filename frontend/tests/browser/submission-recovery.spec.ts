@@ -314,3 +314,34 @@ test('a lost reply can be checked after reload without repeating creation or upl
 	expect(submissions).toEqual([{ name: 'Lamp' }]);
 	expect(operations.filter((op) => op.includes('/attachments'))).toEqual([]);
 });
+
+test('a stale second tab cannot submit or restore a completed draft', async ({
+	page,
+	api,
+	context,
+}) => {
+	const posts: string[] = [];
+	api.on('POST', '/api/tools/vision/detect', () => json(detectedItems(['Lamp'])));
+	api.on('POST', '/api/items', (r) => {
+		posts.push(r.postDataJSON().submission_id);
+		return json(createdItem('lamp', 'Lamp'));
+	});
+	api.on('POST', '/api/items/lamp/attachments', () => json({}));
+	await selectLocation(page);
+	await uploadPhoto(page);
+	await analyzePhotos(page);
+	await confirmItems(page, 1);
+	const second = await context.newPage();
+	await second.goto('/location');
+	await second.getByRole('button', { name: 'Resume Session' }).click();
+	await expect(second).toHaveURL(/summary$/);
+	await submitItems(second);
+	await expect(second).toHaveURL(/success$/);
+	await submitItems(page);
+	await expect(page.getByText(/newer scan in another tab/)).toBeVisible();
+	expect(posts).toHaveLength(1);
+	await second.close();
+	await page.goto('/location');
+	await expect(page.getByRole('button', { name: /Storage/ })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Resume Session' })).toHaveCount(0);
+});
