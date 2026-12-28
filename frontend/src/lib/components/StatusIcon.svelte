@@ -10,7 +10,14 @@
 	import X from '@lucide/svelte/icons/x';
 
 	type Status =
-		'pending' | 'processing' | 'creating' | 'analyzing' | 'success' | 'partial_success' | 'failed';
+		| 'pending'
+		| 'processing'
+		| 'creating'
+		| 'unknown'
+		| 'analyzing'
+		| 'success'
+		| 'partial_success'
+		| 'failed';
 
 	interface Props {
 		status: Status;
@@ -25,7 +32,7 @@
 		status === 'processing' || status === 'creating' || status === 'analyzing'
 	);
 	let isSuccess = $derived(status === 'success');
-	let isWarning = $derived(status === 'partial_success');
+	let isWarning = $derived(status === 'partial_success' || status === 'unknown');
 	let isFailed = $derived(status === 'failed');
 	let isPending = $derived(status === 'pending');
 

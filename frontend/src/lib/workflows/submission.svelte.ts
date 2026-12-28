@@ -13,7 +13,7 @@ import { itemValidationError } from '#lib/utils/itemValidation';
 import { normalizeAssetId } from '#lib/utils/assetId';
 import { items as itemsApi } from '#lib/api/index';
 import { ApiError } from '#lib/api/client';
-import { withRetry } from '#lib/utils/retry';
+
 import { workflowLogger as log } from '#lib/utils/logger';
 import { hasToken } from '#lib/utils/token';
 import type {
@@ -97,74 +97,30 @@ export class SubmissionService {
 		itemId: string,
 		confirmedItem: ConfirmedItem,
 		signal?: AbortSignal
-	): Promise<{ primaryFailed: boolean; additionalFailed: boolean }> {
-		let primaryFailed = false;
+	): Promise<{ primaryFailed: boolean; additionalFailed: boolean; rejected?: boolean }> {
 		let additionalFailed = false;
-
-		// Upload custom thumbnail (replaces original) or compressed/original image as primary
-		if (confirmedItem.customThumbnail) {
-			try {
-				const thumbnailFile = await this.dataUrlToFile(
-					confirmedItem.customThumbnail,
-					`thumbnail_${confirmedItem.name.replace(/\s+/g, '_')}.jpg`
-				);
-				await withRetry(() => itemsApi.uploadAttachment(itemId, thumbnailFile, { signal }), {
-					maxAttempts: 3,
-					onRetry: (attempt) => log.debug(`Retrying thumbnail upload (attempt ${attempt})`),
-				});
-			} catch (error) {
-				if (error instanceof Error && error.name === 'AbortError') {
-					throw error;
-				}
-				log.error(`Failed to upload thumbnail`, error);
-				primaryFailed = true;
-			}
-		} else if (confirmedItem.compressedDataUrl) {
-			// Use compressed image if available (preferred)
-			try {
-				const compressedFile = await this.dataUrlToFile(
-					confirmedItem.compressedDataUrl,
-					`${confirmedItem.name.replace(/\s+/g, '_')}.jpg`
-				);
-				await withRetry(() => itemsApi.uploadAttachment(itemId, compressedFile, { signal }), {
-					maxAttempts: 3,
-					onRetry: (attempt) => log.debug(`Retrying compressed image upload (attempt ${attempt})`),
-				});
-			} catch (error) {
-				if (error instanceof Error && error.name === 'AbortError') {
-					throw error;
-				}
-				log.error(`Failed to upload compressed image`, error);
-				primaryFailed = true;
-			}
-		} else if (confirmedItem.originalFile) {
-			// Fallback to original file if no compressed version available
-			try {
-				await withRetry(
-					() => itemsApi.uploadAttachment(itemId, confirmedItem.originalFile!, { signal }),
-					{
-						maxAttempts: 3,
-						onRetry: (attempt) => log.debug(`Retrying image upload (attempt ${attempt})`),
-					}
-				);
-			} catch (error) {
-				if (error instanceof Error && error.name === 'AbortError') {
-					throw error;
-				}
-				log.error(`Failed to upload image`, error);
-				primaryFailed = true;
-			}
+		const data = confirmedItem.customThumbnail || confirmedItem.compressedDataUrl;
+		try {
+			const primary = data
+				? await this.dataUrlToFile(
+						data,
+						(confirmedItem.customThumbnail ? 'thumbnail_' : '') +
+							confirmedItem.name.replace(/\s+/g, '_') +
+							'.jpg'
+					)
+				: confirmedItem.originalFile;
+			if (primary) await itemsApi.uploadAttachment(itemId, primary, { signal });
+		} catch (error) {
+			if (signal?.aborted) throw error;
+			// A transport failure may have lost the acknowledgement after upload.
+			return {
+				primaryFailed: true,
+				additionalFailed: false,
+				rejected: error instanceof ApiError && [400, 413, 415, 422].includes(error.status),
+			};
 		}
 
-		// If primary image failed, don't bother with additional images
-		// The item will be deleted anyway
-		if (primaryFailed) {
-			return { primaryFailed, additionalFailed: false };
-		}
-
-		// Upload additional images (prefer compressed versions)
 		const additionalToUpload: File[] = [];
-
 		// Use compressed additional images if available
 		if (
 			confirmedItem.compressedAdditionalDataUrls &&
@@ -190,10 +146,7 @@ export class SubmissionService {
 		// Upload all additional images
 		for (const addImage of additionalToUpload) {
 			try {
-				await withRetry(() => itemsApi.uploadAttachment(itemId, addImage, { signal }), {
-					maxAttempts: 3,
-					onRetry: (attempt) => log.debug(`Retrying additional image upload (attempt ${attempt})`),
-				});
+				await itemsApi.uploadAttachment(itemId, addImage, { signal });
 			} catch (error) {
 				if (error instanceof Error && error.name === 'AbortError') {
 					throw error;
@@ -203,7 +156,7 @@ export class SubmissionService {
 			}
 		}
 
-		return { primaryFailed, additionalFailed };
+		return { primaryFailed: false, additionalFailed };
 	}
 
 	/** Submit a single item. Updates itemStatuses. Returns status, optional error, and created ID. */
@@ -269,7 +222,7 @@ export class SubmissionService {
 					const uploadResult = await this.uploadAttachments(createdItem.id, confirmedItem, signal);
 
 					// If primary image failed, delete the created item and mark as failed
-					if (uploadResult.primaryFailed) {
+					if (uploadResult.primaryFailed && uploadResult.rejected) {
 						log.warn(`Primary image upload failed, deleting item ${createdItem.id}`);
 						try {
 							await itemsApi.delete(createdItem.id, signal);
@@ -294,61 +247,36 @@ export class SubmissionService {
 						};
 					}
 
-					// Primary succeeded - check for additional image failures
-					if (uploadResult.additionalFailed) {
-						log.warn(`Additional images failed to upload (item created successfully)`);
-						this.itemStatuses = { ...this.itemStatuses, [index]: 'partial_success' };
-						return {
-							status: 'partial_success',
-							error: `Item created but some additional images failed to upload`,
-							createdId: createdItem.id,
-						};
-					}
-
-					// Set custom asset ID if provided (must be done via update, not create)
-					let assetIdFailed = false;
+					const warnings: string[] = [];
+					if (uploadResult.primaryFailed)
+						warnings.push(
+							'Primary photo upload could not be confirmed. Check the item in Homebox.'
+						);
+					if (uploadResult.additionalFailed)
+						warnings.push('Some additional photos could not be confirmed.');
 					if (confirmedItem.asset_id) {
 						try {
 							await itemsApi.update(createdItem.id, { assetId: confirmedItem.asset_id }, signal);
-							log.debug('Asset ID set');
 						} catch (error) {
-							// Non-fatal: item created successfully, but asset ID assignment failed
-							// Track this failure to report to user
-							log.warn('Failed to set asset ID', error);
-							assetIdFailed = true;
+							if (signal?.aborted) throw error;
+							warnings.push(`Asset ID '${confirmedItem.asset_id}' could not be confirmed.`);
 						}
 					}
-
-					// Determine final status based on all upload/update results
-					if (assetIdFailed) {
-						// Asset ID assignment failed - item created but with issue
-						log.warn(`Asset ID assignment failed, item created without custom ID`);
+					if (warnings.length) {
 						this.itemStatuses = { ...this.itemStatuses, [index]: 'partial_success' };
 						return {
 							status: 'partial_success',
-							error: `Asset ID '${confirmedItem.asset_id}' could not be assigned to '${confirmedItem.name}'`,
 							createdId: createdItem.id,
+							error: warnings.join(' '),
 						};
 					}
-
 					// All uploads succeeded
 					const status: ItemSubmissionStatus = 'success';
 					this.itemStatuses = { ...this.itemStatuses, [index]: status };
 					return { status, createdId: createdItem.id };
 				}
-				// Item created but no ID returned - log warning and treat as partial success
-				log.warn('Item created without an ID');
-				this.itemStatuses = { ...this.itemStatuses, [index]: 'partial_success' };
-				return {
-					status: 'partial_success',
-					error: 'Item created but no ID returned - attachments skipped',
-				};
-			} else {
-				// No created items and no errors - unexpected state
-				log.error('No items created and no error reported');
-				this.itemStatuses = { ...this.itemStatuses, [index]: 'failed' };
-				return { status: 'failed', error: 'Item creation failed - no items returned' };
 			}
+			return this.unknown(index, confirmedItem.name);
 		} catch (error) {
 			if (error instanceof Error && error.name === 'AbortError') {
 				throw error;
@@ -359,8 +287,9 @@ export class SubmissionService {
 				this.itemStatuses = { ...this.itemStatuses, [index]: 'failed' };
 				throw error;
 			}
-			const errorMsg = error instanceof Error ? error.message : 'Unknown error';
-			log.error('Failed to create item', error);
+			if (!(error instanceof ApiError) || error.status >= 500 || error.status === 408)
+				return this.unknown(index, confirmedItem.name);
+			const errorMsg = error.message;
 			this.itemStatuses = { ...this.itemStatuses, [index]: 'failed' };
 			return { status: 'failed', error: errorMsg };
 		}
@@ -368,6 +297,13 @@ export class SubmissionService {
 
 	// =========================================================================
 	// PUBLIC METHODS
+	private unknown(index: number, name: string) {
+		this.itemStatuses = { ...this.itemStatuses, [index]: 'unknown' };
+		return {
+			status: 'unknown' as const,
+			error: `Creation of '${name}' could not be confirmed. Check Homebox before creating it again.`,
+		};
+	}
 	// =========================================================================
 
 	/**

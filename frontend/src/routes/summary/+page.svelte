@@ -388,7 +388,11 @@
 	class="fixed inset-x-0 bottom-nav-offset z-40 border-t border-neutral-800 bg-neutral-950/95 p-4 backdrop-blur-lg"
 >
 	<AppContainer class="space-y-3">
-		{#if !workflow.hasFailedItems() && !workflow.allItemsSuccessful()}
+		{#if !workflow.hasFailedItems() && Object.values(itemStatuses).includes('unknown')}
+			<p class="text-body-sm text-warning-300">
+				Check the unconfirmed items in Homebox before starting a new scan.
+			</p>
+		{:else if !workflow.hasFailedItems() && !workflow.allItemsSuccessful()}
 			<Button variant="primary" full size="lg" loading={isSubmitting} onclick={submitAll}>
 				<Check size={20} strokeWidth={2} />
 				<span>Submit All Items ({confirmedItems.length})</span>
