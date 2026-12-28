@@ -420,7 +420,9 @@ def homebox_container(
                 "HBOX_AUTH_API_KEY_PEPPER": "homebox-companion-test-pepper-value-at-least-32-bytes",
                 "HBOX_LABEL_MAKER_PRINT_COMMAND": print_cmd,
             },
-            docker_args=("--add-host=host.docker.internal:host-gateway",),
+            # Demo CSV import has an upstream deadline. Avoid Docker Desktop volume
+            # latency only here. Persistence tests keep their named data volume.
+            docker_args=("--add-host=host.docker.internal:host-gateway", "--tmpfs", "/data:size=256m"),
         )
         server.start()
         _wait_for_demo_seed(server.name)
@@ -1021,3 +1023,15 @@ async def _wait_for_photo_thumbnail(client: HomeboxClient, auth: HomeboxAuth, en
         if time.monotonic() >= deadline:
             pytest.fail("Homebox did not finish photo thumbnail generation before cleanup", pytrace=False)
         await asyncio.sleep(0.25)
+
+
+@pytest.fixture(autouse=True)
+def isolate_receipts(reset_settings, tmp_path, monkeypatch):
+    """Test lifespans must never recover an operator's active receipt journal."""
+    from homebox_companion.inventory.receipts import Receipts
+
+    default = tmp_path / "companion" / "inventory-receipts.sqlite3"
+    monkeypatch.setattr(Receipts, "default_path", staticmethod(lambda: default))
+    module = sys.modules.get("server.app")
+    if module and hasattr(module, "app"):
+        monkeypatch.setitem(module.app.state._state, "receipts", Receipts())

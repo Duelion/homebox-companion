@@ -5,10 +5,11 @@ from __future__ import annotations
 import asyncio
 import os
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from importlib.metadata import PackageNotFoundError, version
 
 import httpx
+import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
@@ -23,11 +24,13 @@ from homebox_companion import (
     setup_logging,
 )
 from homebox_companion.core.config import Settings
+from homebox_companion.inventory.receipts import Receipts, StoreUnavailable
 
 from .api import api_router
-from .dependencies import client_holder, tool_executor_holder
+from .dependencies import client_holder
 from .middleware import (
     APIKeyBrowserGuardMiddleware,
+    DisabledMCPRoutes,
     RequestBodyLimitMiddleware,
     RequestIDMiddleware,
     SecurityHeadersMiddleware,
@@ -298,32 +301,31 @@ async def lifespan(app: FastAPI):
     )
     app.state.homebox_client = client
     client_holder.set(client)
-    from homebox_companion.chat.store import MemorySessionStore
+    try:
+        if app_settings.chat_enabled:
+            from homebox_companion.chat.store import MemorySessionStore
 
-    app.state.session_store = MemorySessionStore()
+            app.state.session_store = MemorySessionStore()
 
-    # The session store belongs to this app lifespan. The shared tool registry
-    # and schema cache are initialized lazily by ToolExecutorHolder.
+        # Keep provider credentials on the configured endpoint even for same-host redirects.
+        import litellm
 
-    # Keep API credentials on the configured endpoint even for same-host redirects.
-    import httpx
-    import litellm
-
-    previous = litellm.aclient_session
-    async with httpx.AsyncClient(follow_redirects=False) as provider_http:
-        litellm.aclient_session = provider_http
+        previous = litellm.aclient_session
         try:
-            yield
-        finally:
-            litellm.aclient_session = previous
-
-    # Cleanup
-    logger.info("Shutting down Homebox Companion API")
-
-    # Reset holders (executor and session store don't need async cleanup)
-    tool_executor_holder.reset()
-    await client.aclose()
-    client_holder.reset_if(client)
+            app.state.receipts.recover()
+        except StoreUnavailable:
+            logger.warning("Inventory receipt recovery unavailable. Writes require successful recovery.")
+        async with httpx.AsyncClient(follow_redirects=False) as provider_http, app.state.mcp_context(app):
+            litellm.aclient_session = provider_http
+            try:
+                yield
+            finally:
+                litellm.aclient_session = previous
+    finally:
+        logger.info("Shutting down Homebox Companion API")
+        app.state.receipts.close()
+        await client.aclose()
+        client_holder.reset_if(client)
     logger.info("Shutdown complete")
 
 
@@ -340,6 +342,7 @@ def create_app(app_settings: Settings | None = None, *, static_directory: str | 
     )
     app.state.settings = app_settings or settings
     app.state.homebox_identities = {}
+    app.state.receipts = Receipts()
     resolved_settings = app.state.settings
     from homebox_companion.core.redaction import register_secrets
 
@@ -347,16 +350,12 @@ def create_app(app_settings: Settings | None = None, *, static_directory: str | 
         resolved_settings.llm_api_key,
         resolved_settings.openai_api_key,
         resolved_settings.homebox_api_key,
+        resolved_settings.mcp_read_only_token,
+        resolved_settings.mcp_read_write_token,
     )
 
     app.add_middleware(RequestBodyLimitMiddleware, settings=resolved_settings)  # type: ignore[arg-type]
 
-    # Wrap the body limiter so rejected requests also receive a request ID.
-    # Uses pure ASGI middleware to avoid issues with SSE streaming
-    app.add_middleware(RequestIDMiddleware)  # type: ignore[arg-type]
-
-    # Security headers middleware (adds X-Content-Type-Options, X-Frame-Options, etc.)
-    app.add_middleware(SecurityHeadersMiddleware)  # type: ignore[arg-type]
     app.add_middleware(APIKeyBrowserGuardMiddleware, settings=resolved_settings)  # type: ignore[arg-type]
 
     # CORS middleware for browser access
@@ -369,6 +368,20 @@ def create_app(app_settings: Settings | None = None, *, static_directory: str | 
         allow_headers=["*"],
     )
 
+    if resolved_settings.mcp_read_only_enabled or resolved_settings.mcp_read_write_enabled:
+        from .mcp.routes import MCPRoutes, mcp_lifespan
+
+        app.state.mcp_context = mcp_lifespan
+        app.add_middleware(MCPRoutes)
+    else:
+        app.state.mcp_context = nullcontext
+        app.add_middleware(DisabledMCPRoutes)
+    # Security headers middleware (adds X-Content-Type-Options, X-Frame-Options, etc.)
+    app.add_middleware(SecurityHeadersMiddleware)  # type: ignore[arg-type]
+    # Wrap the body limiter so rejected requests also receive a request ID.
+    # Uses pure ASGI middleware to avoid issues with SSE streaming
+    app.add_middleware(RequestIDMiddleware)  # type: ignore[arg-type]
+
     # Log security settings
     if resolved_settings.browser_origins_list == ["*"]:
         logger.debug("CORS: Allowing all origins (set HBC_CORS_ORIGINS to restrict)")
@@ -377,6 +390,10 @@ def create_app(app_settings: Settings | None = None, *, static_directory: str | 
 
     # Include API routes
     app.include_router(api_router)
+    if resolved_settings.chat_enabled:
+        from .api.chat import router as chat_router
+
+        app.include_router(chat_router, prefix="/api", tags=["chat"])
 
     # Unified exception handler for all domain exceptions
     # Routes can raise domain exceptions directly without wrapping in HTTPException
@@ -470,15 +487,22 @@ def create_app(app_settings: Settings | None = None, *, static_directory: str | 
 app = create_app()
 
 
+class CompanionServer(uvicorn.Server):
+    """Stop subscription streams before Uvicorn waits for open connections."""
+
+    async def shutdown(self, sockets=None) -> None:
+        application = self.config.app
+        if isinstance(application, FastAPI):
+            for profile in getattr(application.state, "profiles", {}).values():
+                profile.close()
+            application.state.profiles = {}
+        await super().shutdown(sockets)
+
+
 def run():
     """Entry point for the homebox-companion CLI command."""
-    import uvicorn
-
-    uvicorn.run(
-        app,
-        host=settings.server_host,
-        port=settings.server_port,
-    )
+    config = uvicorn.Config(app, host=settings.server_host, port=settings.server_port, timeout_graceful_shutdown=15)
+    CompanionServer(config).run()
 
 
 if __name__ == "__main__":

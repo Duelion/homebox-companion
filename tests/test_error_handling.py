@@ -25,25 +25,30 @@ class TestHomeboxClientErrorHandling:
     @pytest.mark.parametrize(
         "status,message,error,match",
         [
-            pytest.param(401, "Token expired", HomeboxAuthError, "Token expired", id="authentication"),
+            pytest.param(401, "Token expired", HomeboxAuthError, "unauthorized", id="authentication"),
             pytest.param(404, "Not found", HomeboxAPIError, "404", id="not-found"),
             pytest.param(500, "Internal server error", HomeboxAPIError, "500", id="server-error"),
         ],
     )
     def test_http_error_classification(self, status, message, error, match) -> None:
         response = httpx.Response(status, json={"error": message})
-        with pytest.raises(error, match=match):
+        with pytest.raises(error, match=match) as caught:
             HomeboxClient._ensure_success(response, "Test operation")
+        assert message not in str(caught.value)
+        assert message not in str(caught.value.to_dict())
 
-    def test_malformed_json_response_raises_with_text(self) -> None:
-        """Non-JSON responses should raise HomeboxAPIError with text content."""
+    def test_non_json_error_preserves_status_without_echoing_body(self) -> None:
+        """Upstream text can contain private inventory or credentials."""
         response = httpx.Response(
             400,
             text="Bad request - invalid format",
         )
 
-        with pytest.raises(HomeboxAPIError, match="Bad request"):
+        with pytest.raises(HomeboxAPIError, match="Update item failed with 400") as caught:
             HomeboxClient._ensure_success(response, "Update item")
+        assert caught.value.context == {"status_code": 400}
+        assert response.text not in str(caught.value)
+        assert response.text not in str(caught.value.to_dict())
 
     @pytest.mark.parametrize("status", [200, 204], ids=["success", "no-content"])
     def test_success_response_does_not_raise(self, status) -> None:

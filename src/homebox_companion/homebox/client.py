@@ -787,11 +787,15 @@ class HomeboxClient:
         """
         # Locations are entities, and Homebox replaces the whole entity on PUT,
         # so send back everything it already has before applying the changes.
+        from .relationships import validate_entity
+
         current = await self.get_item(token, location_id)
+        validate_entity(current, location_id, location=True)
         if preserve_parent:
             parent_id = (current.get("parent") or {}).get("id")
         if parent_id and parent_id != (current.get("parent") or {}).get("id"):
-            await check_move(location_id, parent_id, lambda key: self.get_item(token, key))
+            parent = await check_move(location_id, parent_id, lambda key: self.get_item(token, key))
+            validate_entity(parent, parent_id, location=True)
         payload = {
             **item_update_payload(current),
             "id": location_id,
@@ -911,6 +915,9 @@ class HomeboxClient:
         name: str,
         description: str = "",
         color: str = "",
+        *,
+        parent_id: str | None = None,
+        icon: str = "",
     ) -> dict[str, Any]:
         """Update an existing tag.
 
@@ -928,6 +935,8 @@ class HomeboxClient:
             "name": name,
             "description": description,
             "color": color,
+            "icon": icon,
+            "parentId": parent_id,
         }
 
         response = await self.client.put(
@@ -1278,6 +1287,35 @@ class HomeboxClient:
         )
         self._ensure_success(response, "Delete item")
 
+    async def delete_attachment(self, token: str, item_id: str, attachment_id: str) -> None:
+        response = await self.client.delete(
+            f"{self.base_url}/entities/{item_id}/attachments/{attachment_id}",
+            headers=self._raw_auth_headers(token),
+            follow_redirects=False,
+        )
+        self._ensure_success(response, "Delete attachment")
+
+    @_rate_limited
+    async def download_attachment(self, token: str, item_id: str, attachment_id: str, limit: int) -> bytes:
+        """Read a bounded, unencoded file from this Homebox instance only."""
+        async with self.client.stream(
+            "GET",
+            f"{self.base_url}/entities/{item_id}/attachments/{attachment_id}",
+            headers={**self._raw_auth_headers(token), "Accept-Encoding": "identity"},
+            follow_redirects=False,
+        ) as response:
+            if response.status_code != 200 or response.headers.get("content-encoding", "identity") != "identity":
+                raise ValueError("Attachment unavailable.")
+            if int(response.headers.get("content-length", "0")) > limit:
+                raise ValueError("Attachment too large.")
+            data = bytearray()
+            async for chunk in response.aiter_bytes(65536):
+                if len(data) + len(chunk) > limit:
+                    raise ValueError("Attachment too large.")
+                data.extend(chunk)
+            return bytes(data)
+
+    @_rate_limited
     async def get_attachment(
         self,
         token: str,
@@ -1340,6 +1378,7 @@ class HomeboxClient:
             headers=self._raw_auth_headers(token),
             files=files,
             data=data,
+            follow_redirects=False,
         )
         self._ensure_success(response, "Upload attachment")
         return response.json()
@@ -1437,17 +1476,11 @@ class HomeboxClient:
             logger.debug(f"{context}: {request_info}-> {response.status_code}")
             return
 
-        # Log failed request
-        try:
-            detail = response.json()
-        except ValueError:
-            detail = response.text
-
         # Raise HomeboxAuthError for 401 so callers can handle session expiry
         # Don't log 401s as errors - they're expected when session expires
         if response.status_code == 401:
             logger.debug(f"{context}: {request_info}-> 401 (unauthenticated)")
-            raise HomeboxAuthError(f"{context} failed: {detail}")
+            raise HomeboxAuthError(f"{context} failed: unauthorized")
 
         if response.status_code == 403:
             error = HomeboxAPIError(
@@ -1463,11 +1496,10 @@ class HomeboxClient:
         # Use domain exception for all other non-success responses
         # This allows centralized exception handling in the FastAPI layer
         logger.error(f"{context} failed: {request_info}-> {response.status_code}")
-        logger.debug(f"Response detail: {detail}")
         raise HomeboxAPIError(
-            message=f"{context} failed with {response.status_code}: {detail}",
+            message=f"{context} failed with {response.status_code}",
             user_message=f"Homebox API error: {context} failed",
-            context={"status_code": response.status_code, "detail": str(detail)[:200]},
+            context={"status_code": response.status_code},
         )
 
 
@@ -1501,6 +1533,15 @@ class HomeboxGateway:
     def transport_client(self) -> HomeboxClient:
         """Underlying implementation for legacy tool adapters."""
         return self._client
+
+    async def verifies_membership(self, user: dict[str, Any], group: str) -> bool:
+        """Use a fresh unscoped identity response, falling back only when membership is absent."""
+        if self.access.group_id or not group.strip():
+            return False
+        if "groupIds" in user:
+            ids = user["groupIds"]
+            return isinstance(ids, list) and group in ids
+        return any(entry.get("id") == group for entry in await self.list_groups())
 
     def __getattr__(self, name: str) -> Any:
         target = getattr(self._client, name)

@@ -40,9 +40,9 @@ function savedFields(params: Record<string, unknown>, data: unknown): string[] {
 		['quantity', 'quantity', 'Quantity'],
 		['name', 'name', 'Name'],
 		['description', 'description', 'Description'],
-		['notes', 'notes', 'Notes'],
+
 		['manufacturer', 'manufacturer', 'Manufacturer'],
-		['serial_number', 'serialNumber', 'Serial number'],
+
 		['model_number', 'modelNumber', 'Model number'],
 		['purchase_from', 'purchaseFrom', 'Purchased from'],
 		['color', 'color', 'Color'],
@@ -50,7 +50,12 @@ function savedFields(params: Record<string, unknown>, data: unknown): string[] {
 		['archived', 'archived', 'Archived'],
 	] as const) {
 		if (params[param] == null && params[key] == null) continue;
-		const value = row[key];
+		const value =
+			key === 'quantity'
+				? ((row.quantity_change as { saved?: number } | undefined)?.saved ?? row[key])
+				: key === 'purchasePrice'
+					? (row.purchase_price ?? row[key])
+					: row[key];
 		if (typeof value === 'number' && Number.isFinite(value)) {
 			fields.push(
 				label +
@@ -76,17 +81,8 @@ export interface ExecutedAction {
 	rejected?: boolean; // True if user rejected this action
 }
 
-/**
- * Tracks the outcome of an approval action for AI context.
- */
-export interface ApprovalOutcome {
-	tool_name: string;
-	outcome: 'approved' | 'rejected';
-	success?: boolean; // For approved actions, whether execution succeeded
-	item_name?: string; // Display name of the item affected
-}
-
 export interface ChatMessage {
+	privateContent?: boolean;
 	id: string;
 	role: MessageRole;
 	content: string;
@@ -140,9 +136,6 @@ class ChatStore {
 	/** Whether chat feature is enabled */
 	private _isEnabled = $state(true);
 
-	/** Recent approval outcomes to send as context with the next message */
-	private _recentApprovalOutcomes = $state<ApprovalOutcome[]>([]);
-
 	// =========================================================================
 	// INTERNAL STATE
 	// =========================================================================
@@ -162,13 +155,24 @@ class ChatStore {
 	/** Timeout handles for stuck tool cleanup, keyed by executionId */
 	private toolTimeouts = new Map<string, ReturnType<typeof setTimeout>>();
 
-	/** Results arrive together after the longest tool deadline (120s), plus transport time. */
-	private static readonly TOOL_TIMEOUT_MS = 150_000;
-
 	/** Backend session ID for synchronization */
 	private _sessionId: string | null = null;
 	private activeScope: string | null = null;
 	private scopeGeneration = 0;
+	private transientFields = new Set<string>();
+
+	private trackPrivateFields(data: unknown): void {
+		if (!data || typeof data !== 'object') return;
+		for (const [key, value] of Object.entries(data)) {
+			if (
+				['notes', 'serialNumber', 'serial_number'].includes(key) &&
+				typeof value === 'string' &&
+				value
+			)
+				this.transientFields.add(value);
+			else this.trackPrivateFields(value);
+		}
+	}
 
 	// =========================================================================
 	// CONSTRUCTOR
@@ -192,15 +196,14 @@ class ChatStore {
 		this.abortController?.abort();
 		this.scopeGeneration++;
 		this.activeScope = scope;
+		this.transientFields.clear();
 		this._messages = [];
 		this._pendingApprovals = [];
-		this._recentApprovalOutcomes = [];
 		this._sessionId = null;
 		this.hasValidatedSession = false;
 		for (const timeout of this.toolTimeouts.values()) clearTimeout(timeout);
 		this.toolTimeouts.clear();
 		this.pendingTools.clear();
-		this.loadFromStorage();
 	}
 
 	// =========================================================================
@@ -290,7 +293,7 @@ class ChatStore {
 			// which loadFromStorage() converts back to Date objects on load
 			const data = {
 				session_id: this._sessionId,
-				messages: this._messages,
+				messages: this.publicMessages(),
 			};
 			const serialized = JSON.stringify(data);
 			const key = this.storageKey();
@@ -337,19 +340,24 @@ class ChatStore {
 	 */
 	async validateSession(): Promise<void> {
 		this.ensureScope();
-		// Only validate once per page load to avoid redundant API calls
-		if (this.hasValidatedSession) return;
-		this.hasValidatedSession = true;
+		const generation = this.scopeGeneration;
 
 		let backendStatus: ChatStatusResponse;
 		try {
 			backendStatus = await chat.getStatus();
 		} catch (error) {
-			// Non-fatal - backend might be unavailable, keep local state
-			log.warn('Failed to fetch backend session status, keeping local state:', error);
+			if (generation !== this.scopeGeneration) return;
+			const status = (error as { status?: number })?.status;
+			if (status === 401 || status === 403) {
+				this.clearStorage();
+				this.invalidateContext();
+			}
+			log.warn('Chat session could not be verified');
 			return;
 		}
-
+		if (generation !== this.scopeGeneration || this.activeScope !== this.storageKey()) return;
+		if (!this.hasValidatedSession && !this._messages.length) this.loadFromStorage();
+		this.hasValidatedSession = true;
 		const backendSessionId = backendStatus.session_id;
 
 		// Case 1: No local messages - just store the backend session ID in memory
@@ -383,9 +391,9 @@ class ChatStore {
 		this.pendingTools.clear();
 
 		// Clear local state and storage
+		this.transientFields.clear();
 		this._messages = [];
 		this._pendingApprovals = [];
-		this._recentApprovalOutcomes = [];
 		this._error = null;
 		this.clearStorage();
 
@@ -425,9 +433,9 @@ class ChatStore {
 		this.abortController = null;
 		this.scopeGeneration++;
 		this.activeScope = null;
+		this.transientFields.clear();
 		this._messages = [];
 		this._pendingApprovals = [];
-		this._recentApprovalOutcomes = [];
 		this._isStreaming = false;
 		this._sessionId = null;
 		this.hasValidatedSession = false;
@@ -503,7 +511,7 @@ class ChatStore {
 	}
 
 	/** Mark a tool as executing (without a result yet) */
-	private markToolExecuting(toolName: string, executionId?: string): void {
+	private markToolExecuting(toolName: string, executionId?: string, deadline = 120): void {
 		// Determine the target message
 		const messageId = this.streamingMessageId ?? this.findLastAssistantMessageId();
 
@@ -525,11 +533,14 @@ class ChatStore {
 			this.pendingTools.set(executionId, messageId);
 
 			// Set timeout for cleanup of stuck tools
-			const timeoutId = setTimeout(() => {
-				if (this.pendingTools.has(executionId)) {
-					this.handleToolTimeout(executionId, toolName);
-				}
-			}, ChatStore.TOOL_TIMEOUT_MS);
+			const timeoutId = setTimeout(
+				() => {
+					if (this.pendingTools.has(executionId)) {
+						this.handleToolTimeout(executionId, toolName);
+					}
+				},
+				(deadline + 30) * 1000
+			);
 			this.toolTimeouts.set(executionId, timeoutId);
 		}
 
@@ -711,25 +722,17 @@ class ChatStore {
 			return;
 		}
 
-		// TRACE: Log full message being sent
-		log.trace(`Sending message: "${content}"`);
-
 		// Clear any previous error
 		this._error = null;
-
-		// Keep outcomes and history intact until the server accepts the request.
-		const approvalContext = [...this._recentApprovalOutcomes];
 
 		// Start streaming
 		this._isStreaming = true;
 
 		const generation = this.scopeGeneration;
 		this.abortController = chat.sendMessage(content, {
-			approvalContext: approvalContext.length > 0 ? approvalContext : undefined,
 			onAccepted: () => {
 				if (generation !== this.scopeGeneration) return;
 				this.autoRejectPendingApprovals();
-				this._recentApprovalOutcomes.splice(0, approvalContext.length);
 				this.addUserMessage(content);
 				this.addAssistantMessage();
 			},
@@ -802,9 +805,9 @@ class ChatStore {
 			this.toolTimeouts.clear();
 			this.pendingTools.clear();
 
+			this.transientFields.clear();
 			this._messages = [];
 			this._pendingApprovals = [];
-			this._recentApprovalOutcomes = [];
 			this._error = null;
 
 			// Clear persisted messages from localStorage (also clears session ID)
@@ -821,8 +824,19 @@ class ChatStore {
 	 * Export chat transcript as JSON string.
 	 * Returns the user-visible conversation for export/backup.
 	 */
+	private publicMessages() {
+		return this._messages.map((m) => ({
+			...m,
+			content:
+				m.privateContent || (this._isStreaming && this.transientFields.size)
+					? '[Private message]'
+					: m.content,
+			toolResults: undefined,
+		}));
+	}
+
 	exportTranscript(): string {
-		return JSON.stringify(this._messages, null, 2);
+		return JSON.stringify(this.publicMessages(), null, 2);
 	}
 
 	/**
@@ -842,18 +856,22 @@ class ChatStore {
 	}
 
 	/**
-	 * Clear all pending approvals when they expire.
+	 * Expire only idle approvals past their own deadline.
 	 * Called when the approval countdown reaches zero.
 	 * Marks them as rejected on the last assistant message for visual consistency.
 	 */
-	clearExpiredApprovals(): void {
-		if (this._pendingApprovals.length === 0) return;
+	clearExpiredApprovals(now: number, processing: ReadonlySet<string>): void {
+		const expired = this._pendingApprovals.filter(
+			(a) => !processing.has(a.id) && a.expires_at && new Date(a.expires_at).getTime() <= now
+		);
+		if (!expired.length) return;
+		const ids = new Set(expired.map((a) => a.id));
 
 		// Find the last assistant message to attach rejection indicators
 		const lastAssistantIndex = this.findLastAssistantIndex();
 		if (lastAssistantIndex !== -1) {
 			// Single iteration: build both actions and text
-			const expiredActionsWithText = this._pendingApprovals.map((approval) => {
+			const expiredActionsWithText = expired.map((approval) => {
 				const entityName = this.getEntityName(approval);
 				return {
 					action: {
@@ -884,7 +902,7 @@ class ChatStore {
 			this.saveToStorage();
 		}
 
-		this._pendingApprovals = [];
+		this._pendingApprovals = this._pendingApprovals.filter((a) => !ids.has(a.id));
 	}
 
 	/**
@@ -903,38 +921,57 @@ class ChatStore {
 		}
 
 		const toolName = approval.tool_name;
-		// itemName: kept for backward compatibility with AI context (item-specific field)
-		const itemName = approval.display_info?.item_name;
 		// entityName: unified field for all entity types (items, locations, tags)
 		const entityName = this.getEntityName(approval);
 
 		try {
-			const result = await chat.approveAction(approvalId, modifiedParams);
+			const destructive = approval.display_info?.destructive ?? toolName.startsWith('delete_');
+			if (
+				destructive &&
+				!window.confirm(
+					'Permanently delete ' +
+						(entityName ?? toolName) +
+						'? This can affect dependent records and cannot be undone.'
+				)
+			)
+				return;
+			const generation = this.scopeGeneration;
+			const result = await chat.approveAction(approvalId, modifiedParams, destructive);
+			if (generation !== this.scopeGeneration) return;
+			if (result.approval_state === 'pending')
+				throw new Error(result.error ?? 'Correct the fields and approve again.');
+			this._error = null;
 			this._pendingApprovals = this._pendingApprovals.filter((a) => a.id !== approvalId);
-
-			// Record outcome for AI context in next message
-			// Note: ApprovalOutcome still uses item_name for backward compatibility
-			this._recentApprovalOutcomes = [
-				...this._recentApprovalOutcomes,
-				{
-					tool_name: toolName,
-					outcome: 'approved',
-					success: result.success,
-					item_name: itemName,
-				},
-			];
 
 			const saved =
 				result.success && toolName.startsWith('update_')
 					? savedFields({ ...approval.parameters, ...modifiedParams }, result.data)
 					: [];
 			// Add executed action to the last assistant message
+			const outcome = result.data as
+				{ status?: string; id?: string; name?: string; message?: string } | undefined;
+			const uncertain = [
+				'outcome_unknown',
+				'created_incomplete',
+				'partial',
+				'in_progress',
+			].includes(outcome?.status ?? '');
+			const guidance = uncertain
+				? [
+						outcome?.status,
+						outcome?.id,
+						result.error || outcome?.message,
+						'Verify Homebox. Do not repeat.',
+					]
+						.filter(Boolean)
+						.join(' · ')
+				: result.error;
 			const executedAction: ExecutedAction = {
 				toolName,
-				entityName,
+				entityName: (result.success && outcome?.name) || entityName,
 				savedFields: saved,
 				success: result.success,
-				error: result.success ? undefined : result.error,
+				error: result.success ? undefined : guidance,
 			};
 
 			// Find last assistant message to attach the executed action
@@ -954,7 +991,7 @@ class ChatStore {
 				};
 
 				// Append confirmation text to existing content
-				if (result.confirmation && !saved.length) {
+				if (result.success && result.confirmation && !saved.length) {
 					const separator = msg.content ? '\n\n' : '';
 					updates.content = msg.content + separator + result.confirmation;
 				}
@@ -1014,25 +1051,12 @@ class ChatStore {
 		}
 
 		const toolName = approval.tool_name;
-		// itemName: kept for backward compatibility with AI context (item-specific field)
-		const itemName = approval.display_info?.item_name;
 		// entityName: unified field for all entity types (items, locations, tags)
 		const entityName = this.getEntityName(approval);
 
 		try {
 			await chat.rejectAction(approvalId);
 			this._pendingApprovals = this._pendingApprovals.filter((a) => a.id !== approvalId);
-
-			// Record outcome for AI context in next message
-			// Note: ApprovalOutcome still uses item_name for backward compatibility
-			this._recentApprovalOutcomes = [
-				...this._recentApprovalOutcomes,
-				{
-					tool_name: toolName,
-					outcome: 'rejected',
-					item_name: itemName,
-				},
-			];
 
 			// Track rejection on the last assistant message
 			const rejectedAction: ExecutedAction = {
@@ -1103,10 +1127,12 @@ class ChatStore {
 	// =========================================================================
 
 	private handleEvent(event: ChatEvent): void {
-		// TRACE: Log full event data (skip text events - they're logged on completion)
-		if (event.type !== 'text') {
-			log.trace(`Event [${event.type}]:`, JSON.stringify(event.data, null, 2));
-		}
+		if (
+			event.type === 'tool_start' ||
+			event.type === 'tool_result' ||
+			event.type === 'approval_required'
+		)
+			this.trackPrivateFields(event.data);
 
 		switch (event.type) {
 			case 'text':
@@ -1114,13 +1140,15 @@ class ChatStore {
 				break;
 
 			case 'tool_start':
-				log.trace(`Tool starting: ${event.data.tool}`, event.data.params);
 				// Mark tool as executing to show loading indicator
-				this.markToolExecuting(event.data.tool, event.data.execution_id);
+				this.markToolExecuting(
+					event.data.tool,
+					event.data.execution_id,
+					event.data.timeout_seconds
+				);
 				break;
 
 			case 'tool_result':
-				log.trace(`Tool ${event.data.tool} result:`, event.data.result);
 				// Update the executing tool with final result
 				this.updateToolResult(event.data.tool, event.data.execution_id, {
 					success: event.data.result.success,
@@ -1130,7 +1158,6 @@ class ChatStore {
 				break;
 
 			case 'approval_required':
-				log.trace(`Approval required for: ${event.data.tool}`, event.data.params);
 				this._pendingApprovals = [
 					...this._pendingApprovals,
 					{
@@ -1146,12 +1173,10 @@ class ChatStore {
 				break;
 
 			case 'error':
-				log.trace(`Error event: ${event.data.message}`);
 				this._error = event.data.message;
 				break;
 
 			case 'usage':
-				log.trace(`Token usage: ${event.data.total_tokens} total`, event.data);
 				// Update the streaming message with token usage
 				if (this.streamingMessageId) {
 					this.updateMessage(this.streamingMessageId, {
@@ -1203,12 +1228,17 @@ class ChatStore {
 
 		// Mark streaming message as complete and log the final message
 		if (this.streamingMessageId) {
-			const completedMessage = this._messages.find((m) => m.id === this.streamingMessageId);
-			if (completedMessage) {
-				log.trace(`Assistant response completed:`, completedMessage.content);
-			}
 			this.updateMessage(this.streamingMessageId, { isStreaming: false });
 			this.streamingMessageId = null;
+		}
+
+		// Keep private answers visible this session without persisting echoes in prose.
+		if (this.transientFields.size) {
+			const values = [...this.transientFields];
+			for (const message of this._messages) {
+				if (values.some((value) => message.content.includes(value))) message.privateContent = true;
+			}
+			this.transientFields.clear();
 		}
 
 		// Persist messages to localStorage after streaming completes

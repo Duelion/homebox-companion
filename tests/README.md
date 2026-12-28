@@ -91,6 +91,7 @@ uv run pytest -m live `
   tests/test_homebox_upstream_live.py `
   tests/test_companion_auth_live.py `
   tests/test_label_print_live.py `
+  tests/test_mcp_reader.py `
   tests/test_mcp_tools.py `
   tests/test_item_relationships_live.py
 ```
@@ -319,3 +320,14 @@ safe corruption failures, sparse defaults, reset, atomic-write failure retention
 effective prompt values, file-link preservation, and serialization of concurrent
 updates. The locks protect one server process; deployments should continue using
 a single worker.
+
+## MCP file interoperability
+
+Set HBC_TEST_CADDY to the absolute path of a trusted Caddy 2.10.2 executable.
+Run the following test with each supported TEST_HOMEBOX_VERSION. It starts a
+loopback-only proxy with the admin API off, a real Companion server in a test
+thread and disposable Homebox. Companion File Host uploads and downloads a JPEG
+and a PDF, verifies the bytes and replays both upload keys. This test skips if
+HBC_TEST_CADDY is unset. It uses no external provider.
+
+    uv run pytest -m live tests/test_mcp_reader.py

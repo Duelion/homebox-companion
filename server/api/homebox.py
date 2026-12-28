@@ -9,8 +9,9 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
 from homebox_companion import HomeboxAuthError, HomeboxGateway
+from homebox_companion.homebox.auth import default_group_id
 
-from ..dependencies import _default_group_id, get_gateway
+from ..dependencies import get_gateway
 
 router = APIRouter()
 
@@ -42,7 +43,7 @@ async def connection_status(
     app_settings = request.app.state.settings
     deployment = app_settings.api_url.casefold().rstrip("/")
     context_id = hashlib.sha256(f"{deployment}|{app_settings.auth_mode}|{user_id}".encode()).hexdigest()[:32]
-    default_group = _default_group_id(user)
+    default_group = default_group_id(user)
     request.app.state.homebox_identities[credential_scope] = (user_id, default_group)
     return ConnectionResponse(
         connected=True,

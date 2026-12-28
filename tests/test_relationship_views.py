@@ -3,10 +3,10 @@
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from chat_helpers import chat_tools
 
 from homebox_companion.core.exceptions import HomeboxTimeoutError
 from homebox_companion.homebox.views import CompactItemView, ItemView
-from homebox_companion.mcp.executor import ToolExecutor
 from homebox_companion.mcp.tools import (
     GetItemByAssetIdTool,
     GetItemTool,
@@ -284,7 +284,8 @@ async def test_delete_confirmation_uses_physical_location_not_container() -> Non
     client = MagicMock()
     client.get_item = AsyncMock(return_value=NESTED_ITEM)
 
-    info = await ToolExecutor(client).get_display_info("delete_item", {"item_id": "drill"}, "token")
+    client.get_item.return_value = {**client.get_item.return_value, "entityType": {"isLocation": False}}
+    info, _ = await chat_tools(client).preview("delete_item", {"item_id": "drill"})
 
     assert info.location == "Workshop"
 
@@ -301,7 +302,8 @@ async def test_delete_confirmation_does_not_label_container_as_location() -> Non
         }
     )
 
-    info = await ToolExecutor(client).get_display_info("delete_item", {"item_id": "drill"}, "token")
+    client.get_item.return_value = {**client.get_item.return_value, "entityType": {"isLocation": False}}
+    info, _ = await chat_tools(client).preview("delete_item", {"item_id": "drill"})
 
     assert info.location is None
 
@@ -317,7 +319,8 @@ async def test_delete_confirmation_uses_location_parent_on_026() -> None:
         }
     )
 
-    info = await ToolExecutor(client).get_display_info("delete_item", {"item_id": "saw"}, "token")
+    client.get_item.return_value = {**client.get_item.return_value, "entityType": {"isLocation": False}}
+    info, _ = await chat_tools(client).preview("delete_item", {"item_id": "saw"})
 
     assert info.location == "Workshop"
 

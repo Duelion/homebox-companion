@@ -1,23 +1,13 @@
-"""MCP tools and executor for Homebox Companion.
+"""Deprecated direct Python tool classes. Companion uses inventory and tooling.
 
-This module provides tool discovery and execution services for the chat
-orchestrator and HTTP-based MCP endpoints. Tools are exposed via the
-ToolExecutor service.
-
-Tools are classified as:
-- Read-only: Auto-execute without approval (list_*, get_*)
-- Write: Require explicit user approval (create_*, update_*, delete_*)
-
-Tools are registered using the @register_tool decorator.
+The legacy HTTP API, credential placeholder and ToolExecutor have been removed.
+Existing Python callers may still import the old tool classes during migration.
 """
 
-from .executor import ToolExecutionContext, ToolExecutor
 from .tools import get_tools, register_tool
 from .types import DisplayInfo, ToolPermission, ToolResult
 
 __all__ = [
-    "ToolExecutor",
-    "ToolExecutionContext",
     "get_tools",
     "register_tool",
     "ToolPermission",

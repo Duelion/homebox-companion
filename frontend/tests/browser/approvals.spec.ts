@@ -215,13 +215,20 @@ test('price stays visible and edits survive collapse before approval @cross-brow
 			{ event: 'done', data: {} },
 		])
 	);
+	api.on('GET', '/api/chat/approvals/price', () =>
+		json({ approval_state: 'pending', success: false, error: 'Review and retry.' })
+	);
 	api.on('POST', '/api/chat/approve/price', (request) => {
 		attempts.push(request.postDataJSON());
 		if (attempts.length === 1) return json({ detail: 'Busy' }, 503);
 		return json({
 			success: true,
 			confirmation: 'Album updated',
-			data: { purchasePrice: 18.94, notes: 'Unrelated private notes' },
+			data: {
+				purchase_price: 18.94,
+				quantity_change: { before: 8, saved: 7, unit_delta: -1 },
+				notes: 'Unrelated private notes',
+			},
 		});
 	});
 	await page.goto('/chat');
@@ -253,6 +260,7 @@ test('price stays visible and edits survive collapse before approval @cross-brow
 	await expect(dialog).toContainText('Quantity (edited) 7');
 	await dialog.getByRole('button', { name: 'Approve with your changes' }).click();
 	await expect.poll(() => attempts.length).toBe(1);
+	await expect(dialog.getByRole('alert')).toContainText('Review and retry.');
 	await dialog.getByRole('button', { name: 'Close' }).click();
 	await page.getByRole('button', { name: '1 action requires approval' }).click();
 	await expect(dialog.getByText('18.95')).toBeVisible();
@@ -288,4 +296,145 @@ test('opening an older proposal immediately shows its remaining time', async ({ 
 	const dialog = page.getByRole('dialog');
 	await expect(dialog).toBeVisible();
 	expect(await dialog.innerText()).toContain('Expires in 210s');
+});
+
+test('a lost approval response is recovered by reading status without a second POST', async ({
+	page,
+	api,
+}) => {
+	const approval = proposedCreate('replay', 'Desk');
+	let writes = 0;
+	api.on('POST', '/api/chat/approve/replay', () => {
+		writes++;
+		return json({ detail: 'Lost reply' }, 502);
+	});
+	api.on('GET', '/api/chat/approvals/replay', () =>
+		json({ approval_state: 'consumed', success: true, confirmation: 'Desk added' })
+	);
+	await sendProposedCreate(page, api, approval);
+	await page.getByRole('button', { name: 'Approve', exact: true }).click();
+	await expect(page.getByText('Desk added')).toBeVisible();
+	expect(writes).toBe(1);
+});
+
+test('bulk approval asks for deletion confirmation per target', async ({ page, api }) => {
+	const approval = {
+		id: 'remove',
+		tool: 'delete_item',
+		params: { item_id: 'lamp' },
+		display_info: {
+			target_name: 'Lamp',
+			action_type: 'delete',
+			destructive: true,
+			summary: 'Check attached receipts.',
+		},
+		expires_at: null,
+	};
+	const writes: unknown[] = [];
+	api.on('POST', '/api/chat/messages', () =>
+		sse([
+			{ event: 'text', data: { content: 'Review deletion.' } },
+			{ event: 'approval_required', data: approval },
+			{ event: 'done', data: {} },
+		])
+	);
+	api.on('POST', '/api/chat/approve/remove', (request) => {
+		writes.push(request.postDataJSON());
+		return json({ approval_state: 'consumed', success: true, confirmation: 'Item deleted' });
+	});
+	await page.goto('/chat');
+	await page.getByLabel('Chat message input').fill('Remove lamp');
+	await page.getByRole('button', { name: 'Send message' }).click();
+	await page.getByRole('button', { name: '1 action requires approval' }).press('Enter');
+	await expect(page.getByText('Check attached receipts.')).toBeVisible();
+	const all = page.getByRole('button', { name: 'Approve All' });
+	page.once('dialog', (d) => d.dismiss());
+	await all.click();
+	expect(writes).toHaveLength(0);
+	page.once('dialog', (d) => d.accept());
+	await all.click();
+	await expect(page.getByText('Item deleted')).toBeVisible();
+	expect(writes).toEqual([{ confirm_delete: true }]);
+});
+
+test('status polling displays the checkpoint and never repeats an interrupted write', async ({
+	page,
+	api,
+}) => {
+	let writes = 0;
+	let reads = 0;
+	api.on('POST', '/api/chat/approve/interrupted', () => {
+		writes++;
+		return json({ detail: 'Disconnected' }, 502);
+	});
+	api.on('GET', '/api/chat/approvals/interrupted', () => {
+		reads++;
+		if (reads === 1) return json({ detail: 'Busy' }, 409);
+		return json({
+			approval_state: 'consumed',
+			success: false,
+			data: reads === 2 ? { status: 'in_progress' } : { status: 'outcome_unknown', id: 'known-id' },
+		});
+	});
+	await sendProposedCreate(page, api, proposedCreate('interrupted', 'Desk'));
+	await page.getByRole('button', { name: 'Approve', exact: true }).click();
+	await expect(page.getByText(/known-id .*Verify Homebox. Do not repeat/)).toBeVisible();
+	expect(writes).toBe(1);
+	expect(reads).toBe(3);
+});
+
+test('null tag additions cannot hide replacement and private echoes stay out of storage', async ({
+	page,
+	api,
+}) => {
+	const proposal = {
+		id: 'clear-tags',
+		tool: 'update_item',
+		params: { item_id: 'i', add_tag_ids: null, replace_tag_ids: [], notes: 'private-sentinel' },
+		display_info: { item_name: 'Phone', action_type: 'update' },
+		expires_at: null,
+	};
+	api.on('POST', '/api/chat/messages', () =>
+		sse([
+			{ event: 'text', data: { content: 'Echo private-sentinel' } },
+			{ event: 'approval_required', data: proposal },
+			{ event: 'done', data: {} },
+		])
+	);
+	await page.goto('/chat');
+	await page.getByLabel('Chat message input').fill('Save private-sentinel');
+	await page.getByRole('button', { name: 'Send message' }).click();
+	await page.getByRole('button', { name: '1 action requires approval' }).click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog).toContainText('Replace all tags.');
+	await expect(dialog).not.toContainText('keep existing tags');
+	const storage = await page.evaluate(() => JSON.stringify(localStorage));
+	expect(storage).not.toContain('private-sentinel');
+	expect(storage).toContain('[Private message]');
+});
+
+test('a deadline expires only its own idle card', async ({ page, api }) => {
+	const start = new Date('2026-12-01T00:00:00Z');
+	await page.clock.setFixedTime(start);
+	const proposals = ['First', 'Second'].map((name, index) => ({
+		...proposedCreate(name, name),
+		expires_at: new Date(start.getTime() + 10000 + index * 60000).toISOString(),
+	}));
+	api.on('POST', '/api/chat/messages', () =>
+		sse([
+			...proposals.map((data) => ({ event: 'approval_required', data })),
+			{ event: 'done', data: {} },
+		])
+	);
+	await page.goto('/chat');
+	await page.getByLabel('Chat message input').fill('Create two items');
+	await page.getByRole('button', { name: 'Send message' }).click();
+	const badge = page.getByRole('button', { name: /2 actions require approval/ });
+	await expect(badge).toBeVisible();
+	await page.clock.setFixedTime(new Date(start.getTime() + 15000));
+	await badge.click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog).toContainText('Second');
+	await expect(dialog).not.toContainText('First');
+	await expect(dialog).toContainText('Expires in 55s');
 });

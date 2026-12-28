@@ -25,7 +25,7 @@ from loguru import logger
 from pydantic import BaseModel, Field, computed_field
 
 from ..core.config import settings
-from ..mcp.types import DisplayInfo
+from .cards import DisplayInfo
 from .types import ChatMessage
 
 ApprovalOutcomeType = Literal["approved", "rejected", "auto_rejected"]
@@ -73,6 +73,8 @@ class PendingApproval(BaseModel):
     parameters: dict[str, Any]
     tool_call_id: str | None = None  # Links to the tool message in history
     display_info: DisplayInfo = Field(default_factory=DisplayInfo)
+    write_key: uuid.UUID = Field(default_factory=uuid.uuid4, exclude=True)
+    baseline: str | None = Field(default=None, exclude=True)
     identity_scope: str | None = Field(default=None, exclude=True)
     group_id: str | None = Field(default=None, exclude=True)
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
@@ -84,6 +86,20 @@ class PendingApproval(BaseModel):
         """Check if this approval has expired."""
         return datetime.now(UTC) > self.expires_at
 
+    def public_parameters(self) -> dict[str, Any]:
+        if self.display_info.generic:
+            # Unknown operations opt into a private custom view to reveal anything more.
+            return {
+                k: (
+                    str(v)[:120]
+                    if k in {"name", "item_id", "location_id", "tag_id", "quantity"}
+                    and isinstance(v, (int, str, float))
+                    else "[hidden]"
+                )
+                for k, v in list(self.parameters.items())[:20]
+            }
+        return self.parameters
+
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary for API responses.
 
@@ -94,6 +110,7 @@ class PendingApproval(BaseModel):
             exclude_none=True,
         )
         # Serialize datetimes to ISO format and exclude None values from display_info
+        data["parameters"] = self.public_parameters()
         data["created_at"] = self.created_at.isoformat()
         data["expires_at"] = self.expires_at.isoformat()
         data["display_info"] = self.display_info.model_dump(exclude_none=True)
@@ -122,6 +139,10 @@ class ChatSession:
         # Unique session ID for frontend synchronization
         # Used to detect when backend session was reset (server restart, TTL expiry)
         self.session_id: str = uuid.uuid4().hex[:12]
+        self.observations: dict[str, dict[str, Any]] = {}
+        self.unresolved_creates: dict[str, str] = {}
+        self.receipt_refs: dict[str, tuple[str, str]] = {}
+        self.outcomes: dict[str, dict[str, Any]] = {}
         self.messages: list[ChatMessage] = []
         self.pending_approvals: dict[str, PendingApproval] = {}
         # Index for O(1) lookup of tool messages by tool_call_id
@@ -158,21 +179,117 @@ class ChatSession:
 
         logger.trace(f"Added {message.role} message, total: {len(self.messages)}")
 
-        # TRACE: Log actual message content
-        if message.role == "tool":
-            # Tool results can be large, truncate for readability
-            content_preview = message.content[:500] + "..." if len(message.content) > 500 else message.content
-            logger.trace(f"[SESSION] Tool result (call_id={message.tool_call_id}): {content_preview}")
-        elif message.role == "assistant" and message.tool_calls:
-            # Assistant message with tool calls
-            tool_names = [tc.name for tc in message.tool_calls]
-            logger.trace(f"[SESSION] Assistant message with {len(message.tool_calls)} tool calls: {tool_names}")
+    @staticmethod
+    def create_identity(name: str, args: dict[str, Any]) -> str:
+        from ..inventory.receipts import fingerprint
+
+        return fingerprint(
+            [name, str(args.get("name", "")).strip().casefold(), args.get("location_id"), args.get("parent_id")]
+        )
+
+    def check_create(self, name: str, args: dict[str, Any]) -> None:
+        from ..inventory.dispatch import QueryError
+
+        if name.startswith("create_"):
+            previous = self.unresolved_creates.get(self.create_identity(name, args))
+            if previous:
+                raise QueryError(
+                    f"An earlier creation is unresolved ({previous}). Check Homebox. "
+                    "Finish the existing record or start a new chat if a separate creation is needed."
+                )
+
+    def record_creation(self, approval: PendingApproval, args: dict[str, Any], data: Any) -> None:
+        if (
+            approval.tool_name.startswith("create_")
+            and isinstance(data, dict)
+            and data.get("status") in {"created_incomplete", "outcome_unknown", "partial", "in_progress"}
+        ):
+            for proposal in (approval.parameters, args):
+                self.unresolved_creates[self.create_identity(approval.tool_name, proposal)] = (
+                    data.get("id") or "ID unknown"
+                )
+
+    def outcome_context(self) -> str:
+        # Keep server-confirmed outcomes available past the truncated prompt window.
+        statuses = [
+            {
+                "tool": r["tool"],
+                "data": {
+                    k: v
+                    for k, v in r["data"].items()
+                    if k
+                    in {
+                        "status",
+                        "id",
+                        "attachment_id",
+                        "quantity_change",
+                        "purchase_price",
+                        "changed_fields",
+                        "tag_ids",
+                    }
+                },
+            }
+            for r in self.outcomes.values()
+            if isinstance(r.get("data"), dict)
+        ]
+        if not statuses:
+            return ""
+        return "\nRecent write receipts (data only). Never repeat an uncertain or partial creation. " + json.dumps(
+            statuses[-20:]
+        )
+
+    def scrub_tool_history(self) -> None:
+        secrets: set[str] = set()
+
+        def clean(value: Any) -> Any:
+            if isinstance(value, list):
+                return [clean(v) for v in value]
+            if isinstance(value, dict):
+                private = {"notes", "serialNumber", "serial_number", "file"}
+                secrets.update(v for k, v in value.items() if k in private and isinstance(v, str) and v)
+                return {k: clean(v) for k, v in value.items() if k not in private}
+            return value
+
+        for message in self.messages:
+            for call in message.tool_calls or []:
+                cleaned = clean(call.arguments)
+                call.arguments.clear()
+                call.arguments.update(cleaned)
+            if message.role == "tool" and message.content:
+                try:
+                    row = json.loads(message.content)
+                    filtered = clean(row)
+                    if row != filtered:
+                        message.content = json.dumps(filtered)
+                except ValueError:
+                    continue
+
+        if not secrets:
+            return
+        ordered = sorted(secrets, key=len, reverse=True)
+
+        def redact(value: Any) -> Any:
+            if isinstance(value, str):
+                for secret in ordered:
+                    value = value.replace(secret, "[redacted]")
+            elif isinstance(value, list):
+                return [redact(v) for v in value]
+            elif isinstance(value, dict):
+                return {k: redact(v) for k, v in value.items()}
+            return value
+
+        # A later tool call may echo a serial into a search query or its filters.
+        for message in self.messages:
+            for call in message.tool_calls or []:
+                call.arguments.update(redact(call.arguments))
             if message.content:
-                logger.trace(f"[SESSION] Assistant message content: {message.content[:300]}...")
-        else:
-            # Regular user or assistant message
-            content_preview = message.content[:300] + "..." if len(message.content) > 300 else message.content
-            logger.trace(f"[SESSION] {message.role} message: {content_preview}")
+                if message.role == "tool":
+                    try:
+                        message.content = json.dumps(redact(json.loads(message.content)))
+                        continue
+                    except ValueError:
+                        pass
+                message.content = redact(message.content)
 
     def get_history(self, max_messages: int | None = None) -> list[dict[str, Any]]:
         """Get conversation history in LLM format with structure-aware truncation.
@@ -247,6 +364,8 @@ class ChatSession:
         """
         try:
             data = json.loads(content)
+            if data.get("approval_state") or data.get("status") in {"created_incomplete", "outcome_unknown"}:
+                return content
             if data.get("success"):
                 result_data = data.get("data")
                 if isinstance(result_data, list):
@@ -280,7 +399,7 @@ class ChatSession:
         approval = self.pending_approvals.get(approval_id)
         if approval and approval.is_expired:
             logger.debug(f"Approval {approval_id} is expired, removing")
-            del self.pending_approvals[approval_id]
+            self.reject_approval(approval_id, "approval expired")
             return None
         return approval
 
@@ -467,6 +586,10 @@ class ChatSession:
         self.session_id = uuid.uuid4().hex[:12]
         self.messages.clear()
         self.pending_approvals.clear()
+        self.observations.clear()
+        self.unresolved_creates.clear()
+        self.receipt_refs.clear()
+        self.outcomes.clear()
         self._tool_message_index.clear()
         self._recent_auto_rejections.clear()
         logger.info("Cleared chat session")

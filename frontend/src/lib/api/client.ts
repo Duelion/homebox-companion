@@ -456,11 +456,14 @@ export async function request<T>(endpoint: string, options: RequestOptions = {})
 		} catch {
 			errorData = text;
 		}
-		promoteConfiguredKeyFailure(
-			response.status,
-			errorData,
-			`Request failed with status ${response.status}`
-		);
+		// An approval POST can lose its reply after commit. Let the authenticated
+		// recovery GET determine whether the connection is unavailable.
+		if (!endpoint.startsWith('/chat/approve/'))
+			promoteConfiguredKeyFailure(
+				response.status,
+				errorData,
+				`Request failed with status ${response.status}`
+			);
 		throw new ApiError(
 			response.status,
 			typeof errorData === 'object' && errorData !== null && 'detail' in errorData
@@ -474,8 +477,9 @@ export async function request<T>(endpoint: string, options: RequestOptions = {})
 	const body = await parseResponseBody<T>(response);
 	assertCurrentScope(scope);
 	if (
-		isUnsafeMethod(options.method) &&
-		/^\/(items|locations|chat\/approve)(?:[/?]|$)/.test(endpoint)
+		endpoint.startsWith('/chat/approvals/') ||
+		(isUnsafeMethod(options.method) &&
+			/^\/(items|locations|chat\/approve)(?:[/?]|$)/.test(endpoint))
 	) {
 		invalidateInventory();
 	}

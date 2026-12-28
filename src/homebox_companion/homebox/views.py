@@ -102,6 +102,11 @@ class CompactTagView(BaseModel):
         )
 
 
+def compact_description(description: str) -> str:
+    """The visible portion of an item description in list results."""
+    return description[:50] + ("..." if len(description) > 50 else "")
+
+
 class CompactItemView(BaseModel):
     """Minimal item view for list responses (reduces token usage).
 
@@ -115,7 +120,7 @@ class CompactItemView(BaseModel):
     id: str
     name: str
     description: str = ""  # Truncated to 50 chars
-    quantity: int = 1
+    quantity: int | float = 1
     asset_id: str | None = Field(default=None, serialization_alias="assetId")
     location: LocationView | None = None
     parent: ParentItemView | None = None
@@ -153,9 +158,7 @@ class CompactItemView(BaseModel):
         tags_data = data.get("tags", [])
         tags = [CompactTagView.from_dict(tag) for tag in tags_data if tag.get("id")]
 
-        # Truncate description (50 chars is enough context for tag decisions)
-        description = data.get("description") or ""
-        truncated_desc = description[:50] + ("..." if len(description) > 50 else "")
+        truncated_desc = compact_description(data.get("description") or "")
 
         # Validate required fields - log warnings but don't fail
         item_id = data.get("id") or ""
@@ -277,7 +280,7 @@ class ItemView(BaseModel):
     id: str
     name: str
     description: str = ""
-    quantity: int = 1
+    quantity: int | float = 1
     asset_id: str | None = Field(default=None, serialization_alias="assetId")
     location: LocationView | None = None
     parent: ParentItemView | None = None

@@ -7,7 +7,9 @@ scalars are zeroed, omitted dates cleared, custom fields missing from
 
 import re
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Any, Self
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 def item_relationship_payload(
@@ -216,3 +218,71 @@ async def preflight_item_placement(
         location = await get_entity(target_location)
         if (location.get("entityType") or {}).get("isLocation") is not True:
             raise ValueError("Location target must identify a location")
+
+
+class ItemPlacement(BaseModel):
+    """Placement fields shared by partial browser edits and chat."""
+
+    model_config = ConfigDict(extra="forbid")
+    location_id: str | None = Field(
+        default=None,
+        description=(
+            "Move the item directly into this location, taking it out of any parent item, even when it is "
+            "already in that location. Omit unless the item should move. "
+            "Cannot be combined with parent_id or clear_parent."
+        ),
+    )
+    parent_id: str | None = Field(
+        default=None,
+        description=(
+            "Parent item to nest under. A new parent uses the parent-chain location unless "
+            "location_override_id is also supplied; the current parent preserves the existing override. "
+            "Cannot be combined with location_id or clear_parent."
+        ),
+    )
+    clear_parent: bool = Field(
+        default=False,
+        description=(
+            "Remove the parent and any physical-location override, leaving a top-level item with no location. "
+            "Cannot be combined with parent_id or location_id."
+        ),
+    )
+
+    location_override_id: str | None = Field(
+        default=None,
+        description=(
+            "Physical location override; keeps the parent item. May combine with parent_id to set both. "
+            "Conflicts with location_id, clear_parent and clear_location_override. Requires Homebox 0.27+."
+        ),
+    )
+    clear_location_override: bool = Field(
+        default=False,
+        strict=True,
+        description=(
+            "Use parent-chain location; clear only the physical location override. May combine with parent_id. "
+            "Conflicts with location_id, clear_parent and location_override_id. Requires Homebox 0.27+."
+        ),
+    )
+
+    @field_validator("location_id", "parent_id", "location_override_id", mode="before")
+    @classmethod
+    def _blank_means_unchanged(cls, value: object) -> object:
+        # A cleared editor in the approval UI submits "" rather than omitting the field.
+        return (value.strip() or None) if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def _one_placement_change(self) -> Self:
+        validate_placement_changes(
+            parent_id=self.parent_id,
+            location_id=self.location_id,
+            clear_parent=self.clear_parent,
+            location_override_id=self.location_override_id,
+            clear_location_override=self.clear_location_override,
+        )
+        return self
+
+
+def validate_entity(row: dict, key: str, *, location: bool) -> None:
+    kind = row.get("entityType")
+    if row.get("id") != key or not isinstance(kind, dict) or kind.get("isLocation") is not location:
+        raise ValueError("Entity type mismatch. Resolve the correct item or location ID.")

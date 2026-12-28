@@ -60,3 +60,17 @@ class ConfiguredAPIKeyProvider:
     def resolve(self, authorization: str | None, group_id: str | None = None) -> HomeboxAccess:
         _ = authorization
         return HomeboxAccess(self._key, HomeboxAuthKind.API_KEY, "configured-api-key", group_id)
+
+
+def default_group_id(user: dict[str, object]) -> str | None:
+    """Extract Homebox's effective default group across supported response versions."""
+    direct = user.get("defaultGroupId") or user.get("groupId")
+    if isinstance(direct, str):
+        return direct
+    for key in ("defaultGroup", "group"):
+        nested = user.get(key)
+        if isinstance(nested, dict):
+            nested_id = nested.get("id")
+            if isinstance(nested_id, str):
+                return nested_id
+    return None

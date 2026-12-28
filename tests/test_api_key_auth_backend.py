@@ -14,6 +14,8 @@ from fastapi import Request
 from pydantic import SecretStr
 
 from homebox_companion.chat.orchestrator import ChatOrchestrator
+from homebox_companion.chat.session import ChatSession
+from homebox_companion.chat.tools import ChatTools
 from homebox_companion.core.config import Settings
 from homebox_companion.core.exceptions import HomeboxAPIError, HomeboxAuthError, HomeboxConnectionError
 from homebox_companion.homebox.auth import (
@@ -23,13 +25,12 @@ from homebox_companion.homebox.auth import (
     LegacySessionProvider,
 )
 from homebox_companion.homebox.client import HomeboxClient, HomeboxGateway
-from homebox_companion.mcp.executor import ToolExecutionContext, ToolExecutor
+from homebox_companion.inventory.receipts import Receipts
 from server.api.chat import _event_generator
 from server.app import create_app
 from server.dependencies import (
     get_chat_scope,
     get_client,
-    get_executor,
     get_verified_homebox_access,
 )
 
@@ -93,9 +94,8 @@ async def test_config_and_browser_guard_are_mode_aware() -> None:
 
 
 @pytest.mark.asyncio
-async def test_mcp_schema_hides_token_in_key_mode() -> None:
+async def test_legacy_rest_discovery_retired_in_key_mode() -> None:
     app = create_app(_settings(homebox_api_key="hb_configured"))
-    app.dependency_overrides[get_executor] = lambda: ToolExecutor()
     async with HomeboxClient(
         transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"id": "owner"})),
         allow_cookies=False,
@@ -104,9 +104,7 @@ async def test_mcp_schema_hides_token_in_key_mode() -> None:
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://companion.test") as client:
             response = await client.get("/api/mcp/v1/tools")
-    assert response.status_code == 200
-    for tool in response.json()["tools"].values():
-        assert "token" not in tool["parameters"].get("properties", {})
+    assert response.status_code == 404
 
 
 @pytest.mark.asyncio
@@ -303,6 +301,7 @@ async def test_chat_bootstrap_verifies_identity_and_scopes_user_and_effective_gr
     request = SimpleNamespace(app=SimpleNamespace(state=app_state))
     client = AsyncMock()
     client.for_group = Mock(return_value=client)
+    client.list_groups.return_value = [{"id": "group-a"}, {"id": "group-b"}]
     client.get_current_user.side_effect = [
         {"id": "same-user", "defaultGroupId": "group-a"},
         {"id": "same-user", "defaultGroupId": "group-a"},
@@ -338,11 +337,7 @@ async def test_bound_tool_execution_preserves_key_auth_and_network_domain_errors
     )
     try:
         with pytest.raises(HomeboxAuthError) as auth_error:
-            await ToolExecutor().execute(
-                "list_tags",
-                {},
-                context=ToolExecutionContext.for_gateway(rejected_gateway),
-            )
+            await ChatTools(rejected_gateway, ChatSession(), Receipts()).execute("list_tags", {})
         assert auth_error.value.status_code == 502
         assert auth_error.value.error_code == "HOMEBOX_API_KEY_REJECTED"
     finally:
@@ -361,11 +356,7 @@ async def test_bound_tool_execution_preserves_key_auth_and_network_domain_errors
     )
     try:
         with pytest.raises(HomeboxConnectionError):
-            await ToolExecutor().execute(
-                "list_tags",
-                {},
-                context=ToolExecutionContext.for_gateway(network_gateway),
-            )
+            await ChatTools(network_gateway, ChatSession(), Receipts()).execute("list_tags", {})
     finally:
         await network_client.aclose()
 
@@ -381,9 +372,7 @@ async def test_sse_domain_error_uses_safe_structured_contract() -> None:
                 user_message="Homebox is unavailable. Please retry.",
             )
 
-    events = [
-        event async for event in _event_generator(cast(ChatOrchestrator, FailingOrchestrator()), "hello", "unused")
-    ]
+    events = [event async for event in _event_generator(cast(ChatOrchestrator, FailingOrchestrator()), "hello")]
     payload = json.loads(events[0]["data"])
     assert payload == {"message": "Homebox is unavailable. Please retry.", "code": "HOMEBOX_UNAVAILABLE"}
     assert "private socket detail" not in events[0]["data"]

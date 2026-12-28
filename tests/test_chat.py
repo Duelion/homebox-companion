@@ -10,13 +10,14 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from chat_helpers import chat_tools
 
 from homebox_companion.chat.orchestrator import ChatOrchestrator
 from homebox_companion.chat.session import ChatSession, PendingApproval, create_approval_id
 from homebox_companion.chat.store import MemorySessionStore
 from homebox_companion.chat.stream import ChatEvent, ChatEventType
+from homebox_companion.chat.tools import ChatTools
 from homebox_companion.chat.types import ChatMessage, ToolCall
-from homebox_companion.mcp.executor import ToolExecutor
 
 # =============================================================================
 # ChatMessage Tests
@@ -460,12 +461,12 @@ class TestChatOrchestrator:
         return ChatSession()
 
     @pytest.fixture
-    def executor(self, mock_client: MagicMock) -> ToolExecutor:
-        """Create a ToolExecutor with mocked client."""
-        return ToolExecutor(mock_client)
+    def executor(self, mock_client: MagicMock) -> ChatTools:
+        """Create a ChatTools with mocked client."""
+        return chat_tools(mock_client)
 
     @pytest.fixture
-    def orchestrator(self, session: ChatSession, executor: ToolExecutor) -> ChatOrchestrator:
+    def orchestrator(self, session: ChatSession, executor: ChatTools) -> ChatOrchestrator:
         """Create orchestrator with mocked dependencies."""
         return ChatOrchestrator(session=session, executor=executor)
 
@@ -487,7 +488,7 @@ class TestChatOrchestrator:
             return_value=mock_router,
         ):
             events = []
-            async for event in orchestrator.process_message("Hi", "token"):
+            async for event in orchestrator.process_message("Hi"):
                 events.append(event)
 
         assert len(session.messages) >= 1
@@ -536,7 +537,7 @@ class TestChatOrchestrator:
             return_value=mock_router,
         ):
             events = []
-            async for event in orchestrator.process_message("Help me", "token"):
+            async for event in orchestrator.process_message("Help me"):
                 events.append(event)
 
         text_events = [e for e in events if e.type == ChatEventType.TEXT]
@@ -567,7 +568,7 @@ class TestChatOrchestrator:
             return_value=mock_router,
         ):
             events = []
-            async for event in orchestrator.process_message("Test", "token"):
+            async for event in orchestrator.process_message("Test"):
                 events.append(event)
 
         assert events[-1].type == ChatEventType.DONE
@@ -585,7 +586,7 @@ class TestChatOrchestrator:
             return_value=mock_router,
         ):
             events = []
-            async for event in orchestrator.process_message("Test", "token"):
+            async for event in orchestrator.process_message("Test"):
                 events.append(event)
 
         error_events = [e for e in events if e.type == ChatEventType.ERROR]
@@ -599,17 +600,18 @@ class TestChatOrchestrator:
 
         This tests the exact scenario that triggered the original bug:
         1. User asks a question
-        2. LLM makes a search_items call
+        2. LLM makes a list_items call
         3. LLM receives results and makes a get_item call
         4. LLM provides final response
 
         The key assertion is that the session message sequence is valid:
         each tool message must be preceded by an assistant message with tool_calls.
         """
-        executor = ToolExecutor(mock_client)
+        executor = chat_tools(mock_client)
         orchestrator = ChatOrchestrator(session=session, executor=executor)
 
-        # search_items is served by the client's list_items query
+        mock_client.get_item_path = AsyncMock(return_value=[])
+        # list_items is served by the client's list_items query
         mock_client.list_items = AsyncMock(
             return_value={
                 "items": [{"id": "item-123", "name": "Picture Hanging Wire"}],
@@ -693,9 +695,9 @@ class TestChatOrchestrator:
             call_sequence += 1
             if call_sequence == 1:
                 return create_streaming_tool_response(
-                    "search_items",
-                    {"query": "wire", "compact": True},
-                    "call_search_items",
+                    "list_items",
+                    {"query": "wire"},
+                    "call_list_items",
                 )
             elif call_sequence == 2:
                 return create_streaming_tool_response("get_item", {"item_id": "item-123"}, "call_get_item")
@@ -711,7 +713,7 @@ class TestChatOrchestrator:
             return_value=mock_router,
         ):
             events = []
-            async for event in orchestrator.process_message("What wire do I have?", "token"):
+            async for event in orchestrator.process_message("What wire do I have?"):
                 events.append(event)
 
         # Verify we got the expected events
@@ -758,7 +760,7 @@ class TestChatOrchestrator:
     @pytest.mark.asyncio
     async def test_recursion_depth_limit(self, mock_client: MagicMock, session: ChatSession):
         """Orchestrator should stop after MAX_TOOL_RECURSION_DEPTH iterations."""
-        executor = ToolExecutor(mock_client)
+        executor = chat_tools(mock_client)
         orchestrator = ChatOrchestrator(session=session, executor=executor)
 
         # Mock a tool that always exists
@@ -822,7 +824,7 @@ class TestChatOrchestrator:
             return_value=mock_router,
         ):
             events = []
-            async for event in orchestrator.process_message("Test", "token"):
+            async for event in orchestrator.process_message("Test"):
                 events.append(event)
 
         # When max recursion is hit, the orchestrator lets the LLM generate

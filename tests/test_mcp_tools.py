@@ -546,10 +546,10 @@ class TestMCPToolsLive:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "tool_name,params", [("get_item", {"item_id": "drill"}), ("get_item_by_asset_id", {"asset_id": "000-001"})]
+    "tool_name,params", [("get_item", {"item_id": "drill"}), ("get_item", {"asset_id": "000-001"})]
 )
 async def test_chat_executor_keeps_custom_fields_in_model_result(mock_client, tool_name, params):
-    from homebox_companion.mcp.executor import ToolExecutor
+    from chat_helpers import chat_tools
 
     mock_client.get_item_by_asset_id = AsyncMock(return_value={"id": "drill"})
     mock_client.get_item.return_value = {
@@ -557,12 +557,11 @@ async def test_chat_executor_keeps_custom_fields_in_model_result(mock_client, to
         "name": "Drill",
         "fields": [{"name": "QA Material", "type": "text", "textValue": "Steel"}],
     }
-    executor = ToolExecutor(mock_client)
-    result = await executor.execute(tool_name, params, token="session-token")
+    mock_client.get_item_path = AsyncMock(return_value=[])
+    executor = chat_tools(mock_client)
+    result = await executor.execute(tool_name, params)
     assert result.success
-    assert result.model_dump()["data"]["fields"][0]["textValue"] == "Steel"
-    schema = next(schema for schema in executor.get_tool_schemas() if schema["function"]["name"] == "search_items")
-    assert "fetch get_item" in schema["function"]["parameters"]["properties"]["compact"]["description"]
+    assert result.model_dump()["data"]["item"]["fields"][0]["textValue"] == "Steel"
 
 
 class TestGetPurchasePriceStatistics:
@@ -775,21 +774,12 @@ async def test_conflicting_detail_does_not_overwrite_scope(mock_client):
 
 
 @pytest.mark.asyncio
-async def test_stats_rate_limit_and_http_timeout(mock_client, monkeypatch):
+async def test_stats_rate_limit(mock_client):
     from homebox_companion.core.exceptions import HomeboxAPIError
-    from homebox_companion.mcp.tools import _read_detail
-    from server.api import mcp
+    from homebox_companion.inventory.statistics import _read_detail
 
     mock_client.get_item.side_effect = [HomeboxAPIError("busy", context={"status_code": 429}), {"id": "a"}]
-    assert await _read_detail(mock_client, "dummy", "a") == {"id": "a"}
-    request = MagicMock()
-    request.json = AsyncMock(return_value={"token": "dummy"})
-    monkeypatch.setattr(mcp, "get_homebox_access", AsyncMock())
-    executor = MagicMock()
-    executor.get_tool.return_value = GetInventoryStatisticsTool()
-    executor.execute = AsyncMock(side_effect=TimeoutError())
-    response = await mcp.execute_mcp_tool("get_inventory_statistics", request, executor, mock_client)
-    assert response.status_code == 504
+    assert await _read_detail(mock_client, "a") == {"id": "a"}
 
 
 @pytest.mark.asyncio

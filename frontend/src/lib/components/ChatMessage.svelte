@@ -237,6 +237,13 @@
 				</p>
 			{/if}
 
+			{#each message.executedActions ?? [] as action (action)}
+				{#if !action.success && !action.rejected && action.error}
+					<p role="alert" class="mt-2 text-body-sm wrap-anywhere text-warning-300">
+						<strong>{action.entityName || action.toolName}</strong> · {action.error}
+					</p>
+				{/if}
+			{/each}
 			{#each receipts as receipt (receipt)}
 				<div
 					class="mt-2 rounded-lg border border-success-500/30 bg-success-500/10 px-3 py-2 text-body-sm wrap-anywhere"

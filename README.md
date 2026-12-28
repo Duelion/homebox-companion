@@ -155,6 +155,17 @@ access through your network or reverse proxy. See the
 [deployment guide](docs/deployment.md#homebox-api-keys-and-access) for key rotation
 and chat server requirements.
 
+### Streamable HTTP MCP server
+
+Connect a trusted client to `http://127.0.0.1:8000/mcp/read-only` for inventory
+search, details, locations, tags, statistics and attachment metadata. The independent
+`/mcp/read-write` profile adds immediate creates and updates. Deletion requires
+a separate switch. Compatible hosts can also transfer JPEG, PNG and PDF attachments.
+Both profiles default to off, require a server-side Homebox key and work without chat or an LLM key.
+
+See [private MCP setup](docs/deployment.md#private-mcp-profiles) for credentials,
+write retries, file support, network isolation and a Codex example. Protect the normal app separately.
+
 ### Shared settings
 
 Authenticated Homebox users can manage shared settings, AI model profiles, custom fields and server logs without additional account configuration. In API-key mode, access uses the configured key's Homebox identity. Homebox credentials are revalidated when accessing Companion's local settings and logs.
@@ -472,7 +483,12 @@ model and account limits; increasing them does not raise the provider's limits.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `HBC_CHAT_ENABLED` | `true` | Enable AI Chat and MCP endpoints |
+| `HBC_CHAT_ENABLED` | `true` | Enable AI Chat |
+| `HBC_MCP_READ_ONLY_ENABLED` | `false` | Serve the Streamable HTTP reader with a configured Homebox key outside demo mode |
+| `HBC_MCP_READ_ONLY_TOKEN` | Empty | Optional bearer token for every reader request. An empty token allows network access without authentication |
+| `HBC_MCP_READ_WRITE_ENABLED` | `false` | Enable the independent reader and writer at `/mcp/read-write` |
+| `HBC_MCP_READ_WRITE_TOKEN` | Empty | Optional bearer token for the writer. Anyone reaching a tokenless writer can change inventory |
+| `HBC_MCP_READ_WRITE_ALLOW_DELETE` | `false` | Allow deletion of items, locations, tags and individual attachments through the writer |
 | `HBC_CHAT_MAX_HISTORY` | `20` | Maximum recent messages included in model context |
 | `HBC_CHAT_APPROVAL_TIMEOUT` | `300` | Seconds before pending inventory-change approvals expire |
 | `HBC_CHAT_MAX_RESPONSE_TOKENS` | `0` | Maximum model response tokens for chat; `0` sets no explicit limit |

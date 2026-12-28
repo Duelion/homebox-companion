@@ -58,5 +58,6 @@ test('saves two views of a reviewed item through Companion to Homebox', async ({
 	await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Smoke desk lamp recovered');
 	await confirmItems(page, 1);
 	await submitItems(page);
-	await expect(page).toHaveURL(/\/success$/);
+	// Wait for creation, enrichment, asset assignment and both attachment uploads.
+	await expect(page).toHaveURL(/\/success$/, { timeout: 20_000 });
 });

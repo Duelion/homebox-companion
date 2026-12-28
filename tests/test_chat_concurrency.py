@@ -9,18 +9,18 @@ from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from chat_helpers import chat_tools
 from fastapi import FastAPI, HTTPException, Request
 from sse_starlette.sse import EventSourceResponse
 
 from homebox_companion.chat.approvals import ApprovalService
+from homebox_companion.chat.cards import ToolResult
 from homebox_companion.chat.orchestrator import ChatOrchestrator
 from homebox_companion.chat.session import ChatSession, PendingApproval
 from homebox_companion.chat.stream import ChatEventType
 from homebox_companion.chat.types import ChatMessage, ToolCall
 from homebox_companion.core.config import Settings
 from homebox_companion.core.exceptions import HomeboxAuthError
-from homebox_companion.mcp.executor import ToolExecutor
-from homebox_companion.mcp.types import ToolResult
 from server.api.chat import _claim_session, _SessionEventSourceResponse, approve_action, clear_history
 
 
@@ -36,25 +36,25 @@ def _pending_session() -> ChatSession:
 @pytest.mark.asyncio
 async def test_approval_is_claimed_before_write_and_cannot_execute_twice(monkeypatch: pytest.MonkeyPatch) -> None:
     session = _pending_session()
-    executor = ToolExecutor()
+    executor = chat_tools()
     started = asyncio.Event()
     release = asyncio.Event()
     calls = 0
 
-    async def execute(_name: str, _params: dict[str, object], _token: str) -> ToolResult:
+    async def execute(_name: str, _params: dict[str, object]) -> ToolResult:
         nonlocal calls
         calls += 1
         started.set()
         await release.wait()
         return ToolResult(success=True, data={"id": "tag-1"})
 
-    monkeypatch.setattr(executor, "execute", execute)
+    monkeypatch.setattr(executor, "commit", execute)
     service = ApprovalService(session, executor)
-    first = asyncio.create_task(service.execute("approval-1", "token"))
+    first = asyncio.create_task(service.execute("approval-1"))
     await started.wait()
     assert session.list_pending_approvals() == []
     with pytest.raises(ValueError, match="not found or expired"):
-        await service.execute("approval-1", "token")
+        await service.execute("approval-1")
     assert not service.reject("approval-1", "too late")
     release.set()
     result, _ = await first
@@ -67,17 +67,17 @@ async def test_cancelled_write_keeps_approval_consumed_and_marks_outcome_uncerta
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     session = _pending_session()
-    executor = ToolExecutor()
+    executor = chat_tools()
     started = asyncio.Event()
 
-    async def execute(_name: str, _params: dict[str, object], _token: str) -> ToolResult:
+    async def execute(_name: str, _params: dict[str, object]) -> ToolResult:
         started.set()
         await asyncio.Event().wait()
         raise AssertionError("unreachable")
 
-    monkeypatch.setattr(executor, "execute", execute)
+    monkeypatch.setattr(executor, "commit", execute)
     service = ApprovalService(session, executor)
-    task = asyncio.create_task(service.execute("approval-1", "token"))
+    task = asyncio.create_task(service.execute("approval-1"))
     await started.wait()
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -85,7 +85,7 @@ async def test_cancelled_write_keeps_approval_consumed_and_marks_outcome_uncerta
     assert session.list_pending_approvals() == []
     assert "result is unknown" in json.loads(session.messages[0].content)["error"]
     with pytest.raises(ValueError, match="not found or expired"):
-        await service.execute("approval-1", "token")
+        await service.execute("approval-1")
 
 
 def test_busy_session_rejects_overlapping_operations() -> None:
@@ -134,10 +134,10 @@ async def test_orchestrator_uses_injected_chat_setting() -> None:
     session = ChatSession()
     orchestrator = ChatOrchestrator(
         session=session,
-        executor=ToolExecutor(),
+        executor=chat_tools(),
         app_settings=Settings(_env_file=None, chat_enabled=False),
     )
-    events = [event async for event in orchestrator.process_message("hello", "token")]
+    events = [event async for event in orchestrator.process_message("hello")]
     assert len(events) == 1 and events[0].type == ChatEventType.ERROR
     assert session.messages == []
 
@@ -145,11 +145,11 @@ async def test_orchestrator_uses_injected_chat_setting() -> None:
 @pytest.mark.asyncio
 async def test_cancelled_read_stream_keeps_matching_tool_result(monkeypatch: pytest.MonkeyPatch) -> None:
     session = ChatSession()
-    executor = ToolExecutor()
+    executor = chat_tools()
     monkeypatch.setattr(executor, "get_tool", lambda _name: SimpleNamespace(Params=lambda **_: None))
     monkeypatch.setattr(executor, "requires_approval", lambda _name: False)
     orchestrator = ChatOrchestrator(session=session, executor=executor)
-    stream = orchestrator._handle_tool_calls("", [ToolCall(id="call-1", name="read_tool", arguments={})], "", [])
+    stream = orchestrator._handle_tool_calls("", [ToolCall(id="call-1", name="read_tool", arguments={})], [])
 
     assert (await anext(stream)).type == ChatEventType.TOOL_START
     await stream.aclose()
@@ -163,16 +163,16 @@ async def test_cancelled_read_stream_keeps_matching_tool_result(monkeypatch: pyt
 @pytest.mark.asyncio
 async def test_display_info_failure_keeps_matching_tool_result(monkeypatch: pytest.MonkeyPatch) -> None:
     session = ChatSession()
-    executor = ToolExecutor()
+    executor = chat_tools()
     monkeypatch.setattr(executor, "get_tool", lambda _name: SimpleNamespace(Params=lambda **_: None))
     monkeypatch.setattr(executor, "requires_approval", lambda _name: True)
 
-    async def fail_display_info(_name: str, _params: dict[str, object], _token: str) -> None:
+    async def fail_display_info(_name: str, _params: dict[str, object], _observations=None) -> None:
         raise RuntimeError("display lookup failed")
 
-    monkeypatch.setattr(executor, "get_display_info", fail_display_info)
+    monkeypatch.setattr(executor, "preview", fail_display_info)
     orchestrator = ChatOrchestrator(session=session, executor=executor)
-    stream = orchestrator._handle_tool_calls("", [ToolCall(id="call-1", name="write_tool", arguments={})], "", [])
+    stream = orchestrator._handle_tool_calls("", [ToolCall(id="call-1", name="write_tool", arguments={})], [])
 
     with pytest.raises(RuntimeError, match="display lookup failed"):
         _ = [event async for event in stream]
@@ -187,10 +187,10 @@ async def test_display_info_failure_keeps_matching_tool_result(monkeypatch: pyte
 @pytest.mark.asyncio
 async def test_invalid_write_is_returned_to_model_instead_of_queued(monkeypatch: pytest.MonkeyPatch) -> None:
     session = ChatSession()
-    orchestrator = ChatOrchestrator(session=session, executor=ToolExecutor())
+    orchestrator = ChatOrchestrator(session=session, executor=chat_tools())
     continued: list[int] = []
 
-    async def continue_with_results(_token: str, _tools: object, depth: int):
+    async def continue_with_results(_tools: object, depth: int):
         continued.append(depth)
         return
         yield
@@ -198,7 +198,7 @@ async def test_invalid_write_is_returned_to_model_instead_of_queued(monkeypatch:
     monkeypatch.setattr(orchestrator, "_continue_with_results", continue_with_results)
     call = ToolCall(id="call-1", name="update_item", arguments={"item_id": "i", "parent_id": "p", "location_id": "l"})
 
-    _ = [event async for event in orchestrator._handle_tool_calls("", [call], "", [])]
+    _ = [event async for event in orchestrator._handle_tool_calls("", [call], [])]
 
     assert session.pending_approvals == {}
     assert "Pass only one of parent_id, location_id or clear_parent" in session.get_history()[1]["content"]
@@ -236,14 +236,14 @@ async def test_invalid_approval_edit_leaves_approval_pending(monkeypatch: pytest
     session.add_pending_approval(
         PendingApproval(id="approval-1", tool_name="update_item", parameters={"item_id": "i", "location_id": "l"})
     )
-    executor = ToolExecutor()
+    executor = chat_tools()
 
     async def execute(*_args: object) -> ToolResult:
         raise AssertionError("invalid edits must not execute")
 
-    monkeypatch.setattr(executor, "execute", execute)
+    monkeypatch.setattr(executor, "commit", execute)
 
-    result, _ = await ApprovalService(session, executor).execute("approval-1", "", modified_params={"parent_id": "p"})
+    result, _ = await ApprovalService(session, executor).execute("approval-1", modified_params={"parent_id": "p"})
 
     assert result.success is False
     assert "Pass only one of parent_id, location_id or clear_parent" in (result.error or "")
@@ -253,12 +253,12 @@ async def test_invalid_approval_edit_leaves_approval_pending(monkeypatch: pytest
 @pytest.mark.asyncio
 async def test_approval_domain_errors_reach_the_central_handler(monkeypatch: pytest.MonkeyPatch) -> None:
     session = _pending_session()
-    executor = ToolExecutor()
+    executor = chat_tools()
 
     async def execute(*_args: object) -> ToolResult:
         raise HomeboxAuthError("token expired upstream")
 
-    monkeypatch.setattr(executor, "execute", execute)
+    monkeypatch.setattr(executor, "commit", execute)
 
     # Re-raised so the app handler returns 401 AUTH_FAILED and the frontend can re-authenticate.
     with pytest.raises(HomeboxAuthError):
@@ -269,12 +269,12 @@ async def test_approval_domain_errors_reach_the_central_handler(monkeypatch: pyt
 @pytest.mark.asyncio
 async def test_unexpected_approval_error_hides_its_details(monkeypatch: pytest.MonkeyPatch) -> None:
     session = _pending_session()
-    executor = ToolExecutor()
+    executor = chat_tools()
 
     async def execute(*_args: object) -> ToolResult:
         raise RuntimeError("upstream body with secret-token")
 
-    monkeypatch.setattr(executor, "execute", execute)
+    monkeypatch.setattr(executor, "commit", execute)
 
     response = await approve_action("approval-1", _chat_request(), session, executor)
 
@@ -286,7 +286,7 @@ async def test_unexpected_approval_error_hides_its_details(monkeypatch: pytest.M
 @pytest.mark.asyncio
 async def test_long_purchase_price_scan_has_own_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
     # Advance the loop clock through two 1,000-item scans sharing ten slots
-    # at 650 ms/read. Exercise production deadlines without waiting 130 seconds.
+    # at 650 ms/read. Exercise production deadlines without waiting 200 seconds.
     loop = asyncio.get_running_loop()
     clock = loop.time
     elapsed = 0.0
@@ -302,23 +302,23 @@ async def test_long_purchase_price_scan_has_own_deadline(monkeypatch: pytest.Mon
     async def get_item(_token, item_id):
         nonlocal elapsed
         if not elapsed:
-            elapsed = 130.0
+            elapsed = 200.0
         await asyncio.sleep(0)
         return {**entries[int(item_id)], "purchasePrice": 0 if int(item_id) < 400 else 100}
 
-    async def stuck(_token):
+    async def stuck(_token, **_kwargs):
         await asyncio.Event().wait()
 
     client.list_items = AsyncMock(side_effect=list_items)
     client.get_item = AsyncMock(side_effect=get_item)
-    client.get_statistics = AsyncMock(side_effect=stuck)
+    client.list_locations = AsyncMock(side_effect=stuck)
     session = ChatSession()
-    orchestrator = ChatOrchestrator(session=session, executor=ToolExecutor(client))
+    orchestrator = ChatOrchestrator(session=session, executor=chat_tools(client))
     calls = [
-        ToolCall(id="regular", name="get_statistics", arguments={}),
+        ToolCall(id="regular", name="list_locations", arguments={}),
         ToolCall(id="scan", name="get_inventory_statistics", arguments={"tag_name": "Records", "unpriced_limit": 0}),
     ]
-    events = [event async for event in orchestrator._execute_tools_parallel(calls, "token")]
+    events = [event async for event in orchestrator._execute_tools_parallel(calls)]
     results = [event.data["result"] for event in events if event.type == ChatEventType.TOOL_RESULT]
     assert len(results) == 2
     assert not results[0]["success"] and "timed out" in results[0]["error"]
@@ -336,12 +336,7 @@ async def test_chat_price_scan_of_overlapping_tags(monkeypatch: pytest.MonkeyPat
     from homebox_companion.chat import orchestrator as orchestration
     from homebox_companion.chat.llm_client import LLMClient
 
-    monkeypatch.setattr(orchestration, "TOOL_EXECUTION_TIMEOUT", 0.05)
-    monkeypatch.setattr(
-        orchestration,
-        "TOOL_EXECUTION_TIMEOUT_OVERRIDES",
-        {"get_inventory_statistics": 1.0 if failure == "timeout" else 5.0},
-    )
+    monkeypatch.setattr(orchestration, "tool_timeout", lambda name: 1.0 if failure == "timeout" else 5.0)
     client = MagicMock()
     client.list_tags = AsyncMock(return_value=[{"id": "a", "name": "Records"}, {"id": "b", "name": "Collection"}])
     rows = [{"id": str(i), "name": f"Record {i}"} for i in range(1000)]
@@ -387,10 +382,8 @@ async def test_chat_price_scan_of_overlapping_tags(monkeypatch: pytest.MonkeyPat
         yield SimpleNamespace(choices=[SimpleNamespace(delta=delta, message=None)], usage=None)
 
     monkeypatch.setattr(llm, "complete_stream", complete_stream)
-    orchestrator = ChatOrchestrator(session=session, executor=ToolExecutor(client), llm=llm)
-    events = [
-        event async for event in orchestrator.process_message("Compare prices in Records and Collection", "token")
-    ]
+    orchestrator = ChatOrchestrator(session=session, executor=chat_tools(client), llm=llm)
+    events = [event async for event in orchestrator.process_message("Compare prices in Records and Collection")]
     results = [event.data["result"] for event in events if event.type == ChatEventType.TOOL_RESULT]
     assert len(results) == 1 and results == continuation_results
     assert events[-1].type == ChatEventType.DONE
@@ -425,16 +418,14 @@ async def test_edited_price_reaches_followup_as_user_approved(monkeypatch: pytes
             tool_call_id="call-1",
         )
     )
-    executor = ToolExecutor()
+    executor = chat_tools()
     monkeypatch.setattr(
-        executor, "execute", AsyncMock(return_value=ToolResult(success=True, data={"purchasePrice": 18.94}))
+        executor, "commit", AsyncMock(return_value=ToolResult(success=True, data={"purchase_price": 18.94}))
     )
-    await ApprovalService(session, executor).execute(
-        "approval-1", "", modified_params={"item_id": "i", "purchase_price": 18.95}
-    )
+    await ApprovalService(session, executor).execute("approval-1", modified_params={"purchase_price": 18.95})
     history = json.loads(session.messages[-1].content or "{}")
     assert history["user_edited_fields"] == ["purchase_price"]
-    assert history["data"]["purchasePrice"] == 18.94
+    assert history["data"]["purchase_price"] == 18.94
 
 
 @pytest.mark.asyncio
@@ -442,13 +433,13 @@ async def test_approval_logs_omit_private_edit_values(monkeypatch: pytest.Monkey
     from loguru import logger
 
     session = _pending_session()
-    executor = ToolExecutor()
-    monkeypatch.setattr(executor, "execute", AsyncMock(return_value=ToolResult(success=True)))
+    executor = chat_tools()
+    monkeypatch.setattr(executor, "commit", AsyncMock(return_value=ToolResult(success=True)))
     records: list[str] = []
     sink = logger.add(lambda event: records.append(str(event)), level="INFO")
     try:
         service = ApprovalService(session, executor)
-        await service.execute("approval-1", "", modified_params={"name": "private-edit"})
+        await service.execute("approval-1", modified_params={"name": "private-edit"})
     finally:
         logger.remove(sink)
     assert "create_tag" in "".join(records)

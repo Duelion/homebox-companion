@@ -229,3 +229,17 @@ class SecurityHeadersMiddleware:
             await send(message)
 
         await self.app(scope, receive, send_wrapper)
+
+
+class DisabledMCPRoutes:
+    """Reserve disabled endpoints ahead of CORS and the browser SPA fallback."""
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        path = scope.get("path", "")
+        if scope["type"] == "http" and (path in {"/mcp", "/api/mcp"} or path.startswith(("/mcp/", "/api/mcp/"))):
+            await JSONResponse({}, status_code=404)(scope, receive, send)
+            return
+        await self.app(scope, receive, send)

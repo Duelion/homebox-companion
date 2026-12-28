@@ -5,7 +5,7 @@ for the conversational assistant.
 
 Uses the refactored service architecture:
 - ChatOrchestrator: Thin facade for chat flow
-- ToolExecutor: Centralized tool execution
+- ChatTools: Centralized tool execution
 - ChatSession: Pure state management
 - ApprovalService: Approval lifecycle handling
 - SessionStoreProtocol: Pluggable session storage
@@ -14,7 +14,7 @@ Uses the refactored service architecture:
 from __future__ import annotations
 
 import json
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -27,10 +27,11 @@ from homebox_companion.chat.approvals import ApprovalService
 from homebox_companion.chat.orchestrator import ChatOrchestrator
 from homebox_companion.chat.session import ChatSession
 from homebox_companion.chat.stream import StreamEmitter
+from homebox_companion.chat.tools import ChatTools
 from homebox_companion.core.exceptions import HomeboxCompanionError
-from homebox_companion.mcp.executor import ToolExecutor
+from homebox_companion.homebox.client import HomeboxGateway
 
-from ..dependencies import get_bound_executor, get_session
+from ..dependencies import get_session, get_verified_gateway
 from .auth import RateLimiter
 
 router = APIRouter()
@@ -39,20 +40,18 @@ router = APIRouter()
 _chat_limiter = RateLimiter()
 
 
-class ApprovalOutcomeContext(BaseModel):
-    """Approval outcome for AI context injection."""
-
-    tool_name: str
-    outcome: Literal["approved", "rejected"]
-    success: bool | None = None
-    item_name: str | None = None
+def get_bound_executor(
+    request: Request,
+    gateway: Annotated[HomeboxGateway, Depends(get_verified_gateway)],
+    session: Annotated[ChatSession, Depends(get_session)],
+) -> ChatTools:
+    return ChatTools(gateway, session, request.app.state.receipts)
 
 
 class ChatMessageRequest(BaseModel):
     """Request body for sending a chat message."""
 
     message: str
-    approval_context: list[ApprovalOutcomeContext] | None = None
 
 
 class ApprovalResponse(BaseModel):
@@ -66,6 +65,7 @@ class ApproveRequest(BaseModel):
     """Optional request body for approve action with modified parameters."""
 
     parameters: dict[str, Any] | None = None
+    confirm_delete: bool = False
 
 
 def _claim_session(session: ChatSession, operation: str) -> None:
@@ -88,22 +88,18 @@ class _SessionEventSourceResponse(EventSourceResponse):
 async def _event_generator(
     orchestrator: ChatOrchestrator,
     user_message: str,
-    token: str,
-    approval_context: list[dict[str, Any]] | None = None,
 ):
     """Generate SSE events from orchestrator.
 
     Args:
         orchestrator: The chat orchestrator
         user_message: User's message content
-        token: Auth token
-        approval_context: Optional approval outcomes for AI context
 
     Yields:
         SSE formatted events
     """
     try:
-        async for event in orchestrator.process_message(user_message, token, approval_context=approval_context):
+        async for event in orchestrator.process_message(user_message):
             # sse_starlette expects data as a string - must JSON-serialize dicts
             yield {
                 "event": event.type.value,
@@ -117,7 +113,7 @@ async def _event_generator(
         }
         yield {"event": "done", "data": json.dumps({})}
     except Exception:
-        logger.exception("Event generation failed")
+        logger.error("Event generation failed")
         yield {
             "event": "error",
             "data": json.dumps({"message": "Chat processing failed. Please retry.", "code": "CHAT_ERROR"}),
@@ -133,7 +129,7 @@ async def send_message(
     request: ChatMessageRequest,
     client_request: Request,
     session: Annotated[ChatSession, Depends(get_session)],
-    executor: Annotated[ToolExecutor, Depends(get_bound_executor)],
+    executor: Annotated[ChatTools, Depends(get_bound_executor)],
 ) -> EventSourceResponse:
     """Send a message and receive SSE stream of events.
 
@@ -148,9 +144,8 @@ async def send_message(
 
     Args:
         request: The chat message request
-        token: Auth token from header
         session: Chat session for this user
-        executor: Shared ToolExecutor instance
+        executor: Shared ChatTools instance
 
     Returns:
         EventSourceResponse with streaming events
@@ -164,22 +159,13 @@ async def send_message(
     # Rate limit chat messages to prevent LLM cost abuse
     _chat_limiter.check(client_request, app_settings.chat_rate_limit_rpm, context="chat messages")
 
-    # TRACE: Log incoming chat message
-    logger.trace(f"[API] Incoming chat message: {request.message}")
-
-    # Extract approval context if provided
-    approval_context: list[dict[str, Any]] | None = None
-    if request.approval_context:
-        approval_context = [ctx.model_dump() for ctx in request.approval_context]
-        logger.trace(f"[API] Approval context: {len(approval_context)} outcomes")
-
     # Create orchestrator with injected dependencies
     orchestrator = ChatOrchestrator(session=session, executor=executor, app_settings=app_settings)
     _claim_session(session, "message")
 
     try:
         response = _SessionEventSourceResponse(
-            _event_generator(orchestrator, request.message, executor.execution_token or "", approval_context),
+            _event_generator(orchestrator, request.message),
             media_type="text/event-stream",
         )
         response.session = session
@@ -216,12 +202,44 @@ async def list_pending_approvals(
     }
 
 
+@router.get("/chat/approvals/{approval_id}")
+async def approval_status(
+    approval_id: str,
+    request: Request,
+    session: Annotated[ChatSession, Depends(get_session)],
+    executor: Annotated[ChatTools, Depends(get_bound_executor)],
+):
+    if not request.app.state.settings.chat_enabled or request.app.state.settings.demo_mode:
+        raise HTTPException(status_code=403, detail="Chat unavailable.")
+    # This synchronous snapshot may run while the POST still owns the session.
+    outcome = session.outcomes.get(approval_id)
+    if outcome:
+        if (outcome.get("data") or {}).get("status") == "outcome_unknown":
+            data = executor.recover(approval_id)
+            if data:
+                return {
+                    **outcome,
+                    "data": data,
+                    "success": data["status"] == "completed",
+                    "error": data.get("message"),
+                    "confirmation": None,
+                }
+        return outcome
+    if session.get_pending_approval(approval_id):
+        return {"approval_state": "pending", "success": False, "error": "Review the action and approve again."}
+    return {
+        "approval_state": "unavailable",
+        "success": False,
+        "error": "Session unavailable. Verify Homebox before retrying.",
+    }
+
+
 @router.post("/chat/approve/{approval_id}")
 async def approve_action(
     approval_id: str,
     request: Request,
     session: Annotated[ChatSession, Depends(get_session)],
-    executor: Annotated[ToolExecutor, Depends(get_bound_executor)],
+    executor: Annotated[ChatTools, Depends(get_bound_executor)],
     body: ApproveRequest | None = None,
 ) -> JSONResponse:
     """Approve a pending action and execute it.
@@ -229,15 +247,14 @@ async def approve_action(
     Uses ApprovalService which handles:
     - Approval validation
     - Parameter merging
-    - Tool execution via ToolExecutor
+    - Tool execution via ChatTools
     - History update
     - Approval cleanup
 
     Args:
         approval_id: ID of the approval to approve
-        token: Auth token
         session: Chat session for this user
-        executor: Shared ToolExecutor instance
+        executor: Shared ChatTools instance
         body: Optional request body with modified parameters
 
     Returns:
@@ -260,7 +277,7 @@ async def approve_action(
         # Use approval service for atomic execution (validates approval internally)
         result, approval = await approval_service.execute(
             approval_id=approval_id,
-            token=executor.execution_token or "",
+            confirm_delete=bool(body and body.confirm_delete),
             modified_params=modified_params,
         )
 
@@ -276,6 +293,8 @@ async def approve_action(
         if result.metadata and result.metadata.get("warning"):
             confirmation += " " + result.metadata["warning"]
 
+        if approval_id in session.outcomes:
+            session.outcomes[approval_id]["confirmation"] = confirmation
         # Log successful approval execution for audit trail
         logger.info(
             f"Approved action executed: {approval.tool_name} (approval_id={approval_id}, success={result.success})"
@@ -283,6 +302,7 @@ async def approve_action(
 
         return JSONResponse(
             content={
+                "approval_state": "pending" if session.get_pending_approval(approval_id) else "consumed",
                 "success": result.success,
                 "tool": approval.tool_name,
                 "data": result.data,
@@ -297,11 +317,11 @@ async def approve_action(
 
     except HomeboxCompanionError:
         # The central handler maps auth and upstream failures to safe status codes and messages.
-        logger.exception(f"Approved action execution failed: {approval_id}")
+        logger.error(f"Approved action execution failed: {approval_id}")
         raise
 
     except Exception:
-        logger.exception(f"Approved action execution failed: {approval_id}")
+        logger.error(f"Approved action execution failed: {approval_id}")
         return JSONResponse(
             status_code=500,
             content={

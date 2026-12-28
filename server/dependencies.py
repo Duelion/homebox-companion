@@ -26,8 +26,9 @@ from homebox_companion.homebox.auth import (
     HomeboxAccess,
     HomeboxAuthKind,
     LegacySessionProvider,
+    default_group_id,
 )
-from homebox_companion.mcp.executor import ToolExecutor
+from homebox_companion.inventory.mutations import collection_lock
 
 if TYPE_CHECKING:
     from homebox_companion.chat.session import ChatSession
@@ -161,55 +162,6 @@ class SessionStoreHolder:
 session_store_holder = SessionStoreHolder()
 
 
-class ToolExecutorHolder:
-    """Manages the shared ToolExecutor instance.
-
-    This makes the ToolExecutor a singleton, ensuring that schema caching
-    is effective across requests rather than being recreated per-request.
-
-    Request-bound executors supply their own Homebox gateway while sharing
-    this registry and schema cache.
-
-    Usage:
-        # Get executor (auto-creates if needed):
-        executor = tool_executor_holder.get()
-
-        # In tests:
-        tool_executor_holder.reset()
-    """
-
-    def __init__(self) -> None:
-        self._executor: ToolExecutor | None = None
-
-    def get(self) -> ToolExecutor:
-        """Get or create the shared executor instance.
-
-        Returns:
-            The shared ToolExecutor instance.
-        """
-        if self._executor is None:
-            self._executor = ToolExecutor()
-            logger.debug("Created shared ToolExecutor instance")
-
-        return self._executor
-
-    def reset(self) -> None:
-        """Reset the holder (for testing).
-
-        Use this in tests to reset state between test cases.
-        """
-        self._executor = None
-
-
-# Singleton tool executor holder
-tool_executor_holder = ToolExecutorHolder()
-
-
-# =============================================================================
-# CORE DEPENDENCIES (defined first so they can be used in Depends())
-# =============================================================================
-
-
 def get_client(request: Request) -> HomeboxClient:
     """Get the shared Homebox client.
 
@@ -292,23 +244,12 @@ async def get_verified_homebox_access(
     gateway = HomeboxGateway(client, HomeboxAccess(SecretStr(token), kind, credential_scope))
     user = await gateway.get_current_user()
     user_id = user["id"]
-    default_group_id = _default_group_id(user)
-    identities[credential_scope] = (user_id, default_group_id)
-    return HomeboxAccess(SecretStr(token), kind, user_id, x_group_id or default_group_id)
-
-
-def _default_group_id(user: dict[str, object]) -> str | None:
-    """Extract Homebox's effective default group across supported response versions."""
-    direct = user.get("defaultGroupId") or user.get("groupId")
-    if isinstance(direct, str):
-        return direct
-    for key in ("defaultGroup", "group"):
-        nested = user.get(key)
-        if isinstance(nested, dict):
-            nested_id = nested.get("id")
-            if isinstance(nested_id, str):
-                return nested_id
-    return None
+    group_id = default_group_id(user)
+    effective = x_group_id or group_id
+    if not user_id.strip() or not effective or not await gateway.verifies_membership(user, effective):
+        raise HTTPException(status_code=403, detail="Homebox group access unavailable.")
+    identities[credential_scope] = (user_id, group_id)
+    return HomeboxAccess(SecretStr(token), kind, user_id, x_group_id or group_id)
 
 
 def get_gateway(
@@ -332,21 +273,10 @@ def get_verified_gateway(
 # =============================================================================
 
 
-def get_executor() -> ToolExecutor:
-    """Get the shared ToolExecutor.
-
-    This is a FastAPI dependency that returns the shared executor instance.
-    Can be overridden in tests using app.dependency_overrides[get_executor].
-    """
-    return tool_executor_holder.get()
-
-
-def get_bound_executor(
-    gateway: Annotated[HomeboxGateway, Depends(get_verified_gateway)],
-    executor: Annotated[ToolExecutor, Depends(get_executor)],
-) -> ToolExecutor:
-    """Bind request access to the lifespan-shared tool registry and schema cache."""
-    return executor.bind(gateway)
+async def get_mutation_gateway(gateway: Annotated[HomeboxGateway, Depends(get_verified_gateway)]):
+    """Bind to a verified collection before serializing browser and tool writes."""
+    async with collection_lock(gateway):
+        yield gateway
 
 
 def get_chat_context(
@@ -643,3 +573,13 @@ async def get_vision_context(
         default_tag_id=prefs.default_tag_id,
         custom_fields=persistent.custom_fields,
     )
+
+
+async def require_entity(gateway: HomeboxGateway, key: str, *, location: bool) -> dict:
+    from homebox_companion.inventory.commands import entity
+    from homebox_companion.inventory.dispatch import QueryError
+
+    try:
+        return await entity(gateway, key, location=location)
+    except QueryError as exc:
+        raise HTTPException(422, str(exc)) from exc

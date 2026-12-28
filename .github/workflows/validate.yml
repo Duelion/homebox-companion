@@ -120,6 +120,15 @@ jobs:
           enable-cache: true
       - name: Install locked dependencies
         run: uv sync --locked --all-groups
+      - name: Install pinned Caddy for MCP file transfers
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 -o caddy.tar.gz \
+            https://github.com/caddyserver/caddy/releases/download/v2.10.2/caddy_2.10.2_linux_amd64.tar.gz
+          echo "747df7ee74de188485157a383633a1a963fd9233b71fbb4a69ddcbcc589ce4e2cc82dacf5dbbe136cb51d17e14c59daeb5d9bc92487610b0f3b93680b2646546  caddy.tar.gz" | sha512sum -c -
+          tar -xzf caddy.tar.gz caddy
+          echo "HBC_TEST_CADDY=$RUNNER_TEMP/caddy" >> "$GITHUB_ENV"
       - name: Run disposable Homebox tests
         run: >-
           uv run --no-sync pytest -m live
@@ -129,6 +138,7 @@ jobs:
           tests/test_companion_auth_live.py
           tests/test_label_print_live.py
           tests/test_mcp_tools.py
+          tests/test_mcp_reader.py
           tests/test_item_relationships_live.py
 
   production-container:

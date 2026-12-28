@@ -9,10 +9,12 @@ from typing import Any
 import httpx
 import pytest
 from conftest import HomeboxAuth, HomeboxTestAccount, homebox_at_least
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
 from homebox_companion import HomeboxClient, ItemCreate
 from homebox_companion.core.config import Settings
+from homebox_companion.homebox.auth import HomeboxAccess, HomeboxAuthKind
+from homebox_companion.homebox.client import HomeboxGateway
 from homebox_companion.mcp.tools import (
     GetItemByAssetIdTool,
     GetItemTool,
@@ -22,7 +24,7 @@ from homebox_companion.mcp.tools import (
     UpdateLocationTool,
 )
 from server.app import create_app
-from server.dependencies import get_gateway
+from server.dependencies import get_gateway, get_verified_gateway
 
 pytestmark = pytest.mark.live
 
@@ -79,33 +81,11 @@ async def _assert_physical_location(
 @asynccontextmanager
 async def _companion(homebox_client: HomeboxClient, auth: HomeboxAuth) -> AsyncGenerator[httpx.AsyncClient]:
     """Serve the companion item routes through a gateway backed by the real upstream client."""
-    token = auth.token
-
-    class Gateway:
-        async def list_tags(self) -> list[dict[str, Any]]:
-            return await homebox_client.list_tags(token)
-
-        async def create_item(self, item: ItemCreate) -> dict[str, Any]:
-            return await homebox_client.create_item(token, item)
-
-        async def get_item(self, requested_id: str) -> dict[str, Any]:
-            return await homebox_client.get_item(token, requested_id)
-
-        async def update_item(self, requested_id: str, payload: dict[str, Any]) -> dict[str, Any]:
-            return await homebox_client.update_item(token, requested_id, payload)
-
-        async def update_location(self, **changes: Any) -> dict[str, Any]:
-            return await homebox_client.update_location(token, **changes)
-
-        async def delete_item(self, requested_id: str) -> None:
-            await homebox_client.delete_item(token, requested_id)
-
-        async def ensure_asset_ids(self) -> int:
-            return await homebox_client.ensure_asset_ids(token)
-
-    gateway = Gateway()
+    kind = HomeboxAuthKind.API_KEY if auth.mode == "api_key" else HomeboxAuthKind.LEGACY
+    gateway = HomeboxGateway(homebox_client, HomeboxAccess(SecretStr(auth.token), kind, "test"))
     app = create_app(Settings(disable_update_check=True))
     app.dependency_overrides[get_gateway] = lambda: gateway
+    app.dependency_overrides[get_verified_gateway] = lambda: gateway
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://companion.test") as client:
         yield client
 

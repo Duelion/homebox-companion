@@ -28,7 +28,12 @@ export interface ChatTextEvent {
 
 export interface ChatToolStartEvent {
 	type: 'tool_start';
-	data: { tool: string; execution_id?: string; params: Record<string, unknown> };
+	data: {
+		tool: string;
+		execution_id?: string;
+		timeout_seconds?: number;
+		params: Record<string, unknown>;
+	};
 }
 
 export interface ChatToolResultEvent {
@@ -41,6 +46,11 @@ export interface ChatToolResultEvent {
 }
 
 export interface ApprovalDisplayInfo {
+	current_quantity?: number;
+	destructive?: boolean;
+	generic?: boolean;
+	summary?: string;
+	editable_fields?: string[];
 	target_name?: string; // Unified target name for all action types (item, location, tag)
 	item_name?: string; // Kept for backward compatibility with item operations
 	asset_id?: string;
@@ -109,17 +119,6 @@ export interface ChatStatusResponse {
 	message_count: number;
 }
 
-/**
- * Approval outcome for AI context injection.
- * Sent with the next message to inform the AI about approval decisions.
- */
-export interface ApprovalOutcomeContext {
-	tool_name: string;
-	outcome: 'approved' | 'rejected';
-	success?: boolean;
-	item_name?: string;
-}
-
 // =============================================================================
 // SSE STREAMING
 // =============================================================================
@@ -131,8 +130,6 @@ export interface SendMessageOptions {
 	onError?: (error: Error) => void;
 	onComplete?: () => void;
 	signal?: AbortSignal;
-	/** Approval outcomes to include as context for the AI */
-	approvalContext?: ApprovalOutcomeContext[];
 }
 
 /**
@@ -159,10 +156,6 @@ export function sendMessage(message: string, options: SendMessageOptions = {}): 
 	void (async () => {
 		// TRACE: Log request start with timing
 		const startTime = performance.now();
-		log.trace(
-			`Starting chat request for message: "${message.substring(0, 100)}${message.length > 100 ? '...' : ''}"`
-		);
-
 		try {
 			const headers = buildApiHeaders({
 				'Content-Type': 'application/json',
@@ -171,13 +164,7 @@ export function sendMessage(message: string, options: SendMessageOptions = {}): 
 			});
 
 			// Build request body with optional approval context
-			const requestBody: { message: string; approval_context?: ApprovalOutcomeContext[] } = {
-				message,
-			};
-			if (options.approvalContext && options.approvalContext.length > 0) {
-				requestBody.approval_context = options.approvalContext;
-				log.trace(`Including ${options.approvalContext.length} approval outcomes in request`);
-			}
+			const requestBody = { message };
 
 			const response = await fetch(`${BASE_URL}/chat/messages`, {
 				method: 'POST',
@@ -244,7 +231,6 @@ export function sendMessage(message: string, options: SendMessageOptions = {}): 
 							if (currentEvent !== 'text') {
 								log.debug('SSE event:', {
 									type: currentEvent,
-									dataPreview: typeof data === 'object' ? Object.keys(data) : data,
 								});
 							}
 
@@ -280,7 +266,7 @@ export function sendMessage(message: string, options: SendMessageOptions = {}): 
 								options.onComplete?.();
 							}
 						} catch {
-							log.warn('Failed to parse SSE data - raw data:', rawData);
+							log.warn('Failed to parse SSE data');
 						}
 						currentEvent = null;
 					}
@@ -317,6 +303,7 @@ export async function getPendingApprovals(): Promise<PendingApproval[]> {
 }
 
 interface ApprovalResult {
+	approval_state: 'consumed' | 'pending' | 'unavailable';
 	success: boolean;
 	confirmation?: string;
 	error?: string;
@@ -331,14 +318,39 @@ interface ApprovalResult {
  */
 export async function approveAction(
 	approvalId: string,
-	modifiedParams?: Record<string, unknown>
+	modifiedParams?: Record<string, unknown>,
+	confirmDelete = false
 ): Promise<ApprovalResult> {
-	log.info(`Approving action: ${approvalId}`, modifiedParams ? { modifiedParams } : undefined);
-	return request<ApprovalResult>(`/chat/approve/${approvalId}`, {
-		method: 'POST',
-		headers: chatContextHeader(),
-		body: modifiedParams ? JSON.stringify({ parameters: modifiedParams }) : undefined,
-	});
+	const headers = chatContextHeader();
+	try {
+		return await request<ApprovalResult>('/chat/approve/' + approvalId, {
+			method: 'POST',
+			skipAuthRetry: true,
+			headers,
+			body: JSON.stringify({
+				parameters: modifiedParams,
+				confirm_delete: confirmDelete || undefined,
+			}),
+		});
+	} catch {
+		// A disconnected POST may already have committed. Never resubmit a write automatically.
+		for (const delay of [0, 250, 500, 1000, 2000, 2000]) {
+			if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+			try {
+				const status = await request<ApprovalResult>('/chat/approvals/' + approvalId, { headers });
+				if ((status.data as { status?: string } | undefined)?.status !== 'in_progress')
+					return status;
+			} catch {
+				// A busy or disconnected server may still be committing this request.
+			}
+		}
+		return {
+			approval_state: 'unavailable',
+			success: false,
+			error:
+				'Could not confirm completion. Verify Homebox before making another change. Do not repeat.',
+		};
+	}
 }
 
 /**

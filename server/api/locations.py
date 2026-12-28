@@ -12,7 +12,7 @@ from homebox_companion import HomeboxGateway
 from homebox_companion.core.exceptions import HomeboxAuthError, HomeboxCompanionError
 from homebox_companion.homebox.totals import location_totals
 
-from ..dependencies import get_gateway
+from ..dependencies import get_gateway, get_mutation_gateway, require_entity
 from ..schemas.locations import LocationCreate, LocationUpdate
 
 router = APIRouter()
@@ -147,9 +147,11 @@ async def get_location(
 @router.post("/locations")
 async def create_location(
     data: LocationCreate,
-    gateway: Annotated[HomeboxGateway, Depends(get_gateway)],
+    gateway: Annotated[HomeboxGateway, Depends(get_mutation_gateway)],
 ) -> dict[str, Any]:
     """Create a new location."""
+    if data.parent_id:
+        await require_entity(gateway, data.parent_id, location=True)
     return await gateway.create_location(
         name=data.name,
         description=data.description,
@@ -161,10 +163,13 @@ async def create_location(
 async def update_location(
     location_id: str,
     data: LocationUpdate,
-    gateway: Annotated[HomeboxGateway, Depends(get_gateway)],
+    gateway: Annotated[HomeboxGateway, Depends(get_mutation_gateway)],
 ) -> dict[str, Any]:
     """Update an existing location."""
     try:
+        await require_entity(gateway, location_id, location=True)
+        if data.parent_id:
+            await require_entity(gateway, data.parent_id, location=True)
         return await gateway.update_location(
             location_id=location_id,
             name=data.name,

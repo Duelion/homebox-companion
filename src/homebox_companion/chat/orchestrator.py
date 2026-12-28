@@ -2,7 +2,7 @@
 
 This module provides the orchestration layer that coordinates:
 - LLM communication via LLMClient
-- Tool execution via ToolExecutor
+- Tool execution via ChatTools
 - Session state via ChatSession
 - Event generation via StreamEmitter
 
@@ -25,20 +25,21 @@ from pydantic import ValidationError
 from homebox_companion.core.llm_logging import log_interaction
 
 from ..core.config import Settings, settings
-from ..mcp.executor import ToolExecutor
+from ..inventory.dispatch import QueryError
 from .llm_client import LLMClient, TokenUsage
-from .session import ApprovalOutcome, ChatSession, PendingApproval, create_approval_id
+from .session import ChatSession, PendingApproval, create_approval_id
 from .stream import ChatEvent, StreamEmitter
+from .tools import CHAT, ChatTools
 from .types import ChatMessage, ToolCall
 
 # Maximum recursion depth for tool call continuations
 # Prevents infinite loops if LLM keeps making tool calls
 MAX_TOOL_RECURSION_DEPTH = 25
 
-# Inventory scans share ten Homebox detail slots across sessions. Two concurrent
-# 1,000-item scans at 650 ms per read need about 130 seconds, including queue time.
-TOOL_EXECUTION_TIMEOUT = 60.0
-TOOL_EXECUTION_TIMEOUT_OVERRIDES = {"get_inventory_statistics": 300.0}
+
+def tool_timeout(name: str) -> float:
+    operation = CHAT.get(name)
+    return operation.timeout if operation else 60
 
 
 # =============================================================================
@@ -162,7 +163,7 @@ class ToolCallAccumulator:
             tool_calls.append(ToolCall(id=tc_data["id"], name=tc_data["name"], arguments=args))
 
         for tc in tool_calls:
-            logger.trace(f"[CHAT] Tool call: {tc.name}({tc.arguments})")
+            logger.trace(f"[CHAT] Tool call: {tc.name}")
 
         # Deduplicate tool calls (LLM sometimes generates duplicates)
         tool_calls = self._deduplicate_tool_calls(tool_calls)
@@ -216,7 +217,7 @@ class ChatOrchestrator:
 
     This class is a thin facade that delegates to focused components:
     - LLMClient: LLM communication
-    - ToolExecutor: Tool discovery and execution
+    - ChatTools: Tool discovery and execution
     - ChatSession: State management
     - StreamEmitter: Event generation
 
@@ -228,14 +229,14 @@ class ChatOrchestrator:
 
     Example:
         >>> orchestrator = ChatOrchestrator(session, executor, llm, emitter)
-        >>> async for event in orchestrator.process_message("List items", token):
+        >>> async for event in orchestrator.process_message("List items"):
         ...     yield event.to_sse()
     """
 
     def __init__(
         self,
         session: ChatSession,
-        executor: ToolExecutor,
+        executor: ChatTools,
         llm: LLMClient | None = None,
         emitter: StreamEmitter | None = None,
         app_settings: Settings | None = None,
@@ -244,7 +245,7 @@ class ChatOrchestrator:
 
         Args:
             session: ChatSession for conversation state.
-            executor: ToolExecutor for tool discovery and execution.
+            executor: ChatTools for tool discovery and execution.
             llm: LLMClient for LLM calls. Created if not provided.
             emitter: StreamEmitter for event generation. Created if not provided.
             app_settings: App configuration. Defaults to library settings.
@@ -259,68 +260,9 @@ class ChatOrchestrator:
     # HELPER METHODS
     # =========================================================================
 
-    def _build_approval_context(
-        self,
-        auto_rejections: list[ApprovalOutcome],
-        frontend_outcomes: list[ApprovalOutcome],
-    ) -> str | None:
-        """Build a context message summarizing approval outcomes.
-
-        This message is injected into the LLM conversation so it understands
-        what happened to pending actions before the user's message.
-
-        Args:
-            auto_rejections: Actions that were auto-rejected when user sent new message.
-            frontend_outcomes: Explicit approval/rejection outcomes from the frontend.
-
-        Returns:
-            Context message string, or None if no context needed.
-        """
-        parts: list[str] = []
-
-        # Handle auto-rejections (compact format)
-        if auto_rejections:
-            tool_counts: dict[str, int] = {}
-            for outcome in auto_rejections:
-                tool_counts[outcome.tool_name] = tool_counts.get(outcome.tool_name, 0) + 1
-
-            tool_summary = ", ".join(f"{name} x{count}" if count > 1 else name for name, count in tool_counts.items())
-            parts.append(f"Dismissed (NOT executed): {tool_summary}.")
-
-        # Handle explicit frontend outcomes (compact format)
-        if frontend_outcomes:
-            approved = [o for o in frontend_outcomes if o.outcome == "approved"]
-            rejected = [o for o in frontend_outcomes if o.outcome == "rejected"]
-
-            if approved:
-                success_count = sum(1 for o in approved if o.success)
-                fail_count = len(approved) - success_count
-                tool_names = ", ".join(o.tool_name for o in approved[:5])
-                if len(approved) > 5:
-                    tool_names += f" +{len(approved) - 5}"
-
-                if fail_count == 0:
-                    parts.append(f"{len(approved)} approved OK: {tool_names}.")
-                else:
-                    parts.append(f"{len(approved)} approved ({success_count} OK, {fail_count} failed): {tool_names}.")
-
-            if rejected:
-                tool_names = ", ".join(o.tool_name for o in rejected[:5])
-                if len(rejected) > 5:
-                    tool_names += f" +{len(rejected) - 5}"
-                parts.append(f"{len(rejected)} rejected: {tool_names}.")
-
-        return " ".join(parts) if parts else None
-
-    # =========================================================================
-    # PUBLIC API
-    # =========================================================================
-
     async def process_message(
         self,
         user_message: str,
-        token: str,
-        approval_context: list[dict[str, Any]] | None = None,
     ) -> AsyncGenerator[ChatEvent]:
         """Process a user message and yield streaming events.
 
@@ -334,9 +276,6 @@ class ChatOrchestrator:
 
         Args:
             user_message: The user's message content.
-            token: Homebox auth token for tool execution.
-            approval_context: Optional list of approval outcomes from the frontend
-                (for explicit approvals/rejections made before this message).
 
         Yields:
             ChatEvent objects for SSE streaming.
@@ -347,7 +286,7 @@ class ChatOrchestrator:
 
         # TRACE: Log the start of a new conversation turn
         logger.trace("[CHAT] === NEW MESSAGE ===")
-        logger.trace(f"[CHAT] User message:\n{user_message}")
+
         logger.trace(f"[CHAT] Session state: {len(self._session.messages)} messages in history")
 
         # Add user message to history
@@ -358,54 +297,12 @@ class ChatOrchestrator:
         if rejected_count:
             logger.debug(f"[CHAT] Auto-rejected {rejected_count} pending approvals")
 
-        # Consume auto-rejections for context injection
-        auto_rejections = self._session.consume_auto_rejections()
-
-        # Convert frontend approval_context to ApprovalOutcome objects
-        frontend_outcomes: list[ApprovalOutcome] = []
-        if approval_context:
-            for outcome_dict in approval_context:
-                # Validate outcome is a valid type
-                outcome_value = outcome_dict.get("outcome", "")
-                if outcome_value not in ("approved", "rejected"):
-                    logger.warning(f"[CHAT] Skipping invalid approval outcome: {outcome_value}")
-                    continue
-
-                frontend_outcomes.append(
-                    ApprovalOutcome(
-                        tool_name=outcome_dict.get("tool_name", "unknown_tool"),
-                        outcome=outcome_value,
-                        success=outcome_dict.get("success"),
-                        item_name=outcome_dict.get("item_name"),
-                    )
-                )
-
-        # Build context message for approval outcomes
-        context_message = self._build_approval_context(auto_rejections, frontend_outcomes)
-        if context_message:
-            logger.debug(f"[CHAT] Injecting approval context: {context_message}")
-
-        # Build messages for LLM
+        # Only server-owned tool history can describe an approval outcome.
+        self._session.consume_auto_rejections()
         system_prompt = self._llm.get_system_prompt()
-        messages = [{"role": "system", "content": system_prompt}]
-
-        # Get conversation history
+        messages = [{"role": "system", "content": system_prompt + self._session.outcome_context()}]
         history = self._session.get_history()
         messages.extend(history)
-
-        # Inject approval context by modifying the last user message in the LLM call
-        # This doesn't modify the session history, only the messages sent to the LLM
-        if context_message and messages:
-            # Find the last user message (should be the one we just added)
-            for i in range(len(messages) - 1, -1, -1):
-                if messages[i].get("role") == "user":
-                    # Prepend context to the user message for this LLM call only
-                    original_content = messages[i]["content"]
-                    messages[i] = {
-                        **messages[i],
-                        "content": f"[Context: {context_message}]\n\n{original_content}",
-                    }
-                    break
 
         # TRACE: Log conversation context
         logger.trace(f"[CHAT] Sending {len(history)} history messages to LLM")
@@ -416,13 +313,15 @@ class ChatOrchestrator:
         # Call LLM with streaming
         try:
             stream = self._llm.complete_stream(messages, tools)
-            async for event in self._handle_stream(stream, token, tools, messages):
+            async for event in self._handle_stream(stream, tools, messages):
                 yield event
         except Exception as e:
             logger.error("LLM call failed ({})", type(e).__name__)
             yield self._emitter.error("The LLM provider request failed. Please try again.")
             yield self._emitter.done()
             return
+        finally:
+            self._session.scrub_tool_history()
 
         yield self._emitter.done()
 
@@ -433,7 +332,6 @@ class ChatOrchestrator:
     async def _handle_stream(
         self,
         stream: AsyncGenerator[Any],
-        token: str,
         tools: list[dict[str, Any]],
         messages: list[dict[str, Any]],
         depth: int = 0,
@@ -444,7 +342,6 @@ class ChatOrchestrator:
 
         Args:
             stream: Streaming response from LLM.
-            token: Homebox auth token.
             tools: Tool definitions for recursive calls.
             messages: Messages array sent to LLM (for logging).
             depth: Current recursion depth.
@@ -528,16 +425,12 @@ class ChatOrchestrator:
         # Build tool calls from accumulator
         tool_calls, incomplete_calls = accumulator.build()
 
-        # Log the complete LLM interaction (exact request messages + reconstructed response)
-        # This captures what the LiteLLM success_callback doesn't for streaming calls
-        response_tool_calls = None
-        if tool_calls:
-            response_tool_calls = [{"name": tc.name, "arguments": tc.arguments} for tc in tool_calls]
+        # Inventory text and change arguments must stay out of persisted LLM diagnostics.
         log_interaction(
-            messages=messages,
+            messages=[{"role": m["role"], "content": "[private chat]"} for m in messages],
             tools=tools,
-            response_content=full_content,
-            response_tool_calls=response_tool_calls,
+            response_content="[private chat]",
+            response_tool_calls=[{"name": tc.name, "arguments": {}} for tc in tool_calls] or None,
             latency_ms=int(elapsed_ms),
             model=LLMClient.get_resolved_model(),
         )
@@ -564,7 +457,7 @@ class ChatOrchestrator:
 
         # Handle tool calls or store message
         if tool_calls:
-            async for event in self._handle_tool_calls(full_content, tool_calls, token, tools, depth):
+            async for event in self._handle_tool_calls(full_content, tool_calls, tools, depth):
                 yield event
         else:
             self._session.add_message(ChatMessage(role="assistant", content=full_content, tool_calls=None))
@@ -582,7 +475,6 @@ class ChatOrchestrator:
         self,
         content: str,
         tool_calls: list[ToolCall],
-        token: str,
         tools: list[dict[str, Any]],
         depth: int = 0,
     ) -> AsyncGenerator[ChatEvent]:
@@ -591,7 +483,6 @@ class ChatOrchestrator:
         Args:
             content: Assistant message content.
             tool_calls: List of ToolCall objects (already parsed).
-            token: Homebox auth token.
             tools: Tool definitions for recursive calls.
             depth: Current recursion depth.
 
@@ -623,16 +514,16 @@ class ChatOrchestrator:
             )
             # Let LLM generate a response WITHOUT tools so it can explain
             system_prompt = self._llm.get_system_prompt()
-            messages = [{"role": "system", "content": system_prompt}]
+            messages = [{"role": "system", "content": system_prompt + self._session.outcome_context()}]
             messages.extend(self._session.get_history())
             try:
                 stream = self._llm.complete_stream(messages, tools=None)
                 # Pass depth + 1 to prevent any further recursion even if LLM
                 # somehow returns tool calls (shouldn't happen with tools=None)
-                async for event in self._handle_stream(stream, token, [], messages, depth + 1):
+                async for event in self._handle_stream(stream, [], messages, depth + 1):
                     yield event
             except Exception:
-                logger.exception("LLM recovery response failed")
+                logger.error("LLM recovery response failed")
                 yield self._emitter.error(
                     "Tool limit reached and couldn't generate explanation. Please try a simpler request."
                 )
@@ -684,29 +575,40 @@ class ChatOrchestrator:
 
         # Invalid writes go back to the model so it can correct the call
         for tc, error in invalid_writes:
-            logger.warning(f"Rejected {tc.name} before approval: {error}")
-            self._record_tool_result(tc.id, json.dumps({"success": False, "error": f"Invalid parameters: {error}"}))
+            logger.warning(f"Rejected {tc.name} before approval")
+            self._record_tool_result(
+                tc.id,
+                json.dumps(
+                    {
+                        "success": False,
+                        "error": "Invalid parameters: " + str([x["msg"] for x in error.errors(include_input=False)]),
+                    }
+                ),
+            )
 
+        # Preserve the evidence behind this turn, but start the approval
+        # lifetime only once all sibling reads finish and chat can accept a POST.
+        observations = (
+            {k: v.copy() for k, v in self._session.observations.items()} if read_calls and write_calls else None
+        )
         # Execute READ tools in parallel, preserving message order
         if read_calls:
             logger.debug(f"[CHAT] Executing {len(read_calls)} read tools in parallel")
-            async for event in self._execute_tools_parallel(read_calls, token):
+            async for event in self._execute_tools_parallel(read_calls):
                 yield event
 
-        # Handle WRITE tools (queue for approval)
         for tc in write_calls:
-            async for event in self._queue_approval(tc.id, tc.name, tc.arguments, token):
+            async for event in self._queue_approval(tc.id, tc.name, tc.arguments, observations):
                 yield event
 
         # Continue conversation if no approvals pending
         if not write_calls:
-            async for event in self._continue_with_results(token, tools, depth + 1):
+            async for event in self._continue_with_results(tools, depth + 1):
                 yield event
 
     async def _execute_tools_parallel(
         self,
         tool_calls: list[ToolCall],
-        token: str,
     ) -> AsyncGenerator[ChatEvent]:
         """Execute multiple READ tools in parallel, preserving message order.
 
@@ -715,7 +617,6 @@ class ChatOrchestrator:
 
         Args:
             tool_calls: List of ToolCall objects to execute.
-            token: Homebox auth token.
 
         Yields:
             Tool execution events (tool_start, tool_result).
@@ -723,51 +624,46 @@ class ChatOrchestrator:
         # Emit tool_start events BEFORE execution begins
         # This allows the frontend to show loading spinners immediately
         for tc in tool_calls:
-            yield self._emitter.tool_start(tc.name, tc.arguments, tc.id)
+            yield self._emitter.tool_start(tc.name, tc.arguments, tc.id, tool_timeout(tc.name))
 
         async def run_tool(tc: ToolCall) -> ToolExecution:
             """Execute a single tool and capture result."""
-            from ..mcp.types import ToolResult
+            from .cards import ToolResult
 
             start_time = time.perf_counter()
-            deadline = TOOL_EXECUTION_TIMEOUT_OVERRIDES.get(tc.name, TOOL_EXECUTION_TIMEOUT)
+            deadline = tool_timeout(tc.name)
             try:
                 async with asyncio.timeout(deadline):
-                    result = await self._executor.execute(tc.name, tc.arguments, token)
+                    result = await self._executor.execute(tc.name, tc.arguments)
             except TimeoutError:
                 logger.warning(f"[CHAT] Tool '{tc.name}' timed out after {deadline}s")
                 result = ToolResult(success=False, error=f"Tool execution timed out after {deadline:g} seconds")
-            except Exception as e:
-                logger.exception(f"[CHAT] Tool '{tc.name}' raised unexpected exception")
-                result = ToolResult(success=False, error=f"Tool execution failed: {e}")
+            except Exception:
+                result = ToolResult(success=False, error="Tool execution failed. Check current access and IDs.")
             elapsed_ms = (time.perf_counter() - start_time) * 1000
             return ToolExecution(tc=tc, result=result, elapsed_ms=elapsed_ms)
 
         # Each read has its own deadline so a timed-out sibling cannot discard
         # results from successful calls, including a longer inventory scan.
-        executions = await asyncio.gather(*(run_tool(tc) for tc in tool_calls))
-
-        # Process results in original order, adding to history sequentially
-        for execution in executions:
-            tc = execution.tc
-            result = execution.result
-            result_dict = result.to_dict()
-
-            logger.trace(f"[CHAT] Tool '{tc.name}' completed in {execution.elapsed_ms:.0f}ms with args: {tc.arguments}")
-
-            # Add tool result to history (in order)
-            self._record_tool_result(tc.id, json.dumps(result_dict))
-
-            # Yield tool_result event (tool_start was already emitted before execution)
-            yield self._emitter.tool_result(tc.name, result_dict, tc.id)
-            logger.trace(f"[CHAT] Yielded tool_result for '{tc.name}' (execution_id={tc.id})")
+        tasks = [asyncio.create_task(run_tool(tc)) for tc in tool_calls]
+        try:
+            for task in asyncio.as_completed(tasks):
+                execution = await task
+                tc = execution.tc
+                result_dict = execution.result.to_dict()
+                self._record_tool_result(tc.id, json.dumps(result_dict))
+                yield self._emitter.tool_result(tc.name, result_dict, tc.id)
+        finally:
+            for job in tasks:
+                job.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _queue_approval(
         self,
         tool_call_id: str,
         tool_name: str,
         tool_args: dict[str, Any],
-        token: str,
+        observations: dict[str, dict[str, Any]] | None = None,
     ) -> AsyncGenerator[ChatEvent]:
         """Queue a write tool for approval.
 
@@ -775,26 +671,20 @@ class ChatOrchestrator:
             tool_call_id: ID of the tool call.
             tool_name: Name of the tool.
             tool_args: Tool arguments.
-            token: Auth token for display info lookup.
 
         Yields:
             Approval required event.
         """
-        # Fetch display-friendly info via executor (encapsulates client access)
-        display_info = await self._executor.get_display_info(tool_name, tool_args, token)
-
-        # Normalize parameters using tool schema (handles aliases e.g. serialNumber -> serial_number)
-        # This ensures the frontend always receives snake_case keys regardless of what the LLM sent
+        try:
+            display_info, baseline = await self._executor.preview(tool_name, tool_args, observations)
+        except QueryError as exc:
+            self._record_tool_result(tool_call_id, json.dumps({"success": False, "error": str(exc)}))
+            yield self._emitter.error(str(exc))
+            return
         tool = self._executor.get_tool(tool_name)
-        normalized_args = tool_args
-        if tool:
-            try:
-                # exclude_unset=True preserves only what the LLM actually sent, but normalized
-                # This matches frontend expectations for "fieldsBeingChanged" logic
-                normalized_args = tool.Params(**tool_args).model_dump(exclude_unset=True)
-            except Exception as e:
-                logger.warning(f"Parameter normalization failed for {tool_name}: {e}. Keeping raw args.")
-                # Proceed with raw args - execution will likely fail later, or user sees raw data
+        if tool is None:
+            raise QueryError("Unknown operation.")
+        normalized_args = tool.Params(**tool_args).model_dump(exclude_unset=True, exclude_none=True)
 
         approval_id = create_approval_id()
         approval = PendingApproval(
@@ -803,6 +693,7 @@ class ChatOrchestrator:
             parameters=normalized_args,
             tool_call_id=tool_call_id,  # Store for efficient lookup later
             display_info=display_info,
+            baseline=baseline,
             identity_scope=self._executor.identity_scope,
             group_id=self._executor.group_id,
         )
@@ -825,14 +716,12 @@ class ChatOrchestrator:
 
     async def _continue_with_results(
         self,
-        token: str,
         tools: list[dict[str, Any]],
         depth: int,
     ) -> AsyncGenerator[ChatEvent]:
         """Continue conversation after tool execution.
 
         Args:
-            token: Homebox auth token.
             tools: Tool definitions.
             depth: Current recursion depth.
 
@@ -840,12 +729,12 @@ class ChatOrchestrator:
             Additional chat events.
         """
         system_prompt = self._llm.get_system_prompt()
-        messages = [{"role": "system", "content": system_prompt}]
+        messages = [{"role": "system", "content": system_prompt + self._session.outcome_context()}]
         messages.extend(self._session.get_history())
 
         try:
             stream = self._llm.complete_stream(messages, tools)
-            async for event in self._handle_stream(stream, token, tools, messages, depth):
+            async for event in self._handle_stream(stream, tools, messages, depth):
                 yield event
         except Exception as e:
             logger.error("LLM continuation failed ({})", type(e).__name__)

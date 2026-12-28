@@ -46,7 +46,7 @@ def local_provider(label=None):
             elif results:
                 result = json.loads(results[-1]["content"])
                 assert result["success"] is True
-                assert any(location["name"] == "Smoke storage" for location in result["data"])
+                assert any(location["name"] == "Smoke storage" for location in result["data"]["rows"])
                 delta = {"content": "Your inventory includes Smoke storage."}
                 finish_reason = "stop"
             else:

@@ -24,6 +24,7 @@
 
 	let { open = $bindable(), approvals, onclose }: Props = $props();
 
+	const errors = new SvelteMap<string, string>();
 	let processingIds = new SvelteSet<string>();
 	let now = $state(Date.now());
 
@@ -66,6 +67,7 @@
 	$effect(() => {
 		const pending = new Set(approvals.map((a) => a.id));
 		for (const id of userModifications.keys()) if (!pending.has(id)) userModifications.delete(id);
+		for (const id of errors.keys()) if (!pending.has(id)) errors.delete(id);
 		for (const id of invalidDrafts) if (!pending.has(id)) invalidDrafts.delete(id);
 	});
 
@@ -100,7 +102,7 @@
 	// Get earliest expiry time for header countdown
 	const earliestExpiry = $derived.by(() => {
 		const validExpiries = approvals
-			.filter((a) => a.expires_at && !a.is_expired)
+			.filter((a) => a.expires_at && !processingIds.has(a.id))
 			.map((a) => new Date(a.expires_at!).getTime());
 		if (validExpiries.length === 0) return null;
 		return Math.min(...validExpiries);
@@ -126,9 +128,11 @@
 			expandedApprovalId = null;
 		}
 		try {
+			errors.delete(approvalId);
 			await chatStore.approveAction(approvalId, modifiedParams);
-		} catch {
-			// The store reports the error. Keep the pending edits available for retry.
+		} catch (error) {
+			errors.set(approvalId, error instanceof Error ? error.message : 'Review this action.');
+			expandedApprovalId = approvalId;
 		} finally {
 			removeProcessingId(approvalId);
 		}
@@ -157,9 +161,11 @@
 			try {
 				// Use stored user modifications if available
 				const modifiedParams = userModifications.get(id);
+				errors.delete(id);
 				await chatStore.approveAction(id, modifiedParams);
-			} catch {
-				// Error is already captured in chatStore.error - continue with remaining items
+			} catch (error) {
+				errors.set(id, error instanceof Error ? error.message : 'Review this action.');
+				expandedApprovalId ??= id;
 			} finally {
 				processingIds.delete(id);
 			}
@@ -195,12 +201,11 @@
 		}
 	});
 
-	// Handle approval expiration - show toast, clear approvals, and close modal when countdown reaches 0
+	// Only expire idle cards whose own deadline has passed.
 	$effect(() => {
 		if (open && countdownSeconds === 0 && approvals.length > 0) {
 			showToast('Pending actions have expired', 'warning');
-			chatStore.clearExpiredApprovals();
-			handleClose();
+			chatStore.clearExpiredApprovals(now, processingIds);
 		}
 	});
 </script>
@@ -244,6 +249,11 @@
 			<!-- Approval List -->
 			<div class="max-h-96 divide-y divide-neutral-800 overflow-y-auto">
 				{#each approvals as approval (approval.id)}
+					{#if errors.has(approval.id)}
+						<p role="alert" class="px-4 py-2 text-body-sm text-error-300">
+							{errors.get(approval.id)}
+						</p>
+					{/if}
 					<ApprovalItemPanel
 						{approval}
 						isProcessing={processingIds.has(approval.id)}

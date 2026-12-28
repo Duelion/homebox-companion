@@ -391,3 +391,62 @@ test('legacy captures recover stable card, primary and additional identities', a
 		codec.revokeImageObjectUrls(image);
 	}
 });
+
+test('chat export drops private echoes and hidden tool details', () => {
+	const { chatStore } = load(
+		'../stores/chat.svelte.ts',
+		{ '$app/env': { browser: false } },
+		{ $state: (v) => v }
+	);
+	chatStore._messages = [
+		{
+			role: 'assistant',
+			content: 'private-value',
+			privateContent: true,
+			toolResults: [{ data: { notes: 'sensitive' } }],
+		},
+		{ role: 'user', content: 'ordinary' },
+	];
+	const transcript = chatStore.exportTranscript();
+	assert.doesNotMatch(transcript, /private-value|sensitive|toolResults/);
+	assert.match(transcript, /ordinary/);
+});
+
+test('chat does not restore cached history before verification or after denial', async () => {
+	let reject;
+	let removed = false;
+	const status = new Promise((_, fail) => {
+		reject = fail;
+	});
+	const { chatStore } = load(
+		'../stores/chat.svelte.ts',
+		{
+			'$app/env': { browser: true },
+			'./auth.svelte': { authStore: { contextId: 'user' } },
+			'./collection.svelte': { collectionStore: { selectedId: 'group' } },
+			'../services/chatContext': { getChatContextId: () => 'conversation' },
+			'../utils/logger': { chatLogger: { warn() {}, trace() {}, debug() {} } },
+			'../api/chat': { chat: { getStatus: () => status } },
+		},
+		{
+			$state: (v) => v,
+			localStorage: {
+				getItem() {
+					return JSON.stringify({
+						session_id: 'old',
+						messages: [{ id: 'msg', content: 'secret' }],
+					});
+				},
+				removeItem() {
+					removed = true;
+				},
+			},
+		}
+	);
+	const pending = chatStore.validateSession();
+	assert.equal(chatStore.messages.length, 0);
+	reject({ status: 403 });
+	await pending;
+	assert.equal(chatStore.messages.length, 0);
+	assert.equal(removed, true);
+});

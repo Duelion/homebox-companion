@@ -17,39 +17,17 @@ from homebox_companion.core import HomeboxAPIError
 from homebox_companion.homebox import ItemCreate
 from homebox_companion.homebox.asset_id import normalize_asset_id
 from homebox_companion.homebox.relationships import (
+    ItemPlacement,
     item_update_payload,
     location_override_for_parent,
     preflight_item_placement,
 )
 
-from ..dependencies import get_gateway, get_valid_tag_ids, validate_file_size
+from ..dependencies import get_gateway, get_mutation_gateway, get_valid_tag_ids, require_entity, validate_file_size
 from ..schemas.items import BatchCreateRequest
 from ..services.image_processing import run_image_processing
 
 router = APIRouter()
-
-
-async def _parent_location_override(
-    gateway: HomeboxGateway,
-    parent_id: str,
-    selected_location_id: str,
-    parents: dict[str, dict[str, Any] | None],
-) -> str | None:
-    """Return the location override a child of ``parent_id`` needs, caching parents per batch.
-
-    Lookup failures other than authentication only cost the override: the item
-    is still created under its parent and inherits that parent's location.
-    """
-    if parent_id not in parents:
-        try:
-            parents[parent_id] = await gateway.get_item(parent_id)
-        except HomeboxAuthError:
-            raise
-        except HomeboxCompanionError as e:
-            logger.warning(f"Could not read parent {parent_id} to resolve its location: {e}")
-            parents[parent_id] = None
-    parent = parents[parent_id]
-    return location_override_for_parent(parent, selected_location_id) if parent else None
 
 
 @router.get("/items")
@@ -104,7 +82,7 @@ async def list_items(
 @router.post("/items")
 async def create_items(
     request: BatchCreateRequest,
-    gateway: Annotated[HomeboxGateway, Depends(get_gateway)],
+    gateway: Annotated[HomeboxGateway, Depends(get_mutation_gateway)],
 ) -> JSONResponse:
     """Create multiple items in Homebox.
 
@@ -120,7 +98,16 @@ async def create_items(
 
     # Fetch valid tag IDs once for the batch to validate against
     valid_tag_ids = await get_valid_tag_ids(gateway)
-    parents: dict[str, dict[str, Any] | None] = {}
+    parents: dict[str, dict[str, Any]] = {}
+    locations: set[str] = set()
+    # Validate the entire batch before its first POST.
+    for entry in request.items:
+        selected = entry.location_id or request.location_id
+        if selected and selected not in locations:
+            await require_entity(gateway, selected, location=True)
+            locations.add(selected)
+        if entry.parent_id and entry.parent_id not in parents:
+            parents[entry.parent_id] = await require_entity(gateway, entry.parent_id, location=False)
 
     for index, item_input in enumerate(request.items):
         # Explicit container takes precedence over item/request location.
@@ -164,9 +151,7 @@ async def create_items(
                 tag_ids=detected_item.tag_ids,
             )
             if item_input.parent_id and selected_location_id and selected_location_id != item_input.parent_id:
-                location_override = await _parent_location_override(
-                    gateway, item_input.parent_id, selected_location_id, parents
-                )
+                location_override = location_override_for_parent(parents[item_input.parent_id], selected_location_id)
                 if location_override:
                     item_create.location_id = location_override
             result = await gateway.create_item(item_create)
@@ -181,7 +166,7 @@ async def create_items(
                     logger.debug(f"  Updating with extended fields: {extended_payload.keys()}")
                     try:
                         # Get the full item to merge with extended fields
-                        full_item = await gateway.get_item(item_id)
+                        full_item = await require_entity(gateway, item_id, location=False)
                         # Merge extended fields into the full item data
                         update_data = {**item_update_payload(full_item, parent_id=parent_id), **extended_payload}
                         # Include custom fields as typed Homebox ItemField objects
@@ -195,7 +180,7 @@ async def create_items(
                             ]
                         result = await gateway.update_item(item_id, update_data)
                         logger.info("  Updated item with extended fields")
-                    except HomeboxAuthError:
+                    except HomeboxAuthError, HTTPException:
                         # The initial POST succeeded. Return its identity even though
                         # enrichment failed so callers cannot mistake it for an item
                         # that is safe to create again.
@@ -264,7 +249,7 @@ async def upload_item_attachment(
     request: Request,
     item_id: str,
     file: Annotated[UploadFile, File(description="Image file to upload")],
-    gateway: Annotated[HomeboxGateway, Depends(get_gateway)],
+    gateway: Annotated[HomeboxGateway, Depends(get_mutation_gateway)],
 ) -> dict[str, Any]:
     """Upload an attachment (image) to an existing item."""
     logger.info(f"Uploading attachment to item: {item_id}")
@@ -289,6 +274,7 @@ async def upload_item_attachment(
         compress_image_for_upload, file_bytes, max_dimension, jpeg_quality
     )
 
+    await require_entity(gateway, item_id, location=False)
     result = await gateway.upload_attachment(
         item_id=item_id,
         file_bytes=file_bytes,
@@ -326,7 +312,7 @@ async def get_item_attachment(
 async def update_item(
     item_id: str,
     request: dict[str, Any],
-    gateway: Annotated[HomeboxGateway, Depends(get_gateway)],
+    gateway: Annotated[HomeboxGateway, Depends(get_mutation_gateway)],
 ) -> dict[str, Any]:
     """Update an existing item in Homebox.
 
@@ -343,22 +329,29 @@ async def update_item(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     # Fetch current item to get required fields
-    full_item = await gateway.get_item(item_id)
+    full_item = await require_entity(gateway, item_id, location=False)
 
     # Homebox replaces the whole item, so send back everything it already has
-    from pydantic import ValidationError
-
-    from homebox_companion.mcp.tools import UpdateItemTool
-
     try:
-        placement_keys = {"parent_id", "location_id", "clear_parent", "location_override_id", "clear_location_override"}
-        placement = UpdateItemTool.Params.model_validate(
-            {"item_id": item_id, **{key: value for key, value in request.items() if key in placement_keys}}
+        placement = ItemPlacement.model_validate(
+            {key: value for key, value in request.items() if key in ItemPlacement.model_fields}
         )
+        validated = {}
+        for target, location in [
+            (placement.location_id, True),
+            (placement.parent_id, False),
+            (placement.location_override_id, True),
+        ]:
+            if target:
+                validated[target] = await require_entity(gateway, target, location=location)
+
+        async def read(key: str):
+            return validated[key] if key in validated else await gateway.get_item(key)
+
         await preflight_item_placement(
             full_item,
             item_id=item_id,
-            get_entity=lambda entity_id: gateway.get_item(entity_id),
+            get_entity=read,
             get_version=lambda: gateway.get_version(),
             parent_id=placement.parent_id,
             location_id=placement.location_id,
@@ -366,7 +359,7 @@ async def update_item(
             location_override_id=placement.location_override_id,
             clear_location_override=placement.clear_location_override,
         )
-    except (ValueError, ValidationError) as exc:
+    except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     update_data = item_update_payload(
         full_item,
@@ -393,7 +386,7 @@ async def update_item(
 @router.delete("/items/{item_id}")
 async def delete_item(
     item_id: str,
-    gateway: Annotated[HomeboxGateway, Depends(get_gateway)],
+    gateway: Annotated[HomeboxGateway, Depends(get_mutation_gateway)],
 ) -> dict[str, str]:
     """Delete an item from Homebox.
 
@@ -401,6 +394,7 @@ async def delete_item(
     """
     logger.info(f"Deleting item: {item_id}")
 
+    await require_entity(gateway, item_id, location=False)
     await gateway.delete_item(item_id)
     logger.info(f"Successfully deleted item {item_id}")
     return {"message": "Item deleted"}

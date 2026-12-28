@@ -79,12 +79,20 @@ class TestCompressImageForUpload:
 
 
 class _CapturingHomeboxClient:
+    base_url = "https://test"
+
+    async def get_current_user(self, _token):
+        return {"id": "user", "defaultGroupId": "group", "groupIds": ["group"]}
+
     """Minimal stand-in for HomeboxClient that records upload_attachment calls."""
 
     def __init__(self) -> None:
         self.last_file_bytes: bytes | None = None
         self.last_filename: str | None = None
         self.last_mime_type: str | None = None
+
+    async def get_item(self, _token, key):
+        return {"id": key, "entityType": {"isLocation": False}}
 
     async def upload_attachment(
         self,
@@ -110,6 +118,7 @@ def upload_test_client(monkeypatch: pytest.MonkeyPatch) -> tuple[TestClient, _Ca
     capture = _CapturingHomeboxClient()
     app = FastAPI()
     app.state.settings = Settings()
+    app.state.homebox_identities = {}
     app.include_router(items_module.router)
     app.dependency_overrides[get_client] = lambda: capture
     app.dependency_overrides[get_token] = lambda: "fake-token"

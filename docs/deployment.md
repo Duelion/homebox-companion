@@ -243,6 +243,180 @@ Homebox requires its own stable `HBOX_AUTH_API_KEY_PEPPER` of at least 32 bytes;
 changing it invalidates issued keys. Configure it on **Homebox**, never on
 Companion. See the [Homebox v0.27 configuration documentation](https://github.com/sysadminsmedia/homebox/blob/v0.27.0/docs/src/content/docs/en/quick-start/configure/index.mdx).
 
+### Private MCP profiles
+
+Both profiles use Streamable HTTP and the configured Homebox key owner's current
+default group. Neither depends on chat or LLM credentials. Both return 404 in demo
+mode, when disabled or without a Homebox key.
+
+| Exact path | Enable independently | Optional bearer secret | Inventory access |
+| --- | --- | --- | --- |
+| `/mcp/read-only` | `HBC_MCP_READ_ONLY_ENABLED` | `HBC_MCP_READ_ONLY_TOKEN` | Seven queries, plus downloads with file support |
+| `/mcp/read-write` | `HBC_MCP_READ_WRITE_ENABLED` | `HBC_MCP_READ_WRITE_TOKEN` | All reader operations plus six creates and updates, uploads with file support and optional deletion |
+
+All switches default to false. **A blank token opens that profile to everyone who can
+reach it.** Select separate random secrets to separate privileges. Each client sends
+just its profile's bearer token on every request, including file transfers. Sharing a
+token grants readers the writer's permissions. Setting a token alone never enables a route.
+Set `HBC_MCP_READ_WRITE_ALLOW_DELETE=true` only if writers should be able to
+delete items, locations, tags and individual attachments. This setting has no effect
+on the reader or chat.
+
+**Isolate the app first.** The normal Companion interface and API can change
+inventory as the key owner. A reader token protects only the MCP endpoint.
+For local use or a reverse proxy on the Docker host, replace the published
+port in Compose with `"127.0.0.1:8000:8000"`. A native process can set
+`HBC_SERVER_HOST=127.0.0.1`. Keep the app port inaccessible to remote readers.
+
+Set these variables on the server. When using an older Compose file, forward
+the profile variables in the service environment as in [docker-compose.yml](../docker-compose.yml).
+
+```dotenv
+HBC_HOMEBOX_API_KEY=hb_replace_with_a_homebox_key
+HBC_MCP_READ_ONLY_ENABLED=true
+HBC_MCP_READ_ONLY_TOKEN=replace_with_a_separate_random_secret
+```
+
+Clients send `Authorization: Bearer <reader token>` on every request.
+Never distribute the Homebox key. **Leaving the reader token empty lets
+anyone who reaches this URL read private details including notes and serial
+numbers.** Use a private network and TLS for remote connections. The endpoint
+accepts loopback Host values and rejects browser origins. Clients must support
+static headers when the token is set.
+
+For remote use, this Caddy example publishes just the reader on a private DNS
+name. Clients must trust Caddy's internal CA. Preserve Authorization, Origin
+and MCP headers, and allow streaming responses.
+
+```caddyfile
+inventory.home.arpa {
+    tls internal
+    handle /mcp/read-only {
+        reverse_proxy 127.0.0.1:8000 {
+            header_up Host 127.0.0.1:8000
+        }
+    }
+    handle {
+        respond 404
+    }
+}
+```
+
+Apply changes by restarting a native process with the new environment or
+running `docker compose up -d --force-recreate homebox-companion` with the
+existing data volume. Verify the old token gets 401 after rotation. From a
+remote reader, verify the app port, `/` and `/api/version` are inaccessible.
+To turn off the reader, set its enable switch to `false`, apply the change
+and check that the endpoint returns 404.
+
+For Codex, supply the reader secret in the client environment as
+`HBC_MCP_READER_SECRET` and add this entry to the client configuration.
+Use `https://inventory.home.arpa/mcp/read-only` when connecting via the proxy.
+
+```toml
+[mcp_servers.homebox]
+url = "http://127.0.0.1:8000/mcp/read-only"
+bearer_token_env_var = "HBC_MCP_READER_SECRET"
+tool_timeout_sec = 330
+```
+
+Verify that discovery lists `list_items`, `get_item`, `list_locations`,
+`get_location`, `list_tags`, `get_inventory_statistics` and `list_attachments`.
+Ordinary queries have 60 seconds. Statistics scans have 300 seconds and allow
+two concurrent requests. Allow extra time in client and proxy timeouts. The
+server accepts per profile up to 120 requests per minute per source address and limits
+JSON request bodies to 64 KiB.
+
+#### Enabling writes and recovering a lost reply
+
+Apply the same network controls before enabling the writer. Add the writer path
+to the proxy only for trusted clients. To publish both profiles and the optional
+transfer routes, replace `handle /mcp/read-only {` in the example with the following
+two lines. Remove every path that clients should not use.
+
+```caddyfile
+    @allowed path /mcp/read-only /mcp/read-write /mcp/read-only/files /mcp/read-write/files
+    handle @allowed {
+```
+
+```dotenv
+HBC_MCP_READ_WRITE_ENABLED=true
+HBC_MCP_READ_WRITE_TOKEN=replace_with_an_independent_random_secret
+HBC_MCP_READ_WRITE_ALLOW_DELETE=false
+```
+
+The writer works alone. It executes calls immediately without chat approvals.
+Use a fresh UUID `idempotency_key` for each intended change. Submit unchanged
+arguments with the **same key** after a timeout, lost response or `in_progress`.
+Check the structured outcome even if the tool reports an error. A conflict means
+the key already belongs to a different request or scope. Restore the original
+scope to inspect it. After `created_incomplete`, inspect the returned ID and
+finish with an update. For `outcome_unknown` or `partial`, check Homebox and
+dependent records before any further change. Never retry an ambiguous create with
+a new key. Do not replay after the seven-day retention window.
+
+Run one worker and one replica. Persist and protect `/app/data` in Docker.
+If a chat creation is incomplete or uncertain, Companion blocks another creation
+with the same name and destination in that conversation. Check the existing
+record first. If a separate creation is actually needed, start a new conversation
+after verification. The MCP writer uses the caller's idempotency key.
+
+The chat and MCP write journal uses `data/inventory-receipts.sqlite3`.
+Only finalized receipts expire after seven days. Unresolved records stay until
+reconciled. A missing volume or restoring an old backup can lose duplicate
+protection. Pause writes and reconcile outstanding changes before reopening.
+The collection lock serializes Companion writes only. Other Homebox clients can
+still change data. Use `expected_revision` from item detail for absolute edits.
+
+If the journal fails, stop incoming writes, restore storage and let active work
+drain. Startup recovery reopens the journal and marks abandoned reservations as unknown. With Companion stopped,
+inspect unresolved changes in the same data directory. Verify the original group,
+target, attachments and child relationships in Homebox. Resolve only after checking
+what actually happened. Use `partial` for mixed effects, `rejected` for a verified
+non-write and `completed` for a verified success.
+
+```bash
+uv run python -m homebox_companion.inventory.receipts
+uv run python -m homebox_companion.inventory.receipts --key UUID --resolve completed --entity-id ID --verified
+```
+
+For a completed upload, also pass `--attachment-id NEW_ID` after checking the new
+attachment on the original item. Compare IDs with the saved pre-upload list.
+Duplicate filenames cannot identify a new attachment. The journal records up to
+100 IDs per relationship and marks truncated lists. Check the remaining records
+in Homebox before resolving a receipt. A successful deletion can remain unresolved
+when the effects on dependent records still need verification.
+
+For rollback, disable the writer and remove the proxy paths, drain requests, keep
+the journal and verify 404. Rotate tokens by recreating the service, then verify
+401 with the old secret. Avoid downgrading across incompatible receipt versions.
+
+#### Experimental files
+
+Review access **before upgrading**. Readers may download private documents and
+writers may upload attachments. Remove transfer paths at the proxy to block bytes
+or disable the profiles. The tested [Companion File Host 1.0](../src/homebox_companion/file_host.py)
+reference client uses MCP `2026-07-28` with the [files draft at de5d3fb](https://github.com/modelcontextprotocol/experimental-ext-file-uploads/blob/de5d3fb0e82cbc6ed3c5f2644704f6d81897106b/specification/draft/file-uploads.md).
+The server uses Python MCP SDK 2.4.1. Hosts must advertise the appropriate direction
+per call. Standard clients keep metadata and any authorized delete operations.
+No general third-party file host compatibility is assumed.
+
+Allow JPEG, PNG and PDF up to 8 MiB each. Transfer bytes outside the model via
+a single-use GET or PUT under the same profile. Keep transfer headers private.
+Targets expire after five minutes, on consumption or restart. After a lost upload
+reply, start a fresh call with the same metadata, digest and UUID, omitting spent
+`requestState`. A completed receipt skips transfer. Do not log bodies or headers.
+
+On Homebox 0.26.2, rapid writes immediately after deleting a newly uploaded photo
+intermittently triggered a Homebox SQLite lock in testing. Treat any resulting
+unknown outcome as requiring reconciliation, including possible file changes.
+
+**Breaking change.** The old `/api/mcp/v1` helper and Python `ToolExecutor` are
+retired. Reconnect through Streamable HTTP and rediscover with `tools/list`.
+Use `list_items(query=...)` for search, `get_item(asset_id=...)` for asset lookup,
+and explicit `add_tag_ids` or `replace_tag_ids` for updates. No tool accepts
+Homebox credentials in its arguments.
+
 ### Chat server requirements
 
 Browser chat contexts separate conversation history and pending approvals; they

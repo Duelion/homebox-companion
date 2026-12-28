@@ -15,7 +15,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from ..mcp.types import DisplayInfo
+    from .cards import DisplayInfo
     from .llm_client import TokenUsage
     from .session import PendingApproval
 
@@ -77,7 +77,9 @@ class StreamEmitter:
         """
         return ChatEvent(type=ChatEventType.TEXT, data={"content": content})
 
-    def tool_start(self, tool_name: str, params: dict[str, Any], execution_id: str) -> ChatEvent:
+    def tool_start(
+        self, tool_name: str, params: dict[str, Any], execution_id: str, timeout_seconds: float = 60
+    ) -> ChatEvent:
         """Create a tool execution started event.
 
         Args:
@@ -90,7 +92,12 @@ class StreamEmitter:
         """
         return ChatEvent(
             type=ChatEventType.TOOL_START,
-            data={"tool": tool_name, "params": params, "execution_id": execution_id},
+            data={
+                "tool": tool_name,
+                "params": params,
+                "execution_id": execution_id,
+                "timeout_seconds": timeout_seconds,
+            },
         )
 
     def tool_result(
@@ -128,7 +135,7 @@ class StreamEmitter:
             data={
                 "id": approval.id,
                 "tool": approval.tool_name,
-                "params": approval.parameters,
+                "params": approval.public_parameters(),
                 "display_info": approval.display_info.model_dump(exclude_none=True),
                 "expires_at": (approval.expires_at.isoformat() if approval.expires_at else None),
             },
@@ -195,11 +202,20 @@ class StreamEmitter:
             Brief confirmation message with ✓ or ✗ prefix (styled by frontend)
         """
         if not success:
+            if isinstance(data, dict) and data.get("status") in {
+                "outcome_unknown",
+                "created_incomplete",
+                "partial",
+                "in_progress",
+            }:
+                target = f" (ID {data['id']})" if data.get("id") else ""
+                return f"⚠ {tool_name}{target} — {data['status']}. Verify Homebox. Do not repeat. {error or ''}"
             # Cross for failure - frontend styles based on ✗ prefix
             return f"✗ {tool_name} failed: {error or 'Unknown error'}"
 
         # Build a human-readable summary
-        # Priority: display_info.target_name > display_info.item_name > data extraction
+        if isinstance(data, dict) and data.get("name"):
+            return f"✓ {tool_name}: {data['name']}"
         summary = ""
 
         # First try display_info (has target_name for all entity types, item_name for backward compat)

@@ -17,7 +17,7 @@ from homebox_companion.homebox.relationships import (
 )
 from homebox_companion.mcp.tools import UpdateItemTool, UpdateLocationTool
 from server.app import create_app
-from server.dependencies import get_gateway
+from server.dependencies import get_verified_gateway
 from server.services.duplicate_checker import DuplicateChecker
 
 ITEM_TYPE = {"isLocation": False}
@@ -95,6 +95,7 @@ async def test_http_update_preserves_override_without_a_move_request():
     gateway = AsyncMock()
     gateway.get_item.return_value = {
         "id": "item",
+        "entityType": ITEM_TYPE,
         "name": "Item",
         "parent": {"id": "container"},
         "locationId": "other-location",
@@ -102,7 +103,8 @@ async def test_http_update_preserves_override_without_a_move_request():
     }
     gateway.update_item.return_value = {"id": "item", "name": "Item"}
     app = create_app(Settings(disable_update_check=True))
-    app.dependency_overrides[get_gateway] = lambda: gateway
+    gateway.access.group_id = "verified"
+    app.dependency_overrides[get_verified_gateway] = lambda: gateway
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
         response = await client.put("/api/items/item", json={"assetId": "000-123"})
         assert response.status_code == 200
@@ -119,17 +121,22 @@ async def test_scan_enrichment_preserves_created_parent_and_explicit_override(mo
     gateway.create_item.return_value = {"id": "item", "name": "Item"}
     gateway.get_item.return_value = {
         "id": "item",
+        "entityType": ITEM_TYPE,
         "name": "Item",
         "quantity": 1,
         "parent": {"id": "container"},
         "locationId": "explicit-location",
         "location": {"id": "resolved-location"},
     }
+    gateway.get_item.side_effect = lambda key: (
+        gateway.get_item.return_value if key == "item" else {"id": key, "entityType": ITEM_TYPE}
+    )
     gateway.update_item.return_value = {"id": "item", "name": "Item"}
     gateway.ensure_asset_ids.return_value = 0
     monkeypatch.setattr(items_api, "get_valid_tag_ids", AsyncMock(return_value=set()))
     app = create_app(Settings(disable_update_check=True))
-    app.dependency_overrides[get_gateway] = lambda: gateway
+    gateway.access.group_id = "verified"
+    app.dependency_overrides[get_verified_gateway] = lambda: gateway
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
         response = await client.post(
             "/api/items",
@@ -138,7 +145,7 @@ async def test_scan_enrichment_preserves_created_parent_and_explicit_override(mo
     assert response.status_code == 200
     assert gateway.update_item.await_args.args[1]["parentId"] == "container"
     assert gateway.update_item.await_args.args[1]["locationId"] == "explicit-location"
-    gateway.get_item.assert_awaited_once_with("item")
+    assert [c.args[0] for c in gateway.get_item.await_args_list] == ["container", "item"]
 
 
 # A detail response carrying every writable field Homebox would otherwise reset.
@@ -225,7 +232,8 @@ async def test_asset_id_update_keeps_every_existing_field():
     gateway.get_item.return_value = FULL_ITEM
     gateway.update_item.return_value = {"id": "item"}
     app = create_app(Settings(disable_update_check=True))
-    app.dependency_overrides[get_gateway] = lambda: gateway
+    gateway.access.group_id = "verified"
+    app.dependency_overrides[get_verified_gateway] = lambda: gateway
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
         response = await client.put("/api/items/item", json={"assetId": "000-100"})
 
@@ -255,17 +263,23 @@ async def _create(monkeypatch, body: dict, parent: dict | Exception | None = Non
 
     gateway = AsyncMock()
     gateway.create_item.return_value = {"id": "item", "name": "Item"}
-    if isinstance(parent, Exception):
-        gateway.get_item.side_effect = parent
-    elif parent is not None:
-        gateway.get_item.return_value = parent
+
+    def detail(key):
+        if key == "garage":
+            return {"id": key, "entityType": {"isLocation": True}}
+        if isinstance(parent, Exception):
+            raise parent
+        return parent or {"id": key, "entityType": ITEM_TYPE}
+
+    gateway.get_item.side_effect = detail
     gateway.ensure_asset_ids.return_value = 0
     monkeypatch.setattr(items_api, "get_valid_tag_ids", AsyncMock(return_value=set()))
     app = create_app(Settings(disable_update_check=True))
-    app.dependency_overrides[get_gateway] = lambda: gateway
+    gateway.access.group_id = "verified"
+    app.dependency_overrides[get_verified_gateway] = lambda: gateway
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
         response = await client.post("/api/items", json=body)
-    assert response.status_code == 200
+    assert response.status_code >= 400 if isinstance(parent, Exception) else response.status_code == 200
     return gateway
 
 
@@ -300,7 +314,7 @@ async def test_scan_under_overridden_parent_keeps_selected_location(monkeypatch)
     payloads = _create_payloads(gateway)
     assert [p["parentId"] for p in payloads] == ["box", "box"]
     assert [p["locationId"] for p in payloads] == ["garage", "garage"]
-    gateway.get_item.assert_awaited_once_with("box")
+    assert [c.args[0] for c in gateway.get_item.await_args_list] == ["garage", "box"]
 
 
 @pytest.mark.asyncio
@@ -331,19 +345,17 @@ async def test_scan_create_inherits_without_override(monkeypatch, body, parent, 
     [payload] = _create_payloads(gateway)
     assert payload["parentId"] == expected_parent
     assert "locationId" not in payload
-    assert gateway.get_item.await_count == (1 if reads_parent else 0)
+    assert gateway.get_item.await_count == (2 if reads_parent else 1)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "error", [HomeboxAPIError("boom"), HomeboxTimeoutError("slow"), HomeboxConnectionError("down")]
 )
-async def test_unreadable_parent_still_creates_item_under_it(monkeypatch, error):
+async def test_unreadable_parent_blocks_creation(monkeypatch, error):
     gateway = await _create(monkeypatch, {"items": [{"name": "A", "parent_id": "box"}], "location_id": "garage"}, error)
 
-    [payload] = _create_payloads(gateway)
-    assert payload["parentId"] == "box"
-    assert "locationId" not in payload
+    gateway.create_item.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -511,11 +523,12 @@ async def test_direct_update_uses_explicit_override_contract():
     gateway = AsyncMock()
     gateway.get_version.return_value = "0.27.0"
     gateway.get_item.side_effect = lambda entity_id: (
-        FULL_ITEM if entity_id == "item" else {"entityType": {"isLocation": entity_id == "room"}}
+        FULL_ITEM if entity_id == "item" else {"id": entity_id, "entityType": {"isLocation": entity_id == "room"}}
     )
     gateway.update_item.return_value = {"id": "item"}
     app = create_app(Settings(disable_update_check=True))
-    app.dependency_overrides[get_gateway] = lambda: gateway
+    gateway.access.group_id = "verified"
+    app.dependency_overrides[get_verified_gateway] = lambda: gateway
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
         response = await client.put("/api/items/item", json={"location_override_id": "room"})
         assert response.status_code == 200
@@ -539,7 +552,8 @@ async def test_direct_override_unknown_status_blocks_but_ordinary_edit_passes(st
     else:
         gateway.get_version.return_value = status
     app = create_app(Settings(disable_update_check=True))
-    app.dependency_overrides[get_gateway] = lambda: gateway
+    gateway.access.group_id = "verified"
+    app.dependency_overrides[get_verified_gateway] = lambda: gateway
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
         response = await client.put("/api/items/item", json={"clear_location_override": True})
         assert response.status_code == 422

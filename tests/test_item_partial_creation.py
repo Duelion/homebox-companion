@@ -9,7 +9,7 @@ from homebox_companion import HomeboxAuthError, HomeboxClient
 from homebox_companion.core.config import Settings
 from server.api import items as items_api
 from server.app import create_app
-from server.dependencies import get_gateway
+from server.dependencies import get_mutation_gateway
 
 pytestmark = pytest.mark.unit
 
@@ -20,7 +20,10 @@ def gateway(monkeypatch):
     gateway = AsyncMock(spec=HomeboxClient)
     item = {"id": "created-id", "name": "Lamp", "parent": {"id": "location"}, "tags": [], "quantity": 1}
     gateway.create_item.return_value = item
-    gateway.get_item.return_value = item
+    item["entityType"] = {"isLocation": False}
+    gateway.get_item.side_effect = lambda key: (
+        item if key == item["id"] else {"id": key, "entityType": {"isLocation": key != "container"}}
+    )
     gateway.update_item.return_value = item
     gateway.ensure_asset_ids.return_value = 0
     monkeypatch.setattr(items_api, "get_valid_tag_ids", AsyncMock(return_value=set()))
@@ -29,7 +32,7 @@ def gateway(monkeypatch):
 
 async def submit(gateway, items):
     app = create_app(Settings(disable_update_check=True))
-    app.dependency_overrides[get_gateway] = lambda: gateway
+    app.dependency_overrides[get_mutation_gateway] = lambda: gateway
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
         return await client.post("/api/items", json={"items": items, "location_id": "location"})
 
@@ -52,7 +55,13 @@ async def test_explicit_container_wins_over_location_with_or_without_enrichment(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("stage", ["get_item", "update_item"])
 async def test_post_create_auth_failure_returns_created_id_and_stops_batch(gateway, stage):
-    getattr(gateway, stage).side_effect = HomeboxAuthError("Expired")
+    if stage == "get_item":
+        gateway.get_item.side_effect = [
+            {"id": "location", "entityType": {"isLocation": True}},
+            HomeboxAuthError("Expired"),
+        ]
+    else:
+        gateway.update_item.side_effect = HomeboxAuthError("Expired")
     response = await submit(
         gateway,
         [
@@ -132,3 +141,52 @@ async def test_trimmed_name_and_zero_price_are_accepted(gateway):
     response = await submit(gateway, [{"name": "  Lamp  ", "quantity": 1, "purchase_price": 0}])
     assert response.status_code == 200
     assert gateway.create_item.call_args.args[0].name == "Lamp"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("method", "url", "payload"),
+    [
+        ("DELETE", "items/location", None),
+        ("PUT", "items/location", {"name": "wrong"}),
+        ("PUT", "items/container", {"location_id": "container"}),
+        ("PUT", "items/container", {"parent_id": "location"}),
+        ("PUT", "locations/container", {"name": "wrong"}),
+        ("PUT", "locations/location", {"name": "wrong", "parent_id": "container"}),
+        ("POST", "locations", {"name": "wrong", "parent_id": "container"}),
+        (
+            "POST",
+            "items",
+            {"items": [{"name": "A"}, {"name": "B", "parent_id": "location"}], "location_id": "location"},
+        ),
+        ("POST", "items", {"items": [{"name": "A", "location_id": "container"}]}),
+        ("POST", "items/location/attachments", None),
+    ],
+)
+async def test_browser_mutations_reject_swapped_entity_types(gateway, method, url, payload):
+    from io import BytesIO
+
+    from PIL import Image
+
+    app = create_app(Settings(disable_update_check=True))
+    app.dependency_overrides[get_mutation_gateway] = lambda: gateway
+    files = None
+    if url.endswith("attachments"):
+        image = BytesIO()
+        Image.new("RGB", (8, 8)).save(image, format="JPEG")
+        files = {"file": ("img.jpg", image.getvalue(), "image/jpeg")}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+        result = await client.request(
+            method, "/api/" + url, json=payload, files=files, headers={"Authorization": "Bearer test"}
+        )
+    assert result.status_code == 422
+    assert "type mismatch" in result.text
+    for name in (
+        "update_item",
+        "create_item",
+        "update_location",
+        "create_location",
+        "delete_item",
+        "upload_attachment",
+    ):
+        getattr(gateway, name).assert_not_awaited()

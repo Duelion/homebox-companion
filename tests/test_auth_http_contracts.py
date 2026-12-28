@@ -18,8 +18,6 @@ from homebox_companion.chat.llm_client import LLMClient
 from homebox_companion.chat.store import MemorySessionStore
 from homebox_companion.core.config import Settings
 from homebox_companion.homebox.client import HomeboxClient
-from homebox_companion.mcp.executor import ToolExecutor
-from homebox_companion.mcp.types import ToolPermission
 from server.api.auth import RateLimiter
 from server.app import create_app
 from server.dependencies import get_client
@@ -77,18 +75,23 @@ async def _contract_client(app_settings: Settings, handler: UpstreamHandler) -> 
 
 
 def _user_response(_: httpx.Request) -> httpx.Response:
-    return httpx.Response(200, json={"item": {"id": "user-1", "defaultGroupId": "group-1"}})
+    return httpx.Response(
+        200, json={"item": {"id": "user-1", "defaultGroupId": "group-1", "groupIds": ["group-1", "selected-group"]}}
+    )
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("api_key", [None, "hb_configured"])
-async def test_chat_message_and_approval_use_bound_executor(api_key, monkeypatch):
+async def test_chat_message_and_approval_use_bound_executor(api_key, monkeypatch, tmp_path):
     """Exercise the real dependency chain, mocking only Homebox and the LLM stream."""
     settings = _settings(
         _env_file=None, homebox_api_key=api_key, chat_enabled=True, demo_mode=False, chat_rate_limit_rpm=0
     )
     app = create_app(settings)
     app.state.session_store = MemorySessionStore()
+    from homebox_companion.inventory.receipts import Receipts
+
+    app.state.receipts = Receipts(tmp_path / "test.sqlite")
     writes = []
 
     def upstream(request):
@@ -147,7 +150,15 @@ async def test_chat_message_and_approval_use_bound_executor(api_key, monkeypatch
             assert pending.status_code == 200
             (approval,) = pending.json()["approvals"]
             assert approval["tool_name"] == "create_tag"
-            approved = await client.post(f"/api/chat/approve/{approval['id']}")
+            action = f"/api/chat/approve/{approval['id']}"
+            status = f"/api/chat/approvals/{approval['id']}"
+            assert (await client.get(status)).json()["approval_state"] == "pending"
+            invalid = await client.post(action, json={"parameters": {"name": ""}})
+            assert invalid.json()["approval_state"] == "pending" and not writes
+            approved = await client.post(action)
+            assert (await client.get(status)).json()["approval_state"] == "consumed"
+            assert (await client.post(action)).status_code == 404
+            assert (await client.get(status, headers={"X-Group-Id": "revoked"})).status_code == 403
             assert approved.status_code == 200, approved.text
             assert approved.json()["success"] is True
             assert approved.json()["data"]["id"] == "tag-1"
@@ -203,77 +214,12 @@ async def test_cached_chat_identity_does_not_authorize_revoked_credentials(metho
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("header_token", [None, "different-header-token"])
-async def test_legacy_mcp_executes_with_body_token_and_selected_collection(header_token):
-    seen = []
-
-    def upstream(request):
-        seen.append((request.headers.get("Authorization"), request.headers.get("X-Tenant")))
-        return httpx.Response(200, json=[])
-
-    settings = _settings(_env_file=None, homebox_api_key=None, chat_enabled=True)
-    headers = {"X-Group-Id": "selected-group"}
-    if header_token:
-        headers["Authorization"] = f"Bearer {header_token}"
-    async with _contract_client(settings, upstream) as client:
-        response = await client.post("/api/mcp/v1/tools/list_tags", headers=headers, json={"token": "body-token"})
-    assert response.status_code == 200
-    assert response.json()["success"]
-    assert seen == [("Bearer body-token", "selected-group")]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "tool_name",
-    sorted(tool.name for tool in ToolExecutor().list_tools() if tool.permission != ToolPermission.READ),
-)
-async def test_mcp_http_refuses_every_write_tool_without_calling_homebox(tool_name):
-    seen = []
-
-    def upstream(request):
-        seen.append(request)
-        return httpx.Response(200, json={})
-
-    settings = _settings(_env_file=None, homebox_api_key=None, chat_enabled=True)
-    async with _contract_client(settings, upstream) as client:
-        response = await client.post(f"/api/mcp/v1/tools/{tool_name}", json={"token": "body-token"})
-    assert response.status_code == 403
-    assert not seen
-
-
-@pytest.mark.asyncio
-async def test_key_mode_mcp_ignores_both_caller_tokens():
-    seen = []
-
-    def upstream(request):
-        seen.append(request.headers.get("Authorization"))
-        return httpx.Response(200, json=[])
-
-    settings = _settings(_env_file=None, homebox_api_key="hb_configured", chat_enabled=True)
-    async with _contract_client(settings, upstream) as client:
-        response = await client.post(
-            "/api/mcp/v1/tools/list_tags",
-            headers={"Authorization": "Bearer header-token", "X-Companion-Request": "1"},
-            json={"token": "body-token"},
-        )
-    assert response.status_code == 200
-    assert seen == ["Bearer hb_configured"]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("body", [{}, {"token": ""}, {"token": 123}, []])
-async def test_legacy_mcp_rejects_missing_or_invalid_body_credentials(body):
-    seen = []
-
-    def upstream(request):
-        seen.append(request)
-        return httpx.Response(200, json=[])
-
-    settings = _settings(_env_file=None, homebox_api_key=None, chat_enabled=True)
-    async with _contract_client(settings, upstream) as client:
-        response = await client.post("/api/mcp/v1/tools/list_tags", json=body)
-    assert response.status_code == (400 if isinstance(body, list) else 401)
-    assert not seen
+async def test_retired_rest_helper_cannot_accept_credentials():
+    async with _contract_client(
+        _settings(_env_file=None, homebox_api_key=None), lambda _: pytest.fail("Retired endpoints cannot touch Homebox")
+    ) as client:
+        assert (await client.post("/api/mcp/v1/tools/list_tags", json={"token": "body-token"})).status_code == 404
+        assert (await client.get("/api/mcp/v1/tools")).status_code == 404
 
 
 @pytest.mark.asyncio
@@ -514,3 +460,26 @@ async def test_login_preserves_other_failure_classifications(failure, status, co
     assert response.json()["code"] == code
     assert response.json()["detail"] != "Invalid email or password."
     assert "secret" not in response.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("header", [None, "group-1", "GROUP-1"])
+@pytest.mark.parametrize("path", ["/api/chat/status", "/api/chat/pending", "/api/chat/approvals/id", "/api/items/id"])
+async def test_revoked_default_group_denies_chat_and_browser_writes(header, path):
+    settings = _settings(_env_file=None, homebox_api_key="hb_configured", chat_enabled=True, demo_mode=False)
+    app = create_app(settings)
+
+    def upstream(req):
+        assert req.url.path.endswith("/users/self") and "X-Tenant" not in req.headers
+        return httpx.Response(200, json={"id": "user", "defaultGroupId": "group-1", "groupIds": ["group-2"]})
+
+    headers = {"X-Companion-Request": "1", "X-Companion-Chat-Context": "11111111-1111-4111-8111-111111111111"}
+    if header:
+        headers["X-Group-Id"] = header
+    async with HomeboxClient(base_url=settings.api_url, transport=httpx.MockTransport(upstream)) as homebox:
+        app.state.homebox_client = homebox
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://companion.test", headers=headers
+        ) as client:
+            response = await client.request("DELETE" if "items" in path else "GET", path)
+            assert response.status_code == 403 and "group access" in response.text

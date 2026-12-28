@@ -109,7 +109,14 @@
 	);
 	const originalQuantity = $derived((approval.parameters.quantity as number | undefined) ?? 1);
 	const originalNotes = $derived((approval.parameters.notes as string | undefined) ?? '');
-	const originalTagIds = $derived((approval.parameters.tag_ids as string[] | undefined) ?? []);
+	const tagField = $derived(
+		Array.isArray(approval.parameters.add_tag_ids)
+			? 'add_tag_ids'
+			: Array.isArray(approval.parameters.replace_tag_ids)
+				? 'replace_tag_ids'
+				: 'tag_ids'
+	);
+	const originalTagIds = $derived((approval.parameters[tagField] as string[] | undefined) ?? []);
 	const originalLocationId = $derived(
 		(approval.parameters.location_id as string | undefined) ?? ''
 	);
@@ -241,7 +248,7 @@
 		if (approval.parameters.description !== undefined) fields.push('description');
 		if (approval.parameters.quantity !== undefined) fields.push('quantity');
 		if (approval.parameters.notes !== undefined) fields.push('notes');
-		if (approval.parameters.tag_ids !== undefined) fields.push('tags');
+		if (Array.isArray(approval.parameters[tagField])) fields.push('tags');
 		// Only add 'location' for item tools, not for location tools
 		// (update_location uses location_id as the entity identifier, not a field to change)
 		// Using endsWith('_location') for defensive future-proofing against new location tools
@@ -291,6 +298,12 @@
 	// Shared helper: check if a field can be modified based on action type
 	const allowedFields = $derived(new Set(fieldsBeingChanged));
 	function canModifyField(field: string): boolean {
+		const parameter = field === 'tags' ? tagField : field === 'location' ? 'location_id' : field;
+		if (
+			approval.display_info?.editable_fields &&
+			!approval.display_info.editable_fields.includes(parameter)
+		)
+			return false;
 		return actionType !== 'update' || allowedFields.has(field);
 	}
 
@@ -342,7 +355,7 @@
 			mods.quantity = editedQuantity;
 		if (editedNotes !== originalNotes && canModifyField('notes')) mods.notes = editedNotes;
 		if (!arraysEqual(editedTagIds, originalTagIds) && canModifyField('tags'))
-			mods.tag_ids = editedTagIds;
+			mods[tagField] = editedTagIds;
 		if (editedLocationId !== originalLocationId && canModifyField('location'))
 			mods.location_id = editedLocationId;
 		if (editedManufacturer !== originalManufacturer && canModifyField('manufacturer'))
@@ -363,7 +376,7 @@
 	}
 
 	const proposedFields = $derived.by(() => {
-		if (actionType === 'delete') return [];
+		if (actionType === 'delete' || approval.display_info?.generic) return [];
 		const edits = initializedForApprovalId === approval.id ? getModifiedParams() : undefined;
 		const params = { ...approval.parameters, ...edits };
 		const target =
@@ -487,6 +500,25 @@
 					{actionDescription}
 				</span>
 			</p>
+			{#if approval.display_info?.destructive}
+				<p class="text-caption text-error-300">{approval.display_info.summary}</p>
+			{:else if approval.display_info?.generic}
+				<p class="text-body-sm text-neutral-300">{approval.display_info.summary}</p>
+				{#each Object.entries(approval.parameters) as [label, value] (label)}
+					<p class="text-caption text-neutral-300">
+						{label.replaceAll('_', ' ')} · {String(value)}
+					</p>
+				{/each}
+			{/if}
+			{#if tagField === 'add_tag_ids'}<p class="text-body-sm">Add tags and keep existing tags.</p>
+			{:else if tagField === 'replace_tag_ids'}<p class="text-body-sm text-warning-300">
+					Replace all tags. Unselected tags will be removed.
+				</p>{/if}
+			{#if approval.display_info?.current_quantity != null}
+				<p class="text-body-sm text-neutral-400">
+					Current quantity {approval.display_info.current_quantity}
+				</p>
+			{/if}
 			{#each proposedFields as field (field.key)}
 				<p class="mt-1 text-body-sm wrap-anywhere text-neutral-200">
 					<span class="text-neutral-400">{field.label}{field.edited ? ' (edited)' : ''}</span>
@@ -578,7 +610,9 @@
 			class="border-t border-neutral-800 bg-neutral-950/30 px-5 py-4"
 			transition:slide={{ duration: prefersReducedMotion.current ? 0 : 200 }}
 		>
-			{#if actionType === 'create'}
+			{#if approval.display_info?.generic}
+				<p class="text-body-sm text-neutral-300">{approval.display_info.summary}</p>
+			{:else if actionType === 'create'}
 				{#if approval.tool_name === 'create_item'}
 					<!-- Create Item: Full editable form -->
 					<div class="space-y-3">

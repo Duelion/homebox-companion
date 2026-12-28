@@ -180,6 +180,13 @@ class Settings(BaseSettings):
     rate_limit_tpm: int = 400_000  # Tokens per minute (Tier 1 limit: 500k for gpt-5.6-luna)
     rate_limit_burst_multiplier: float = 1.5  # Burst capacity multiplier
 
+    # External Streamable HTTP reader, independent of the chat interface
+    mcp_read_only_enabled: bool = False
+    mcp_read_only_token: SecretStr | None = None
+    mcp_read_write_enabled: bool = False
+    mcp_read_write_token: SecretStr | None = None
+    mcp_read_write_allow_delete: bool = False
+
     # Chat/MCP configuration
     chat_enabled: bool = True  # Enable the conversational assistant
     chat_max_history: int = 20  # Max messages in conversation context
@@ -203,7 +210,7 @@ class Settings(BaseSettings):
             return None
         return value
 
-    @field_validator("homebox_api_key", mode="before")
+    @field_validator("homebox_api_key", "mcp_read_only_token", "mcp_read_write_token", mode="before")
     @classmethod
     def normalize_homebox_api_key(cls, value: object) -> object:
         """Trim configured keys and treat blank legacy values as absent."""

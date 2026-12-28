@@ -9,7 +9,7 @@ from homebox_companion import HomeboxClient
 from homebox_companion.core.config import Settings
 from homebox_companion.homebox.asset_id import normalize_asset_id
 from server.app import create_app
-from server.dependencies import get_gateway
+from server.dependencies import get_verified_gateway
 
 
 @pytest.mark.parametrize(
@@ -43,7 +43,8 @@ def test_rejects_unsupported_homebox_asset_ids(value):
 async def test_invalid_update_never_reads_or_mutates_homebox():
     gateway = AsyncMock()
     app = create_app(Settings(disable_update_check=True))
-    app.dependency_overrides[get_gateway] = lambda: gateway
+    gateway.access.group_id = "verified"
+    app.dependency_overrides[get_verified_gateway] = lambda: gateway
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
         response = await client.put("/api/items/item", json={"assetId": "032-REVIEW-3"})
     assert response.status_code == 422
