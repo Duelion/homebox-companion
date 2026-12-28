@@ -249,6 +249,8 @@ export interface LocationUpdateRequest {
 
 /** Request to create items in batch */
 export interface BatchCreateRequest {
+	submission_id?: string;
+	lookup_only?: boolean;
 	items: ItemInput[];
 	location_id?: string | null;
 }
@@ -352,6 +354,7 @@ export interface CreatedItem {
 
 /** Response from batch item creation */
 export interface BatchCreateResponse {
+	status?: 'completed' | 'rejected' | 'created_incomplete' | 'in_progress' | 'outcome_unknown';
 	/** Successfully created items */
 	created: CreatedItem[];
 	/** Error messages for items that failed to create */

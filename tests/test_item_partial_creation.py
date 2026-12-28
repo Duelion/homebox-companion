@@ -35,7 +35,7 @@ def gateway(monkeypatch):
 
 async def submit(gateway, items):
     app = create_app(Settings(disable_update_check=True))
-    app.dependency_overrides[get_mutation_gateway] = lambda: gateway
+    app.dependency_overrides[get_verified_gateway] = lambda: gateway
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
         return await client.post("/api/items", json={"items": items, "location_id": "location"})
 
@@ -222,3 +222,61 @@ async def test_attachment_preparation_precedes_collection_lock(gateway, monkeypa
         )
     assert result.status_code == 200
     gateway.upload_attachment.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lost", [False, True])
+async def test_scan_receipt_replay_is_bound_to_collection_and_row(gateway, lost):
+    from uuid import uuid4
+
+    gateway.access.identity_scope = "alice"
+    gateway.list_tags.return_value = []
+    if lost:
+        gateway.create_item.side_effect = TimeoutError()
+    app = create_app(Settings(disable_update_check=True))
+    app.dependency_overrides[get_verified_gateway] = lambda: gateway
+    payload = {"submission_id": str(uuid4()), "items": [{"name": "Lamp"}], "location_id": "location"}
+    receipts = app.state.receipts
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app), base_url="http://test", headers={"Authorization": "Bearer test"}
+        ) as client:
+            missing = await client.post("/api/items", json={**payload, "lookup_only": True})
+            assert missing.json()["status"] == "outcome_unknown"
+            gateway.create_item.assert_not_awaited()
+            first = await client.post("/api/items", json=payload)
+            assert first.json()["status"] == ("outcome_unknown" if lost else "completed")
+            receipts.close()
+            receipts.recover()
+            for lookup in (True, False):
+                again = await client.post("/api/items", json={**payload, "lookup_only": lookup})
+                assert again.json() == first.json()
+            changed = await client.post("/api/items", json={**payload, "items": [{"name": "Chair"}]})
+            assert changed.status_code == 409
+            gateway.access.group_id = "other"
+            assert (await client.post("/api/items", json=payload)).status_code == 409
+            gateway.create_item.assert_awaited_once()
+    finally:
+        receipts.close()
+
+
+def test_second_worker_cannot_recover_active_receipts(tmp_path):
+    from homebox_companion.inventory.receipts import Receipts
+
+    owner = Receipts(tmp_path / "receipts.db")
+    other = Receipts(owner.path)
+    try:
+        owner.recover()
+        owner.reserve("key", "binding", "instance", "user", "group", "scan_create")
+        owner.checkpoint("key", {"id": "item"})
+        with pytest.raises(RuntimeError, match="one worker"):
+            other.recover()
+        active = owner.lookup("key", "binding")
+        assert active and active.status == "in_progress"
+        owner.close()
+        other.recover()
+        recovered = other.lookup("key", "binding")
+        assert recovered and recovered.status == "outcome_unknown" and recovered.id == "item"
+    finally:
+        owner.close()
+        other.close()

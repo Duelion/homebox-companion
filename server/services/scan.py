@@ -8,14 +8,17 @@ from loguru import logger
 from homebox_companion import DetectedItem, HomeboxAuthError, HomeboxGateway
 from homebox_companion.homebox import ItemCreate
 from homebox_companion.homebox.relationships import item_update_payload, location_override_for_parent
+from homebox_companion.inventory.dispatch import Operation, Permission, Query
+from homebox_companion.inventory.mutations import Mutation, dispatch_write, reserve
+from homebox_companion.inventory.receipts import Conflict, Outcome, Receipts, StoreUnavailable
 from homebox_companion.tools.vision.models import HomeboxItemField
 
-from ..dependencies import require_entity
-from ..schemas.items import BatchCreateRequest
+from ..dependencies import get_valid_tag_ids, require_entity
+from ..schemas.items import BatchCreateRequest, ItemInput
 
 
 async def create_scan_items(
-    gateway: HomeboxGateway, request: BatchCreateRequest, valid_tag_ids: set[str]
+    gateway: HomeboxGateway, request: BatchCreateRequest, valid_tag_ids: set[str], ctx: Mutation | None = None
 ) -> tuple[list[dict[str, Any]], list[str]]:
     created: list[dict[str, Any]] = []
     errors: list[str] = []
@@ -58,8 +61,12 @@ async def create_scan_items(
                 location_override = location_override_for_parent(parents[item_input.parent_id], selected_location_id)
                 if location_override:
                     item_create.location_id = location_override
+            if ctx:
+                ctx.begin()
             result = await gateway.create_item(item_create)
             item_id = result.get("id")
+            if ctx and item_id:
+                ctx.checkpoint(id=item_id)
             logger.info("Created item")
 
             # Step 2: If there are extended fields or custom fields, update the item
@@ -113,6 +120,8 @@ async def create_scan_items(
                 errors.append(f"{remaining} more item(s) not attempted due to auth failure")
             break
         except Exception as e:
+            if ctx and ctx.started and not created:
+                raise
             # Log full error details and include error type in response
             logger.exception("Item creation failed")
             error_type = type(e).__name__
@@ -135,3 +144,39 @@ async def create_scan_items(
             logger.warning(f"Failed to ensure asset IDs: {type(e).__name__}")
 
     return created, errors
+
+
+class ScanRow(Query):
+    item: ItemInput
+    location_id: str | None
+
+
+async def _create_row(ctx: Mutation, row: ScanRow) -> Outcome:
+    request = BatchCreateRequest(items=[row.item], location_id=row.location_id)
+    created, errors = await create_scan_items(ctx.gateway, request, await get_valid_tag_ids(ctx.gateway), ctx)
+    if not created:
+        return Outcome(status="rejected", message="Item creation was rejected. Check the item and your access.")
+    key = created[0].get("id")
+    if not key or key != ctx.facts.get("id"):
+        raise ValueError("Unverified created ID")
+    return Outcome(status="created_incomplete" if errors else "completed", id=key)
+
+
+# This browser-only operation shares locking and receipt recovery with tools.
+_CREATE = Operation("scan_create", "Create one confirmed scan item", Permission.WRITE, ScanRow, Outcome, _create_row)
+
+
+async def submit_row(gateway: HomeboxGateway, request: BatchCreateRequest, receipts: Receipts) -> Outcome:
+    key = request.submission_id
+    if key is None or len(request.items) != 1:
+        raise HTTPException(422, "A scan submission key requires exactly one item.")
+    row = ScanRow(item=request.items[0], location_id=request.location_id)
+    try:
+        if request.lookup_only:
+            ctx = Mutation(gateway, receipts, str(key))
+            return reserve(ctx, _CREATE, row, "scan", lookup_only=True) or Outcome(status="outcome_unknown")
+        return await dispatch_write({_CREATE.name: _CREATE}, _CREATE.name, row.intent(), gateway, receipts, key, "scan")
+    except Conflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except StoreUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc

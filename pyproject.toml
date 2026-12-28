@@ -37,6 +37,7 @@ dependencies = [
     "sse-starlette>=2.0.0",
     "pyyaml>=6.0",
     "tzdata>=2026.6",
+    "filelock>=3.16",
 ]
 
 [project.urls]

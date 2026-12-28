@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID
 
+from filelock import FileLock, Timeout
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 from ..core import persistent_settings
@@ -95,6 +96,7 @@ class Receipts:
 
     def __init__(self, path: Path | None = None):
         self.path = path or self.default_path()
+        self._lock = FileLock(str(self.path) + ".lock", timeout=0, thread_local=False)
         self.owners: set[str] = set()
         self.db: sqlite3.Connection | None = None
 
@@ -103,8 +105,17 @@ class Receipts:
             self.db.close()
             self.db = None
 
+        self._lock.release()
+
     def recover(self) -> None:
         """Recover ownerless reservations before serving any new writes."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            self._lock.acquire()
+        except Timeout:
+            raise RuntimeError(
+                "Another Companion process owns this receipt database. Run one worker per data directory."
+            ) from None
         if self.path.exists():
             self._transaction(lambda _: None)
 
@@ -136,7 +147,9 @@ class Receipts:
             with db:
                 return action(db)
         except OSError, sqlite3.Error:
-            self.close()
+            if self.db is not None:
+                self.db.close()
+                self.db = None
             raise StoreUnavailable(
                 "Receipt storage unavailable. Check storage before retrying with the same key."
             ) from None

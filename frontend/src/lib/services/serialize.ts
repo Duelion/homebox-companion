@@ -116,6 +116,7 @@ export interface StoredSession {
 	imageStatuses?: Record<number, ImageAnalysisStatus>;
 	// Optional for compatibility with drafts saved before submission recovery.
 	submission?: {
+		submissionIds?: Record<number, string>;
 		itemStatuses: Record<number, ItemSubmissionStatus>;
 		createdItemIds: Record<number, string>;
 		lastErrors: string[];

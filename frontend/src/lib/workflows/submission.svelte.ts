@@ -10,6 +10,7 @@
  */
 
 import { itemValidationError } from '#lib/utils/itemValidation';
+import { createUuidV4 } from '#lib/utils/uuid';
 import { normalizeAssetId } from '#lib/utils/assetId';
 import { items as itemsApi } from '#lib/api/index';
 import { ApiError } from '#lib/api/client';
@@ -43,6 +44,9 @@ export interface SubmitResult {
 // =============================================================================
 
 export class SubmissionService {
+	private submissionIds: Record<number, string> = {};
+	constructor(private checkpoint: () => Promise<boolean> = async () => true) {}
+
 	/** Progress of current submission operation */
 	progress = $state<Progress | null>(null);
 
@@ -165,11 +169,24 @@ export class SubmissionService {
 		confirmedItem: ConfirmedItem,
 		locationId: string | null,
 		parentId: string | null,
+		lookup: boolean,
 		signal?: AbortSignal
 	): Promise<{ status: ItemSubmissionStatus; error?: string; createdId?: string }> {
 		const validationError = itemValidationError(confirmedItem);
 		if (validationError) return { status: 'failed', error: validationError };
-		this.itemStatuses = { ...this.itemStatuses, [index]: 'creating' };
+		if (!lookup) {
+			this.submissionIds[index] = createUuidV4();
+			this.itemStatuses = { ...this.itemStatuses, [index]: 'creating' };
+			if (!(await this.checkpoint())) {
+				signal?.throwIfAborted();
+				this.itemStatuses = { ...this.itemStatuses, [index]: 'failed' };
+				return {
+					status: 'failed',
+					error: 'Unable to save the scan draft. Free browser storage and retry.',
+				};
+			}
+			signal?.throwIfAborted();
+		} else if (!this.submissionIds[index]) return this.unknown(index, confirmedItem.name);
 
 		try {
 			const itemInput: ItemInput = {
@@ -190,11 +207,28 @@ export class SubmissionService {
 			const response = await itemsApi.create(
 				{
 					items: [itemInput],
+					submission_id: this.submissionIds[index],
+					...(lookup ? { lookup_only: true } : {}),
 					location_id: locationId,
 				},
 				{ signal }
 			);
 
+			signal?.throwIfAborted();
+			if (
+				(response.status === 'outcome_unknown' || response.status === 'in_progress' || lookup) &&
+				response.status !== 'rejected'
+			) {
+				const id = response.created[0]?.id;
+				if (!id) return this.unknown(index, confirmedItem.name);
+				this.itemStatuses = { ...this.itemStatuses, [index]: 'partial_success' };
+				return {
+					status: 'partial_success',
+					createdId: id,
+					error:
+						'Creation recorded. Review details and photos in Homebox before making further changes.',
+				};
+			}
 			// Check for backend errors (207 Multi-Status partial failure)
 			if (response.errors && response.errors.length > 0) {
 				// If we have both created items and errors, it's a partial success
@@ -219,6 +253,14 @@ export class SubmissionService {
 				const createdItem = response.created[0];
 
 				if (createdItem?.id) {
+					this.createdItemIds.set(index, createdItem.id);
+					this.lastErrors = [
+						...this.lastErrors,
+						confirmedItem.name + ': Submission interrupted. Check details and photos in Homebox.',
+					];
+					this.itemStatuses = { ...this.itemStatuses, [index]: 'partial_success' };
+					await this.checkpoint();
+					signal?.throwIfAborted();
 					const uploadResult = await this.uploadAttachments(createdItem.id, confirmedItem, signal);
 
 					// If primary image failed, delete the created item and mark as failed
@@ -282,6 +324,8 @@ export class SubmissionService {
 				throw error;
 			}
 			// Check for 401 authentication error
+			if (lookup || (error instanceof ApiError && error.status === 409))
+				return this.unknown(index, confirmedItem.name);
 			if (error instanceof ApiError && error.status === 401) {
 				// Session expired - mark and re-throw
 				this.itemStatuses = { ...this.itemStatuses, [index]: 'failed' };
@@ -318,18 +362,18 @@ export class SubmissionService {
 		parentId: string | null,
 		options?: { validateAuth?: boolean }
 	): Promise<SubmitResult> {
-		return this.submitItems(items, locationId, parentId, false, options?.validateAuth !== false);
+		return this.submitItems(items, locationId, parentId, 'new', options?.validateAuth !== false);
 	}
 	private async submitItems(
 		items: ConfirmedItem[],
 		locationId: string | null,
 		parentId: string | null,
-		retry: boolean,
+		mode: 'new' | 'failed' | 'unknown',
 		validateAuth: boolean
 	): Promise<SubmitResult> {
 		const indices = items
 			.map((_, i) => i)
-			.filter((i) => !retry || this.itemStatuses[i] === 'failed');
+			.filter((i) => (mode === 'new' ? !this.itemStatuses[i] : this.itemStatuses[i] === mode));
 		const result: SubmitResult = {
 			success: false,
 			successCount: 0,
@@ -354,7 +398,7 @@ export class SubmissionService {
 			return result;
 		}
 		this.abortController = new AbortController();
-		if (!retry) {
+		if (mode === 'new') {
 			this.createdItemIds.clear();
 			this.itemStatuses = Object.fromEntries(indices.map((i) => [i, 'pending']));
 		}
@@ -377,19 +421,16 @@ export class SubmissionService {
 					{ ...items[i], asset_id: normalizeAssetId(items[i].asset_id) },
 					locationId,
 					parentId,
+					mode === 'unknown',
 					signal
 				);
 
+				signal.throwIfAborted();
+				if (itemResult.createdId) this.createdItemIds.set(i, itemResult.createdId);
 				if (itemResult.status === 'success') {
 					result.successCount++;
-					if (itemResult.createdId) {
-						this.createdItemIds.set(i, itemResult.createdId);
-					}
 				} else if (itemResult.status === 'partial_success') {
 					result.partialSuccessCount++;
-					if (itemResult.createdId) {
-						this.createdItemIds.set(i, itemResult.createdId);
-					}
 					// Collect warning for partial success (e.g., missing attachments)
 					if (itemResult.error) {
 						result.errors.push(`${items[i].name}: ${itemResult.error}`);
@@ -404,6 +445,8 @@ export class SubmissionService {
 					}
 				}
 
+				this.lastErrors = [...result.errors];
+				// The next row's preflight saves this outcome with its own key.
 				this.progress = {
 					current: position + 1,
 					total: indices.length,
@@ -452,8 +495,13 @@ export class SubmissionService {
 	 * @param locationId - Target location ID
 	 * @param parentId - Optional parent item ID (for sub-items)
 	 */
-	async retryFailed(items: ConfirmedItem[], locationId: string | null, parentId: string | null) {
-		return this.submitItems(items, locationId, parentId, true, true);
+	async retryFailed(
+		items: ConfirmedItem[],
+		locationId: string | null,
+		parentId: string | null,
+		lookup = false
+	) {
+		return this.submitItems(items, locationId, parentId, lookup ? 'unknown' : 'failed', true);
 	}
 
 	/** Cancel ongoing submission */
@@ -537,14 +585,23 @@ export class SubmissionService {
 	/** Preserve known creations across reloads so recovery cannot resubmit them. */
 	snapshot() {
 		return {
+			submissionIds: { ...this.submissionIds },
 			itemStatuses: { ...this.itemStatuses },
 			createdItemIds: Object.fromEntries(this.createdItemIds),
 			lastErrors: [...this.lastErrors],
 		};
 	}
 
-	restore(snapshot: ReturnType<SubmissionService['snapshot']>): void {
-		this.itemStatuses = { ...snapshot.itemStatuses };
+	restore(
+		snapshot: NonNullable<import('#lib/services/serialize').StoredSession['submission']>
+	): void {
+		this.submissionIds = { ...snapshot.submissionIds };
+		this.itemStatuses = Object.fromEntries(
+			Object.entries(snapshot.itemStatuses).map(([i, status]) => [
+				i,
+				status === 'creating' ? 'unknown' : status === 'pending' ? 'failed' : status,
+			])
+		);
 		this.createdItemIds.clear();
 		for (const [index, id] of Object.entries(snapshot.createdItemIds)) {
 			this.createdItemIds.set(Number(index), id);
@@ -561,6 +618,7 @@ export class SubmissionService {
 		}
 		this.progress = null;
 		this.itemStatuses = {};
+		this.submissionIds = {};
 		this.lastResult = null;
 		this.lastErrors = [];
 		this.createdItemIds.clear();

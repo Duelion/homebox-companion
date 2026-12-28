@@ -138,13 +138,13 @@
 
 		// Show appropriate toast based on results
 		if (result.failCount > 0 && result.successCount === 0 && result.partialSuccessCount === 0) {
-			showToast('All items failed to create', 'error');
+			showToast('Check the submission results before trying again', 'error');
 		} else if (result.failCount > 0) {
 			showToast(
 				`Created ${result.successCount + result.partialSuccessCount} items, ${result.failCount} failed`,
 				'warning'
 			);
-		} else if (result.partialSuccessCount > 0) {
+		} else if (result.success && result.partialSuccessCount > 0) {
 			showToast(
 				`${result.partialSuccessCount} item(s) created with incomplete details or attachments`,
 				'warning'
@@ -155,11 +155,11 @@
 		}
 	}
 
-	async function retryFailed() {
-		if (!workflow.hasFailedItems()) return;
+	async function retryFailed(lookup = false) {
+		if (!lookup && !workflow.hasFailedItems()) return;
 
 		isSubmitting = true;
-		const result = await workflow.retryFailed();
+		const result = await workflow.retryFailed(lookup);
 		isSubmitting = false;
 
 		if (result.sessionExpired) {
@@ -173,7 +173,7 @@
 				`Retried: ${result.successCount + result.partialSuccessCount} succeeded, ${result.failCount} still failing`,
 				'warning'
 			);
-		} else if (result.partialSuccessCount > 0) {
+		} else if (result.success && result.partialSuccessCount > 0) {
 			showToast(
 				`Retry complete: ${result.partialSuccessCount} item(s) need attention in Homebox`,
 				'warning'
@@ -390,15 +390,20 @@
 	<AppContainer class="space-y-3">
 		{#if !workflow.hasFailedItems() && Object.values(itemStatuses).includes('unknown')}
 			<p class="text-body-sm text-warning-300">
-				Check the unconfirmed items in Homebox before starting a new scan.
+				Check Homebox before recreating any unconfirmed item.
 			</p>
+			<Button variant="primary" full loading={isSubmitting} onclick={() => retryFailed(true)}>
+				Check saved results
+			</Button>
 		{:else if !workflow.hasFailedItems() && !workflow.allItemsSuccessful()}
 			<Button variant="primary" full size="lg" loading={isSubmitting} onclick={submitAll}>
 				<Check size={20} strokeWidth={2} />
 				<span>Submit All Items ({confirmedItems.length})</span>
 			</Button>
+		{:else if workflow.allItemsSuccessful() && !isSubmitting}
+			<Button variant="primary" full onclick={() => retryFailed(true)}>View saved results</Button>
 		{:else if workflow.hasFailedItems()}
-			<Button variant="primary" full size="lg" loading={isSubmitting} onclick={retryFailed}>
+			<Button variant="primary" full size="lg" loading={isSubmitting} onclick={() => retryFailed()}>
 				<RefreshCw size={20} strokeWidth={1.5} />
 				<span>Retry Failed Items</span>
 			</Button>

@@ -30,7 +30,7 @@ from ..dependencies import (
 )
 from ..schemas.items import BatchCreateRequest
 from ..services.image_processing import run_image_processing
-from ..services.scan import create_scan_items
+from ..services.scan import create_scan_items, submit_row
 
 router = APIRouter()
 
@@ -87,7 +87,8 @@ async def list_items(
 @router.post("/items")
 async def create_items(
     request: BatchCreateRequest,
-    gateway: Annotated[HomeboxGateway, Depends(get_mutation_gateway)],
+    http: Request,
+    gateway: Annotated[HomeboxGateway, Depends(get_verified_gateway)],
 ) -> JSONResponse:
     """Create multiple items in Homebox.
 
@@ -97,9 +98,19 @@ async def create_items(
     """
     logger.info(f"Creating {len(request.items)} items")
 
-    created, errors = await create_scan_items(gateway, request, await get_valid_tag_ids(gateway))
+    status = None
+    if request.submission_id or request.lookup_only:
+        outcome = await submit_row(gateway, request, http.app.state.receipts)
+        status = outcome.status
+        item = request.items[0]
+        created = [{"id": outcome.id, "name": item.name, "quantity": item.quantity}] if outcome.id else []
+        errors = [] if status == "completed" and created else [outcome.message or "Check the item in Homebox."]
+    else:
+        async with collection_lock(gateway):
+            created, errors = await create_scan_items(gateway, request, await get_valid_tag_ids(gateway))
     return JSONResponse(
         content={
+            **({"status": status} if status else {}),
             "created": created,
             "errors": errors,
             "message": (f"Created {len(created)} items" + (f", {len(errors)} failed" if errors else "")),

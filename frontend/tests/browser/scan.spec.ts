@@ -94,6 +94,7 @@ test('submits a corrected item to the selected location with its photo', async (
 	expect(creations).toEqual([
 		{
 			location_id: 'loc-1',
+			submission_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
 			items: [
 				expect.objectContaining({
 					name: 'Desk lamp',

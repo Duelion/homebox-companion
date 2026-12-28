@@ -678,6 +678,7 @@ version = "3.3.0"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
+    { name = "filelock" },
     { name = "httpx" },
     { name = "litellm", extra = ["mcp"] },
     { name = "loguru" },
@@ -709,6 +710,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115.0" },
+    { name = "filelock", specifier = ">=3.16" },
     { name = "httpx", specifier = ">=0.27.0" },
     { name = "litellm", extras = ["mcp"], specifier = "==1.115.1" },
     { name = "loguru", specifier = ">=0.7.3" },

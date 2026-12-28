@@ -54,7 +54,10 @@ class ScanWorkflow {
 	private captureService = new CaptureService();
 	private analysisService = new AnalysisService();
 	private reviewService = new ReviewService();
-	private submissionService = new SubmissionService();
+	private submissionService = new SubmissionService(async () => {
+		await this.persistAsync();
+		return this._saveState === 'saved';
+	});
 	private persistence = new ScanPersistence();
 
 	// =========================================================================
@@ -882,7 +885,7 @@ class ScanWorkflow {
 
 		// Handle results
 		if (result.failCount > 0 && result.successCount === 0 && result.partialSuccessCount === 0) {
-			this._error = 'All items failed to create';
+			this._error = 'Some items could not be confirmed.';
 			this._status = 'confirming';
 		} else if (result.failCount > 0) {
 			this._error = `Created ${result.successCount + result.partialSuccessCount} items, ${result.failCount} failed`;
@@ -906,7 +909,7 @@ class ScanWorkflow {
 	 * Retry only failed items.
 	 * @returns Object with success flag, counts, and sessionExpired flag
 	 */
-	async retryFailed(): Promise<{
+	async retryFailed(lookup = false): Promise<{
 		success: boolean;
 		successCount: number;
 		partialSuccessCount: number;
@@ -919,7 +922,7 @@ class ScanWorkflow {
 		}
 		const items = this.reviewService.confirmedItems;
 
-		if (!this.submissionService.hasFailedItems()) {
+		if (!lookup && !this.submissionService.hasFailedItems()) {
 			return {
 				success: true,
 				successCount: 0,
@@ -930,11 +933,12 @@ class ScanWorkflow {
 		}
 
 		this._error = null;
-
+		this._status = 'submitting';
 		const result = await this.submissionService.retryFailed(
 			items,
 			this._locationId,
-			this._parentItemId
+			this._parentItemId,
+			lookup
 		);
 		if (generation !== this.contextGeneration) return result;
 

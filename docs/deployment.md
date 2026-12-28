@@ -387,7 +387,15 @@ with the same name and destination in that conversation. Check the existing
 record first. If a separate creation is actually needed, start a new conversation
 after verification. The MCP writer uses the caller's idempotency key.
 
-The chat and MCP write journal uses `data/inventory-receipts.sqlite3`.
+Browser scans, chat and MCP share `data/inventory-receipts.sqlite3`. Companion
+takes an exclusive process lock beside this database at startup. A second
+worker using the same data directory stops before it can recover live writes.
+
+The browser saves each scan row's key in IndexedDB before submission. If a
+reply is lost, use **Check saved results** on the summary page. This only reads
+the matching receipt. Check photos and custom asset IDs in Homebox separately.
+A missing receipt does not prove that Homebox rejected the item.
+
 Only finalized receipts expire after seven days. Unresolved records stay until
 reconciled. A missing volume or restoring an old backup can lose duplicate
 protection. Pause writes and reconcile outstanding changes before reopening.

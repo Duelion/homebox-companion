@@ -1,6 +1,7 @@
 """Item-related request/response schemas."""
 
 from typing import Annotated
+from uuid import UUID
 
 from pydantic import BaseModel, Field, StringConstraints
 
@@ -35,5 +36,7 @@ class ItemInput(BaseModel):
 class BatchCreateRequest(BaseModel):
     """Batch item creation request."""
 
+    submission_id: UUID | None = None
+    lookup_only: bool = False
     items: list[ItemInput]
     location_id: str | None = None

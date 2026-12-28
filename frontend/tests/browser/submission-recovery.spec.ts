@@ -26,6 +26,7 @@ async function openSummary(
 		expireOnItem?: string;
 		incompleteItem?: string;
 		failedUploadCleanup?: boolean;
+		lostResponse?: boolean;
 		operations?: string[];
 	} = {}
 ) {
@@ -55,7 +56,10 @@ async function openSummary(
 	let expired = false;
 	api.on('POST', '/api/items', (request) => {
 		const name = request.postDataJSON().items[0].name as string;
+		if (options.lostResponse && request.postDataJSON().lookup_only)
+			return json({ ...createdItem('recorded', name), status: 'completed' });
 		submissions.push({ name });
+		if (options.lostResponse) return json({ detail: 'Timeout' }, 504);
 		if (name === options.expireOnItem && !expired) {
 			expired = true;
 			return json({ detail: 'Session expired' }, 401);
@@ -93,8 +97,8 @@ test('edits and retries a single failed item with its photo', async ({ page }) =
 	await expect(page.getByRole('img', { name: 'Fixed lamp' })).toBeVisible();
 	await page.getByRole('button', { name: 'Retry Failed Items' }).click();
 
-	expect(submissions.map(({ name }) => name)).toEqual(['Bad lamp', 'Fixed lamp']);
 	await expect(page).toHaveURL(/\/success$/);
+	expect(submissions.map(({ name }) => name)).toEqual(['Bad lamp', 'Fixed lamp']);
 });
 
 test('mixed batch retries only the corrected failure', async ({ page }) => {
@@ -108,8 +112,8 @@ test('mixed batch retries only the corrected failure', async ({ page }) => {
 	await page.getByRole('button', { name: 'Save Changes' }).click();
 	await page.getByRole('button', { name: 'Retry Failed Items' }).click();
 
-	expect(submissions.map(({ name }) => name)).toEqual(['Good chair', 'Bad table', 'Fixed table']);
 	await expect(page).toHaveURL(/\/success$/);
+	expect(submissions.map(({ name }) => name)).toEqual(['Good chair', 'Bad table', 'Fixed table']);
 });
 
 test('post-create auth failure is visible and cannot be retried as a new item', async ({
@@ -301,3 +305,20 @@ for (const identityChanged of [true, false]) {
 		expect(submissions.map(({ name }) => name)).toEqual(['Bad private inventory']);
 	});
 }
+
+test('a lost reply can be checked after reload without repeating creation or uploads', async ({
+	page,
+	api,
+}) => {
+	api.allowPageError(/^navigation aborted$/);
+	const submissions: Submission[] = [];
+	const operations: string[] = [];
+	await openSummary(page, ['Lamp'], submissions, { lostResponse: true, operations });
+	await expect(page.getByRole('button', { name: 'Check saved results' })).toBeVisible();
+	await page.reload();
+	await page.getByRole('button', { name: 'Resume Session' }).click();
+	await page.getByRole('button', { name: 'Check saved results' }).click();
+	await expect(page.getByRole('heading', { name: 'Items need attention' })).toBeVisible();
+	expect(submissions).toEqual([{ name: 'Lamp' }]);
+	expect(operations.filter((op) => op.includes('/attachments'))).toEqual([]);
+});
