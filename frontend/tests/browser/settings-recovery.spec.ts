@@ -1,5 +1,16 @@
 import { expect, test } from './fixtures/test';
 import { json } from './fixtures/api';
+import { config } from './fixtures/data';
+
+function diagnostic(path: string, content: string) {
+	return content && path.endsWith('/llm-debug')
+		? JSON.stringify({
+				timestamp: '2026-12-28T08:20:10Z',
+				interaction: 'vision_completion',
+				error_type: content,
+			})
+		: content;
+}
 
 for (const logs of [
 	{ title: 'Application Logs', toggle: 'Show Server Logs', path: '/api/logs' },
@@ -15,7 +26,12 @@ for (const logs of [
 			expect(request.headers()['x-companion-log-token']).toBeUndefined();
 			return fail
 				? json({ detail: 'Log service unavailable' }, 503)
-				: json({ logs: content, filename: 'test.log', total_lines: 1, truncated: false });
+				: json({
+						logs: diagnostic(logs.path, content),
+						filename: 'test.log',
+						total_lines: 1,
+						truncated: false,
+					});
 		});
 		await page.goto('/settings');
 		await page.getByRole('button', { name: 'View Logs', exact: true }).click();
@@ -47,7 +63,12 @@ for (const logs of [
 	test(`${logs.title} can refresh an empty result`, async ({ page, api }) => {
 		let content = '';
 		api.on('GET', logs.path, () =>
-			json({ logs: content, filename: null, total_lines: content ? 1 : 0, truncated: false })
+			json({
+				logs: diagnostic(logs.path, content),
+				filename: null,
+				total_lines: content ? 1 : 0,
+				truncated: false,
+			})
 		);
 		await page.goto('/settings');
 		await page.getByRole('button', { name: 'View Logs', exact: true }).click();
@@ -133,4 +154,196 @@ test('remote diagnostics are cleared on collection changes and teardown', async 
 	await page.getByRole('button', { name: 'View Logs', exact: true }).click();
 	await expect(page.getByText('Session diagnostic', { exact: true })).toHaveCount(0);
 	expect(api.requests.some((request) => request.headers()['x-companion-log-token'])).toBe(false);
+});
+
+test('MCP Activity filters, expands, refreshes and downloads the complete log @cross-browser', async ({
+	page,
+	api,
+}) => {
+	const read = {
+		timestamp: '2026-12-28T08:20:10Z',
+		endpoint: '/mcp/read-only',
+		action: 'read',
+		tool: 'list_items',
+		result: 'ok',
+		duration_ms: 28,
+		upstream_calls: 2,
+	};
+	const write = {
+		...read,
+		endpoint: '/mcp/read-write',
+		tool: 'delete_location',
+		action: 'delete',
+		result: 'outcome_unknown',
+		receipt_ref: '1e439c6f2fe9789b',
+		replay: true,
+	};
+	const logs = [JSON.stringify(read), JSON.stringify(write), '{'].join('\n');
+	const filename = 'mcp_2026-12-28.log';
+	let state = 'empty';
+	api.on('GET', '/api/logs/mcp', () =>
+		state === 'error'
+			? json({ detail: 'Log service unavailable' }, 503)
+			: json({ logs: state === 'empty' ? '' : logs, filename, total_lines: 3, truncated: false })
+	);
+	await page.goto('/settings');
+	await page.getByRole('button', { name: 'View Logs', exact: true }).click();
+	const panel = page.getByRole('heading', { name: 'MCP Activity', exact: true }).locator('../..');
+	const toggle = panel.getByRole('button', { name: /MCP Activity/ });
+	await toggle.focus();
+	await toggle.press('Enter');
+	await expect(panel.getByText('No MCP activity recorded yet.')).toBeVisible();
+	await expect(toggle).toBeFocused();
+	state = 'loaded';
+	await panel.getByRole('button', { name: 'Refresh' }).click();
+	await expect(panel.locator('summary').first()).toContainText('delete_location');
+	await expect(panel.getByText(/1 unreadable/)).toBeVisible();
+	await expect
+		.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+		.toBeTruthy();
+	for (const [name, value] of [
+		['Tool', 'delete_location'],
+		['Endpoint', '/mcp/read-write'],
+		['Result', 'outcome_unknown'],
+		['Action', 'delete'],
+	]) {
+		await panel.getByRole('combobox', { name, exact: true }).selectOption(value);
+		await expect(panel.locator('summary')).toHaveCount(1);
+		await panel.getByRole('button', { name: 'Clear filters' }).click();
+		await expect(panel.locator('summary')).toHaveCount(2);
+		await expect(panel.locator('select option:checked')).toHaveText(['All', 'All', 'All', 'All']);
+	}
+	await panel.getByRole('combobox', { name: 'Action', exact: true }).selectOption('delete');
+	await panel.locator('summary').click();
+	await expect(panel.locator('code')).toHaveText(write.receipt_ref);
+	await panel.getByRole('button', { name: 'View fullscreen' }).click();
+	await expect(page.getByRole('dialog').locator('summary')).toHaveCount(1);
+	await page.keyboard.press('Escape');
+	state = 'error';
+	await panel.getByRole('button', { name: 'Refresh' }).click();
+	await expect(panel.getByRole('alert')).toContainText('Log service unavailable');
+	await expect(panel.locator('summary')).toContainText('delete_location');
+	api.on('GET', '/api/logs/mcp/download', (request) => {
+		expect(new URL(request.url()).searchParams.get('date')).toBe('2026-12-28');
+		return { status: 200, contentType: 'application/x-ndjson', body: logs };
+	});
+	const download = page.waitForEvent('download');
+	await panel.getByRole('button', { name: 'Download' }).click();
+	expect((await download).suggestedFilename()).toBe(filename);
+	await expect(panel.getByRole('alert')).toContainText('Log service unavailable');
+});
+
+test('LLM activity renders metadata first, filters locally and detects rotation @cross-browser', async ({
+	page,
+	api,
+}) => {
+	const event = {
+		timestamp: '2026-12-28T13:00:00Z',
+		model: 'test-model',
+		latency_ms: 13,
+		total_tokens: 31,
+		request_id: 'req-123',
+		interaction: 'vision_completion',
+		response: { content: 'PRIVATE_PROMPT' },
+	};
+	const failure = {
+		...event,
+		interaction: 'vision_repair',
+		error_type: 'TimeoutError',
+		response: {},
+	};
+	const logs = [
+		JSON.stringify(event),
+		'<em>legacy line</em>',
+		JSON.stringify(failure),
+		'{"response":"PRIVATE_PARTIAL',
+	].join('\n');
+	api.on('GET', '/api/logs/llm-debug', (request) => {
+		expect(new URL(request.url()).searchParams.get('view')).toBe('tail');
+		return json({
+			logs,
+			filename: 'llm_debug_2026-12-28.log',
+			file_id: 'same-file',
+			truncated: true,
+			total_lines: null,
+		});
+	});
+	await page.goto('/settings');
+	await page.getByRole('button', { name: 'View Logs', exact: true }).click();
+	const panel = page.getByRole('heading', { name: 'LLM Debug Log', exact: true }).locator('../..');
+	await panel.getByRole('button', { name: 'Show LLM Debug Log' }).click();
+	await expect(panel.locator('summary').first()).toContainText('TimeoutError');
+	await expect(panel.getByText('PRIVATE_PROMPT', { exact: false })).toHaveCount(0);
+	await expect(panel.getByText(/Vision logging status is unknown/)).toBeVisible();
+	await expect(panel.getByText(/PRIVATE_PARTIAL|legacy line/)).toHaveCount(0);
+	const reveal = panel.getByRole('button', { name: 'Show unreadable lines' });
+	await reveal.click();
+	await expect(panel.getByText('<em>legacy line</em>')).toBeVisible();
+	await expect(panel.getByText(/PRIVATE_PARTIAL/)).toBeVisible();
+	await panel.getByRole('button', { name: 'Refresh' }).click();
+	await expect(reveal).toBeVisible();
+	await expect(panel.getByText(/PRIVATE_PARTIAL|legacy line/)).toHaveCount(0);
+	await expect(panel.getByText(/limited preview/)).toBeVisible();
+	await panel
+		.getByRole('combobox', { name: 'Interaction', exact: true })
+		.selectOption('vision_completion');
+	await expect(panel.locator('summary')).toContainText('31 tokens');
+	await expect(panel.locator('summary')).toContainText('Request req-123');
+	await panel.locator('summary').click();
+	await expect(panel.getByText(/PRIVATE_PROMPT/)).toBeVisible();
+	api.on('GET', '/api/logs/llm-debug/download', (request) => {
+		const params = new URL(request.url()).searchParams;
+		expect(params.get('date')).toBe('2026-12-28');
+		expect(params.get('file_id')).toBe('same-file');
+		return json({ detail: 'rotated' }, 409);
+	});
+	await panel.getByRole('button', { name: 'Download' }).click();
+	await expect(panel.getByRole('alert')).toContainText('rotated');
+});
+
+test('vision logging warning survives an unavailable version service', async ({ page, api }) => {
+	api.on('GET', '/api/config', () => json({ ...config(), log_llm_content: true }));
+	api.on('GET', '/api/version', () => json({ detail: 'Unavailable' }, 503));
+	await page.goto('/settings');
+	await page.getByRole('button', { name: 'View Logs', exact: true }).click();
+	await expect(page.getByText(/Vision text logging is on/)).toBeVisible();
+});
+
+test('fullscreen logs show download failures, stale previews and empty recovery @cross-browser', async ({
+	page,
+	api,
+}) => {
+	let state = 'loaded';
+	let status = 409;
+	api.on('GET', '/api/logs', () =>
+		state === 'error'
+			? json({ detail: 'Log service unavailable' }, 503)
+			: json({
+					logs: state === 'loaded' ? 'Cached entry' : '',
+					filename: 'test.log',
+					total_lines: state === 'loaded' ? 1 : 0,
+					truncated: false,
+				})
+	);
+	api.on('GET', '/api/logs/download', () => json({ detail: 'Unavailable' }, status));
+	await page.goto('/settings');
+	await page.getByRole('button', { name: 'View Logs', exact: true }).click();
+	await page.getByRole('button', { name: 'Show Server Logs' }).click();
+	await page.getByRole('button', { name: 'View fullscreen' }).click();
+	const dialog = page.getByRole('dialog');
+	const download = dialog.getByRole('button', { name: 'Download' });
+	await download.click();
+	await expect(dialog.getByRole('alert')).toContainText('rotated');
+	status = 404;
+	await download.click();
+	await expect(dialog.getByRole('alert')).toContainText('no longer available');
+	state = 'error';
+	await dialog.getByRole('button', { name: 'Refresh' }).click();
+	await expect(dialog.getByRole('alert')).toContainText('Log service unavailable');
+	await expect(dialog.getByText('Cached entry')).toBeVisible();
+	state = 'empty';
+	await dialog.getByRole('button', { name: 'Retry' }).click();
+	await expect(dialog.getByText('No server logs available.')).toBeVisible();
+	await expect(dialog.getByRole('alert')).toHaveCount(0);
+	await expect(dialog.getByText('Cached entry')).toHaveCount(0);
 });

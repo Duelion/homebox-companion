@@ -3,7 +3,7 @@
 from datetime import date
 from typing import Annotated, Any, Literal, Self
 
-from pydantic import AfterValidator, Field, model_validator
+from pydantic import AfterValidator, BaseModel, Field, model_validator
 
 from ..core.exceptions import HomeboxAPIError
 from ..homebox.asset_id import normalize_asset_id
@@ -20,8 +20,8 @@ from ..homebox.totals import inventory_pages, verify_observations
 from .dispatch import Query, QueryError
 from .explore import FilterID, verify_item_types
 from .mutations import Mutation
-from .queries import NIL_ID, Identifier, revision
-from .receipts import Outcome
+from .queries import NIL_ID, Identifier, _parent, revision
+from .receipts import DependencyEvidence, Outcome
 
 Name = Annotated[str, Field(min_length=1, max_length=255, pattern=r"\S")]
 Tags = Annotated[list[Identifier], Field(max_length=200)]
@@ -319,7 +319,10 @@ async def create(ctx: Mutation, params: NewLocation | NewTag | NewItem | Extende
         if extras:
             try:
                 model = ExtendedEdit if isinstance(params, ExtendedNew) else ItemEdit
-                await edit_item(ctx, model(item_id=row["id"], **extras))
+                _, updated = await _write_item(ctx, model(item_id=row["id"], **extras))
+                if updated.get("id") != row["id"]:
+                    raise QueryError("Cannot verify the saved ID.")
+                row = updated
             except HomeboxAPIError as exc:
                 if exc.context.get("status_code") not in {400, 403, 404, 422}:
                     raise
@@ -328,6 +331,11 @@ async def create(ctx: Mutation, params: NewLocation | NewTag | NewItem | Extende
                     id=row["id"],
                     message="Item created. Inspect it and update the existing ID to finish. Do not recreate.",
                 )
+        outcome = saved(row, changed(params))
+        _summarize_item(
+            outcome, row, price=params.purchase_price is not None, tags="tag_ids" in params.model_fields_set
+        )
+        return outcome
     elif isinstance(params, NewLocation):
         if params.parent_id:
             await entity(g, params.parent_id, location=True)
@@ -342,7 +350,7 @@ async def create(ctx: Mutation, params: NewLocation | NewTag | NewItem | Extende
     return saved(row, changed(params))
 
 
-async def edit_item(ctx: Mutation, p: ItemEdit | ExtendedEdit) -> Outcome:
+async def _write_item(ctx: Mutation, p: ItemEdit | ExtendedEdit) -> tuple[Row, Row]:
     g = ctx.gateway
     row = await current(g, p)
     placement = p.model_dump(include=set(ItemPlacement.model_fields))
@@ -397,18 +405,37 @@ async def edit_item(ctx: Mutation, p: ItemEdit | ExtendedEdit) -> Outcome:
         payload["tagIds"] = list(dict.fromkeys((payload["tagIds"] if p.add_tag_ids else []) + ids))
     ctx.checkpoint(id=p.item_id)
     ctx.begin()
-    result = await g.update_item(p.item_id, payload)
+    return row, await g.update_item(p.item_id, payload)
+
+
+def _summarize_item(outcome: Outcome, result: Row, *, price: bool, tags: bool) -> None:
+    """Report only fields present in the final Homebox response, never echo the request."""
+    verified = []
+    if price and "purchasePrice" in result:
+        outcome.purchase_price = result["purchasePrice"]
+        verified.append("purchase_price")
+    if tags and "tags" in result:
+        values = result["tags"] or []
+        outcome.tag_count = len(values)
+        outcome.tags_truncated = len(values) > 200
+        outcome.tag_ids = [t["id"] for t in values[:200]]
+        verified.append("tag_ids")
+    if price or tags:
+        outcome.verified_fields = verified
+
+
+async def edit_item(ctx: Mutation, p: ItemEdit | ExtendedEdit) -> Outcome:
+    row, result = await _write_item(ctx, p)
     outcome = saved(result, changed(p), p.item_id)
-    if p.purchase_price is not None:
-        outcome.purchase_price = result.get("purchasePrice")
+    _summarize_item(
+        outcome,
+        result,
+        price=p.purchase_price is not None,
+        tags=p.add_tag_ids is not None or p.replace_tag_ids is not None,
+    )
     if p.quantity is not None:
         before, after = row["quantity"], result["quantity"]
         outcome.quantity_change = {"before": before, "saved": after, "unit_delta": after - before}
-    if p.add_tag_ids is not None or p.replace_tag_ids is not None:
-        tags = result.get("tags") or []
-        outcome.tag_count = len(tags)
-        outcome.tags_truncated = len(tags) > 200
-        outcome.tag_ids = [t["id"] for t in tags[:200]]
     return outcome
 
 
@@ -512,10 +539,8 @@ async def delete(ctx: Mutation, p: ItemTarget | LocationTarget | TagTarget) -> O
         ctx.begin()
         await ctx.gateway.delete_attachment(key, p.attachment_id)
         return Outcome(status="completed", id=key, attachment_id=p.attachment_id)
-    evidence = await dependencies(ctx.gateway, row, p)
-    # Other Homebox writers do not participate in the Companion lock.
-    if isinstance(p, ItemTarget) and revision(await current(ctx.gateway, p)) != revision(row):
-        raise QueryError("Record changed during dependency checks. Refresh it before deleting.")
+    evidence = await checked_dependencies(ctx.gateway, row, p)
+    summary = DependencyEvidence.from_facts(evidence)
     ctx.checkpoint(id=key, **evidence)
     ctx.begin()
     if isinstance(p, ItemTarget):
@@ -528,9 +553,52 @@ async def delete(ctx: Mutation, p: ItemTarget | LocationTarget | TagTarget) -> O
         return Outcome(
             status="outcome_unknown",
             id=key,
+            dependencies=summary,
+            reason="dependent_effects_unverified",
             message="Target removed. Verify dependent effects before resolving. Do not repeat.",
         )
-    return Outcome(status="completed", id=key)
+    return Outcome(status="completed", id=key, dependencies=summary)
+
+
+class DependencyQuery(Query):
+    target_type: Literal["item", "location", "tag"]
+    target_id: Identifier
+
+
+class DependencyPreview(BaseModel):
+    target_type: Literal["item", "location", "tag"]
+    target_id: str
+    revision: str
+    dependencies: DependencyEvidence
+
+
+async def preview(g: HomeboxGateway, p: DependencyQuery) -> DependencyPreview:
+    target: Revision
+    if p.target_type == "item":
+        target = ItemTarget(item_id=p.target_id)
+    elif p.target_type == "location":
+        target = LocationTarget(location_id=p.target_id)
+    else:
+        target = TagTarget(tag_id=p.target_id)
+    row = await current(g, target)
+    evidence = await checked_dependencies(g, row, target)
+    return DependencyPreview(
+        target_type=p.target_type,
+        target_id=p.target_id,
+        revision=revision(row),
+        dependencies=DependencyEvidence.from_facts(evidence),
+    )
+
+
+async def checked_dependencies(g: HomeboxGateway, row: Row, p: Revision) -> Row:
+    try:
+        facts = await dependencies(g, row, p)
+    except KeyError, TypeError, ValueError:
+        raise QueryError("Dependency scan incomplete or inconsistent. Refresh the inventory and try again.") from None
+    # Other Homebox writers do not participate in the Companion lock.
+    if revision(await current(g, p)) != revision(row):
+        raise QueryError("Record changed during dependency checks. Refresh it before deleting.")
+    return facts
 
 
 async def dependencies(g: HomeboxGateway, row: Row, p: Revision) -> Row:
@@ -538,74 +606,79 @@ async def dependencies(g: HomeboxGateway, row: Row, p: Revision) -> Row:
     facts: Row = {"check_dependents": False}
     key = row["id"]
 
-    def record(name: str, ids: set[str], total: int | None = None) -> None:
-        count = max(len(ids), total or 0)
+    def record(name: str, ids: set[str]) -> None:
         facts[name] = sorted(ids)[:100]
-        facts[name + "_count"] = count
-        facts[name + "_truncated"] = facts.get(name + "_truncated", False) or count > len(facts[name])
-        if count:
+        facts[name + "_count"] = len(ids)
+        facts[name + "_truncated"] = len(ids) > len(facts[name])
+        if ids:
             facts["check_dependents"] = True
 
     if isinstance(p, TagTarget):
         tags = await g.list_tags()
-        record("child_tags", {t["id"] for t in tags if (t.get("parentId") or (t.get("parent") or {}).get("id")) == key})
-        page = await g.list_items(tag_ids=[key], include_archived=True, page=1, page_size=100)
-        record("assignments", {x["id"] for x in page["items"]}, page["total"])
+        record("child_tags", {t["id"] for t in tags if _parent(t) == key})
+        assignments = set()
+        async for page in inventory_pages(g, filters={"tags": [key]}):
+            assignments.update(item["id"] for item in page)
+        record("assignments", assignments)
+        return facts
+
+    record("attachments", {x["id"] for x in row.get("attachments") or []})
+    children = {x["id"] for x in row.get("children") or []}
+    # parentIds suppresses structural children with overrides elsewhere. Read the
+    # complete structural inventory, including archived items, for either target.
+    location = isinstance(p, LocationTarget)
+    effective: dict[str, Row] = {}
+    if location:
+        children.update(x["id"] for x in await g.list_locations(include_archived=True) if _parent(x) == key)
+        async for page in inventory_pages(g, filters={"parentIds": [key]}):
+            effective.update((x["id"], x) for x in page)
+
+    found = False
+    overrides: set[str] = set()
+    async for page in inventory_pages(g):
+        for item in page:
+            item_id = item["id"]
+            if item_id == key:
+                verify_observations(row, item)
+                found = True
+            parent = _parent(item)
+            if parent == key:
+                children.add(item_id)
+            if not location:
+                continue
+            match = effective.pop(item_id, None)
+            if match is not None:
+                verify_observations(match, item)
+                if _parent(match) != parent:
+                    raise ValueError("Conflicting parent")
+            if parent == key:
+                continue
+            if match is None:
+                if item.get("locationId") == key:
+                    raise ValueError("Missing effective match")
+                continue
+            # Only effective matches outside the structural children need
+            # disambiguation. Most list rows omit the explicit override.
+            physical = item.get("locationId") or match.get("locationId")
+            if not physical:
+                detail = await g.get_item(item_id)
+                verify_observations(item, detail)
+                if detail["id"] != item_id or _parent(detail) != parent:
+                    raise ValueError("Conflicting dependent item")
+                physical = detail.get("locationId")
+            if physical != key:
+                raise ValueError("Unverified location membership")
+            overrides.add(item_id)
+
+    if location:
+        if effective:
+            raise ValueError("Missing dependent item")
+        record("overrides", overrides)
     else:
-        record("attachments", {a["id"] for a in row.get("attachments") or []})
-        children = {x["id"] for x in row.get("children") or []}
-        if isinstance(p, LocationTarget):
-            page = await g.list_items(location_id=key, include_archived=True, page=1, page_size=100)
-            locations = await g.list_locations(include_archived=True)
-            children.update(
-                x["id"] for x in locations if (x.get("parentId") or (x.get("parent") or {}).get("id")) == key
-            )
-            # A physical-location filter can include nested overrides. Only the
-            # structural parent establishes a child relationship.
-            page_all = await g.list_items(include_archived=True, page=1, page_size=100)
-            candidates = {r["id"]: r for r in page_all["items"][:100]}
-            matches = {r["id"]: r for r in page["items"][:100]}
-            candidates.update(matches)
-            overrides = set()
-            for item_id, summary in candidates.items():
-                if item_id in children:
-                    continue
-                parent = summary.get("parentId") or (summary.get("parent") or {}).get("id")
-                physical = summary.get("locationId") or (summary.get("location") or {}).get("id")
-                if parent != key and (not parent or not physical or item_id in matches or physical == key):
-                    detail = await g.get_item(item_id)
-                    if detail.get("id") != item_id:
-                        raise QueryError("Cannot verify a dependent item.")
-                    parent = detail.get("parentId") or (detail.get("parent") or {}).get("id")
-                    physical = detail.get("locationId")
-                if parent == key:
-                    children.add(item_id)
-                elif physical == key:
-                    overrides.add(item_id)
-                elif item_id in matches:
-                    facts.update(unverified_membership=True, check_dependents=True)
-            record("overrides", overrides)
-            if any(x["total"] > min(100, len(x["items"])) for x in (page, page_all)):
-                facts.update(overrides_truncated=True, children_truncated=True, check_dependents=True)
-        else:
-            # Homebox parentIds filters by effective placement, excluding children
-            # with an override elsewhere. Only the structural edges are authoritative.
-            try:
-                found = False
-                async for summaries in inventory_pages(g):
-                    for summary in summaries:
-                        if summary["id"] == key:
-                            verify_observations(row, summary)
-                            found = True
-                    children.update(
-                        x["id"] for x in summaries if (x.get("parentId") or (x.get("parent") or {}).get("id")) == key
-                    )
-            except ValueError:
-                raise QueryError("Cannot verify dependent items. Retry after inventory changes settle.") from None
-            if not found:
-                raise QueryError("Target missing from inventory during dependency check.")
-            record("maintenance", {entry["id"] for entry in await g.list_maintenance() if entry["itemID"] == key})
-        if isinstance(p, ItemTarget) and row.get("locationId"):
+        if not found:
+            raise QueryError("Target missing from inventory during dependency check.")
+        record("maintenance", {entry["id"] for entry in await g.list_maintenance() if entry["itemID"] == key})
+        if row.get("locationId"):
             facts.update(location_override=row["locationId"], check_dependents=True)
-        record("children", children)
+    record("children", children)
     return facts

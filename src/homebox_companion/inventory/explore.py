@@ -31,7 +31,13 @@ class Filters(Query):
     has_photo: bool | None = Field(default=None, description="Match the presence of a primary photo.")
     entity_type_ids: IDs | None = None
     parent_ids: IDs | None = Field(
-        default=None, description="Match Homebox direct parent or explicit physical override. No recursion."
+        default=None,
+        description="Direct match. An explicit location override takes precedence over the parent.",
+    )
+    structural_parent_id: FilterID | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="Immediate parent item or location, even for children stored elsewhere. No recursion.",
     )
     root_only: bool = False
     fields: list[TextMatch] | None = Field(
@@ -46,7 +52,9 @@ class Filters(Query):
     def valid_filters(self) -> Self:
         if self.tag_match != "any" and not self.tag_ids:
             raise ValueError("tag_match requires tag_ids")
-        if self.root_only and (self.parent_ids or self.location_id):
+        if self.parent_ids and self.structural_parent_id:
+            raise ValueError("Choose parent_ids or structural_parent_id")
+        if self.root_only and (self.parent_ids or self.structural_parent_id or self.location_id):
             raise ValueError("Roots have no parent or location")
         return self
 
@@ -88,6 +96,7 @@ SummaryField = Literal[
     "quantity",
     "parent",
     "location",
+    "physicalLocationId",
     "tags",
     "url",
     "archived",
@@ -105,9 +114,9 @@ class Search(Filters, q.Items):
     select: list[SummaryField] | None = Field(
         default=None,
         min_length=1,
-        max_length=17,
+        max_length=18,
         exclude_if=lambda v: v is None,
-        description="Only these summary fields plus id. Timestamps are opt-in. Description is abbreviated.",
+        description="These fields plus id. physicalLocationId resolves placement with an inventory scan.",
     )
     order_by: Literal[
         "name", "assetId", "createdAt", "updatedAt", "quantity", "insured", "archived", "purchasePrice", "location"
@@ -146,31 +155,43 @@ async def search(g: HomeboxGateway, p: Search) -> q.Page:
     pos = p.position(g, verify_page=True)
     filters = await p.predicates(g)
     filters.update(orderBy=p.order_by, orderDirection=p.direction)
-    if not p.location_id:
+    resolve = bool(p.location_id or (p.select and "physicalLocationId" in p.select))
+    scope = await physical_scope(g, p.location_id, p.recursive) if resolve else None
+    # A projection alone can keep the upstream sort and page. Only local
+    # predicates need the complete sorted result to compute the page total.
+    local = bool(p.location_id or p.structural_parent_id)
+    if local:
+        rows = await inventory_rows(g, filters=filters, include_archived=p.include_archived)
+        total = len(rows)
+    else:
         page = await g.list_items(
             filters=filters, include_archived=p.include_archived, page=pos.page, page_size=p.page_size
         )
-        return await q.item_page(g, p, pos, page, select=list(p.select) if p.select else None)
-    scope = await physical_scope(g, p.location_id, p.recursive)
-    rows = await inventory_rows(g, filters=filters, include_archived=p.include_archived)
-    matches = []
-    for row in rows:
-        original = scope.inventory.get(row["id"])
-        if not original or original.get("updatedAt") != row.get("updatedAt"):
-            raise QueryError("Inventory changed during search. Retry the query.")
-        try:
-            verify_observations(original, row)
-        except ValueError:
-            raise QueryError("Inventory changed during search. Retry the query.") from None
-        if row["id"] in scope.selected:
-            matches.append(row)
-    start = (pos.page - 1) * p.page_size
+        rows, total = page["items"], page["total"]
+    if scope:
+        for row in rows:
+            original = scope.inventory.get(row["id"])
+            if not original or original.get("updatedAt") != row.get("updatedAt"):
+                raise QueryError("Inventory changed during search. Retry the query.")
+            try:
+                verify_observations(original, row)
+            except ValueError:
+                raise QueryError("Inventory changed during search. Retry the query.") from None
+    if local:
+        matches = [
+            row
+            for row in rows
+            if (not p.structural_parent_id or q._parent(row) == p.structural_parent_id)
+            and (not scope or row["id"] in scope.selected)
+        ]
+        start = (pos.page - 1) * p.page_size
+        rows, total = matches[start : start + p.page_size], len(matches)
     return await q.item_page(
         g,
         p,
         pos,
-        {"items": matches[start : start + p.page_size], "total": len(matches)},
-        placements=scope.placements,
+        {"items": rows, "total": total},
+        placements=scope.placements if scope else None,
         select=list(p.select) if p.select else None,
     )
 

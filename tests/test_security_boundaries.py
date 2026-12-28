@@ -161,7 +161,7 @@ async def test_authenticated_user_can_manage_shared_resources(
     monkeypatch.setattr(custom_fields, "get_settings", lambda: store)
     monkeypatch.setattr(field_preferences, "CONFIG_DIR", tmp_path)
     monkeypatch.setattr(field_preferences, "PREFERENCES_FILE", tmp_path / "field_preferences.json")
-    monkeypatch.setattr(logs, "_LOGS_DIR", str(tmp_path))
+    monkeypatch.setattr(logs.app_logging, "LOG_DIR", tmp_path)
     (tmp_path / "homebox_companion_2026-09-20.log").write_bytes(b"Test log\n")
     (tmp_path / "llm_debug_2026-09-20.log").write_bytes(b"Test LLM log\n")
     async with security_client(api_key=api_key) as (client, _, requests):

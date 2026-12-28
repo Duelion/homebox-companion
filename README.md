@@ -188,9 +188,9 @@ The independent `/mcp/read-write` endpoint applies changes immediately. Deletion
 
 Authenticated Homebox users can manage shared settings, AI model profiles, custom fields and server logs without additional account configuration. In API-key mode, access uses the configured key's Homebox identity. Homebox credentials are revalidated when accessing Companion's local settings and logs.
 
-View and download server and LLM debug logs from Settings. Logs can contain
-inventory details, so share exports carefully. See the
-[deployment guide](docs/deployment.md#logs) for log handling details.
+**Settings → Logs & Debugging** shows application logs, MCP activity and LLM diagnostics
+for the whole installation. Vision text logging is off by default. Review downloads before
+sharing them. See [log access, retention and privacy](docs/deployment.md#logs).
 
 ### Shared LLM profile credentials
 
@@ -447,7 +447,8 @@ model and account limits; increasing them does not raise the provider's limits.
 |----------|---------|-------------|
 | `HBC_SERVER_HOST` | `0.0.0.0` | Server bind address |
 | `HBC_SERVER_PORT` | `8000` | Server port. In Docker, change the host port mapping and keep the internal port at 8000 for the health check. |
-| `HBC_LOG_LEVEL` | `INFO` | Logging level |
+| `HBC_LOG_LEVEL` | `INFO` | Application, browser and MCP logging level |
+| `HBC_LOG_LLM_CONTENT` | `false` | Include sensitive vision text in the LLM file at `DEBUG` or `TRACE`. [Details](docs/deployment.md#logs) |
 | `HBC_DISABLE_UPDATE_CHECK` | `false` | Disable update notifications |
 | `HBC_GITHUB_REPO` | `Duelion/homebox-companion` | Repository used for update checks |
 | `HBC_CORS_ORIGINS` | `*` | Explicit allowed origins, comma-separated. Wildcard applies only in legacy mode; key mode defaults to same-origin. |

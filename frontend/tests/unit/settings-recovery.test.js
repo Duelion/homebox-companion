@@ -15,6 +15,11 @@ async function service(overrides = {}) {
 		$state: state,
 		getEmptyPreferences: () => ({ name: null }),
 		log: { error() {} },
+		getMcpActivity: async () => ({ logs: '', filename: null }),
+		downloadMcpActivity() {},
+		downloadLLMDebugLogs() {},
+		downloadLogs() {},
+		clearLogBuffer() {},
 		getLogs: async () => ({ logs: '', filename: null }),
 		getLLMDebugLogs: async () => ({ logs: '', filename: null }),
 		fieldPreferences: {},
@@ -43,18 +48,19 @@ function deferred() {
 
 for (const panel of [
 	{
+		api: 'getMcpActivity',
+
+		data: 'mcpActivity',
+	},
+	{
 		api: 'getLogs',
-		toggle: 'toggleServerLogs',
-		refresh: 'refreshServerLogs',
+
 		data: 'serverLogs',
-		visible: 'showServerLogs',
 	},
 	{
 		api: 'getLLMDebugLogs',
-		toggle: 'toggleLLMDebugLog',
-		refresh: 'refreshLLMDebugLog',
+
 		data: 'llmDebugLog',
-		visible: 'showLLMDebugLog',
 	},
 ]) {
 	test(`${panel.data} failure stays expanded and refresh retains cached diagnostics`, async () => {
@@ -66,17 +72,17 @@ for (const panel of [
 				return cached;
 			},
 		});
-		await settings[panel.toggle]();
-		assert.equal(settings[panel.visible], true);
-		assert.equal(settings.errors[panel.data], 'Temporary failure');
+		await settings[panel.data].toggle();
+		assert.equal(settings[panel.data].open, true);
+		assert.equal(settings[panel.data].error, 'Temporary failure');
 		fail = false;
-		await settings[panel.refresh]();
-		assert.equal(settings.errors[panel.data], null);
-		assert.deepEqual(settings[panel.data], cached);
+		await settings[panel.data].refresh();
+		assert.equal(settings[panel.data].error, null);
+		assert.deepEqual(settings[panel.data].file, cached);
 		fail = true;
-		await settings[panel.refresh]();
-		assert.deepEqual(settings[panel.data], cached);
-		assert.equal(settings.errors[panel.data], 'Temporary failure');
+		await settings[panel.data].refresh();
+		assert.deepEqual(settings[panel.data].file, cached);
+		assert.equal(settings[panel.data].error, 'Temporary failure');
 	});
 
 	test(`${panel.data} reset ignores pending completions and permits a new request`, async () => {
@@ -86,13 +92,13 @@ for (const panel of [
 			[panel.api]: () =>
 				++calls === 1 ? old.promise : Promise.resolve({ logs: 'current', filename: 'new.log' }),
 		});
-		const pending = settings[panel.toggle]();
+		const pending = settings[panel.data].toggle();
 		settings.reset();
-		await settings[panel.toggle]();
+		await settings[panel.data].toggle();
 		old.resolve({ logs: 'stale', filename: 'old.log' });
 		await pending;
-		assert.equal(settings[panel.data].logs, 'current');
-		assert.equal(settings.isLoading[panel.data], false);
+		assert.equal(settings[panel.data].file.logs, 'current');
+		assert.equal(settings[panel.data].loading, false);
 	});
 
 	test(`${panel.data} clears diagnostics and ignores pending responses on teardown`, async () => {
@@ -104,29 +110,29 @@ for (const panel of [
 				return old.promise;
 			},
 		});
-		const pending = settings[panel.toggle]();
+		const pending = settings[panel.data].toggle();
 		settings.cleanup();
 		assert.equal(signal.aborted, true);
 		old.resolve({ logs: 'stale', filename: 'old.log' });
 		await pending;
-		assert.equal(settings[panel.data], null);
-		assert.equal(settings[panel.visible], false);
-		assert.equal(settings.errors[panel.data], null);
+		assert.equal(settings[panel.data].file, null);
+		assert.equal(settings[panel.data].open, false);
+		assert.equal(settings[panel.data].error, null);
 	});
 }
 
 test('clearing remote logs clears diagnostics and errors while preserving settings drafts', async () => {
 	const settings = await service();
 	settings.updateFieldPref('name', 'Keep draft');
-	settings.serverLogs = { logs: 'private server diagnostic' };
-	settings.llmDebugLog = { logs: 'private LLM diagnostic' };
-	settings.errors.serverLogs = 'Denied';
-	settings.errors.llmDebugLog = 'Denied';
+	settings.serverLogs.file = { logs: 'private server diagnostic' };
+	settings.llmDebugLog.file = { logs: 'private LLM diagnostic' };
+	settings.serverLogs.error = 'Denied';
+	settings.llmDebugLog.error = 'Denied';
 	settings.clearRemoteLogs();
-	assert.equal(settings.serverLogs, null);
-	assert.equal(settings.llmDebugLog, null);
-	assert.equal(settings.errors.serverLogs, null);
-	assert.equal(settings.errors.llmDebugLog, null);
+	assert.equal(settings.serverLogs.file, null);
+	assert.equal(settings.llmDebugLog.file, null);
+	assert.equal(settings.serverLogs.error, null);
+	assert.equal(settings.llmDebugLog.error, null);
 	assert.equal(settings.fieldPrefs.name, 'Keep draft');
 });
 
@@ -199,4 +205,85 @@ test('unknown latest release never reports up to date', async () => {
 	await settings.checkForUpdates();
 	assert.equal(settings.updateCheckDone, false);
 	assert.match(settings.errors.updateCheck, /Unable to check for updates/);
+});
+
+test('scope changes abort downloads and discard snapshots and the browser buffer', async () => {
+	const pending = deferred();
+	let signal;
+	let clears = 0;
+	const settings = await service({
+		clearLogBuffer() {
+			clears++;
+		},
+		getMcpActivity: async () => ({ filename: 'mcp_2026-01-02.log', file_id: 'same', logs: 'old' }),
+		downloadMcpActivity(file, current) {
+			assert.equal(file.file_id, 'same');
+			signal = current;
+			return pending.promise;
+		},
+	});
+	settings.frontendLogs = [{ message: 'old' }];
+	settings.showFrontendLogs = true;
+	await settings.mcpActivity.toggle();
+	const save = settings.mcpActivity.download();
+	settings.clearScopedLogs();
+	assert.ok(signal.aborted);
+	assert.equal(clears, 1);
+	assert.equal(settings.showFrontendLogs, false);
+	assert.deepEqual(settings.frontendLogs, []);
+	pending.resolve();
+	await save;
+	assert.equal(settings.mcpActivity.file, null);
+	assert.equal(settings.mcpActivity.downloading, false);
+	settings.cleanup();
+	assert.equal(clears, 1);
+});
+
+test('closing a single panel ignores a late response and leaves sibling panels open', async () => {
+	const pending = deferred();
+	const settings = await service({ getLogs: () => pending.promise });
+	await settings.llmDebugLog.toggle();
+	const first = settings.serverLogs.toggle();
+	await settings.serverLogs.toggle();
+	pending.resolve({ logs: 'old' });
+	await first;
+	assert.equal(settings.serverLogs.file, null);
+	assert.equal(settings.llmDebugLog.open, true);
+});
+
+test('browser log exports and console only receive safe diagnostics', async (t) => {
+	const source = await readFile(new URL('../../src/lib/utils/logger.ts', import.meta.url), 'utf8');
+	const compiled = ts.transpile(source, {
+		target: ts.ScriptTarget.ES2022,
+		module: ts.ModuleKind.ES2022,
+	});
+	const { apiLogger, exportLogs, clearLogBuffer, setLogLevel } = await import(
+		'data:text/javascript,' + encodeURIComponent(compiled)
+	);
+	const output = [];
+	for (const level of ['info', 'error', 'debug', 'warn'])
+		t.mock.method(console, level, (...args) => output.push(args));
+	setLogLevel('TRACE');
+	const error = Object.assign(
+		new Error('PRIVATE_PROVIDER', { cause: new Error('PRIVATE_CAUSE') }),
+		{ name: 'ApiError', status: 403, requestId: 'abc-123', data: 'PRIVATE_BODY' }
+	);
+	apiLogger.error('Operation failed', error);
+	apiLogger.info('Upload', { description: 'PRIVATE_NAME' }, 'PRIVATE_TEXT');
+	for (const label of [
+		'Bearer PRIVATE_TOKEN',
+		'api_key=PRIVATE_KEY',
+		'X-HBC-Transfer: PRIVATE_TICKET',
+		'data:image/jpeg;base64,PRIVATE_DATA',
+		'https://example.invalid/PRIVATE_URL',
+		'idempotency_key=PRIVATE_UUID',
+	])
+		apiLogger.debug(label);
+	assert.ok(output.flat().every((value) => typeof value === 'string'));
+	for (const value of [JSON.stringify(output), exportLogs()]) {
+		assert.doesNotMatch(value, /PRIVATE_/);
+		assert.match(value, /ApiError HTTP 403 request abc-123/);
+	}
+	clearLogBuffer();
+	assert.deepEqual(JSON.parse(exportLogs()), []);
 });

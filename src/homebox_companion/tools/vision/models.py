@@ -11,7 +11,9 @@ from collections.abc import Iterator
 from functools import lru_cache
 from typing import TYPE_CHECKING, Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, create_model
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, create_model
+
+from ...core.exceptions import LLMServiceError
 
 if TYPE_CHECKING:
     from ...core.persistent_settings import CustomFieldDefinition
@@ -144,6 +146,15 @@ def _build_cached_single_adapter(
     """Cached TypeAdapter[DynamicDetectedItem] factory."""
     model = _build_cached_model(cache_key)
     return TypeAdapter(model)
+
+
+def validate_vision_output[T](adapter: TypeAdapter[T], value: object) -> T:
+    """Keep provider values out of ASGI tracebacks when the response violates its schema."""
+    try:
+        return adapter.validate_python(value)
+    except ValidationError:
+        message = "The AI returned invalid item details. Please try again."
+        raise LLMServiceError(message, user_message=message) from None
 
 
 def get_items_adapter(

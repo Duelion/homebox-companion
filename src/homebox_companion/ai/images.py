@@ -175,9 +175,9 @@ def optimize_image_for_vision(
     except Exception as e:
         if original_format == "MPO":
             # Providers must receive a single JPEG, never the auxiliary pictures.
-            logger.warning("MPO image conversion failed: {}", e)
+            logger.warning("MPO image conversion failed ({})", type(e).__name__)
             raise ValueError(INVALID_IMAGE_MESSAGE) from e
-        logger.warning(f"Image optimization failed, using original: {e}")
+        logger.warning(f"Image optimization failed, using original: {type(e).__name__}")
         # Return original bytes with their actual MIME type, not hardcoded JPEG
         return image_bytes, _detect_mime_type(image_bytes)
 
@@ -286,7 +286,7 @@ def compress_image_for_upload(
         return compressed_bytes, "image/jpeg"
 
     except Exception as e:
-        logger.warning(f"Image compression failed, using original: {e}")
+        logger.warning(f"Image compression failed, using original: {type(e).__name__}")
         # Return original bytes with their actual MIME type, not hardcoded JPEG
         return image_bytes, _detect_mime_type(image_bytes)
 

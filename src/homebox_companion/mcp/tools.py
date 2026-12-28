@@ -91,7 +91,7 @@ async def _location_index(client: HomeboxClient, token: str) -> dict[str, dict[s
     try:
         return _index_locations(await client.list_locations(token, include_archived=True))
     except (HomeboxAPIError, HomeboxConnectionError, HomeboxTimeoutError) as e:
-        logger.warning(f"Could not load locations to classify item parents: {e}")
+        logger.warning(f"Could not load locations to classify item parents: {type(e).__name__}")
         return None
 
 
@@ -1080,7 +1080,7 @@ class UploadAttachmentTool:
         try:
             file_bytes = base64.b64decode(params.file_base64)
         except binascii.Error as e:
-            logger.error(f"upload_attachment invalid base64: {e}")
+            logger.error(f"upload_attachment invalid base64: {type(e).__name__}")
             return ToolResult(success=False, error=f"Invalid base64 encoding: {e}")
 
         result = await client.upload_attachment(

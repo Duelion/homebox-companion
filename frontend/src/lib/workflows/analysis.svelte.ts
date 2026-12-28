@@ -168,7 +168,7 @@ export class AnalysisService {
 
 				try {
 					log.debug(
-						`Starting detection for image ${originalIndex + 1}: file="${image.file.name}", size=${image.file.size} bytes`
+						`Starting detection for image ${originalIndex + 1}: size=${image.file.size} bytes`
 					);
 					log.debug(
 						`Image ${originalIndex + 1} options: separateItems=${image.separateItems}, additionalImages=${image.additionalFiles?.length ?? 0}`

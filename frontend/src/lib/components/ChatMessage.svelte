@@ -14,6 +14,7 @@
 	import Copy from '@lucide/svelte/icons/copy';
 	import type { ChatMessage as ChatMessageType, ToolResult } from '../stores/chat.svelte';
 	import { renderMarkdown } from '../markdown';
+	import { chatLogger } from '../utils/logger';
 
 	interface Props {
 		message: ChatMessageType;
@@ -158,8 +159,8 @@
 				copySuccess = false;
 				copyTimeoutId = null;
 			}, 2000);
-		} catch (e) {
-			console.error('Copy failed:', e);
+		} catch (error) {
+			chatLogger.error('Copy failed:', error);
 		}
 	}
 
@@ -173,8 +174,8 @@
 		if (isUser || !message.content) return '';
 		try {
 			return renderMarkdown(message.content);
-		} catch (e) {
-			console.error('Markdown render failed:', e);
+		} catch (error) {
+			chatLogger.error('Markdown render failed:', error);
 			return null; // Render failures through Svelte's escaped text interpolation.
 		}
 	});

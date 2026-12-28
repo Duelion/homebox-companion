@@ -16,7 +16,7 @@ from ...ai.prompts import (
     build_tag_prompt,
 )
 from ...ai.response_models import get_items_response_model
-from .models import DetectedItem, get_items_adapter
+from .models import DetectedItem, get_items_adapter, validate_vision_output
 
 if TYPE_CHECKING:
     from ...core.persistent_settings import CustomFieldDefinition
@@ -52,10 +52,8 @@ async def correct_item(
         List of corrected DetectedItem instances (validated through Pydantic).
     """
 
-    logger.info(f"Correcting item '{current_item.get('name')}' with user instructions")
-    logger.debug(f"User correction: {correction_instructions}")
+    logger.info("Correcting item")
     logger.debug(f"Field preferences: {len(field_preferences) if field_preferences else 0}")
-    logger.debug(f"Output language: {output_language or 'English (default)'}")
     logger.debug(f"Custom fields: {len(custom_fields) if custom_fields else 0}")
 
     # Ensure field_preferences is a dict (empty dict if None)
@@ -120,10 +118,8 @@ async def correct_item(
 
     # Validate through Pydantic (same dynamic model as detector)
     adapter = get_items_adapter(custom_fields)
-    items = adapter.validate_python(raw_items)
+    items = validate_vision_output(adapter, raw_items)
 
     logger.info(f"Correction resulted in {len(items)} item(s)")
-    for item in items:
-        logger.debug(f"  Corrected item: {item.name}, qty: {item.quantity}")
 
     return items

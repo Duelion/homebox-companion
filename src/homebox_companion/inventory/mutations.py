@@ -9,6 +9,7 @@ from uuid import UUID
 from weakref import WeakValueDictionary
 
 from ..homebox.client import HomeboxGateway
+from ..homebox.reads import traffic
 from ..homebox.relationships import InvalidMove
 from .dispatch import Operation, Permission, Query, QueryError
 from .receipts import Outcome, Receipts, StoreUnavailable, fingerprint, uncertain
@@ -72,7 +73,7 @@ def reserve(
     instance = fingerprint(gateway.base_url)
     if ctx.file is not None:
         ctx.facts["sha256"] = hashlib.sha256(ctx.file).hexdigest()
-    return ctx.receipts.reserve(
+    result = ctx.receipts.reserve(
         ctx.key,
         binding,
         instance,
@@ -82,6 +83,9 @@ def reserve(
         lookup_only=lookup_only,
         facts=ctx.facts,
     )
+    if (stats := traffic.get()) is not None and (not lookup_only or result is not None):
+        stats.replay = result is not None
+    return result
 
 
 async def dispatch_write(

@@ -41,7 +41,7 @@ export const items = {
 	 */
 	update: (itemId: string, data: ItemUpdateData, signal?: AbortSignal) => {
 		if (data.assetId !== undefined) data = { ...data, assetId: normalizeAssetId(data.assetId) };
-		log.debug(`Updating item ${itemId}:`, data);
+		log.debug('Updating item');
 		return request<unknown>(`/items/${itemId}`, {
 			method: 'PUT',
 			body: JSON.stringify(data),
@@ -51,13 +51,11 @@ export const items = {
 
 	uploadAttachment: (itemId: string, file: File, options: UploadOptions = {}) => {
 		// Log file details for diagnostics - helps identify empty/corrupted uploads
-		log.debug(`Uploading attachment: item=${itemId}, file="${file.name}", size=${file.size} bytes`);
+		log.debug(`Uploading attachment (${file.size} bytes)`);
 		if (file.size === 0) {
-			log.warn(`Empty file being uploaded to item ${itemId}: ${file.name}`);
+			log.warn('Uploading empty attachment');
 		} else if (file.size < 1000) {
-			log.warn(
-				`Suspiciously small file being uploaded to item ${itemId}: ${file.name} (${file.size} bytes)`
-			);
+			log.warn('Uploading small attachment');
 		}
 
 		const formData = new FormData();

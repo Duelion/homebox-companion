@@ -96,8 +96,8 @@ async def detect_items(
         additional_images: Optional additional images for the same item(s).
     """
     additional_count = len(additional_images) if additional_images else 0
-    logger.info(f"Detecting items from image: {image.filename} (+ {additional_count} additional)")
-    logger.info(f"Single item mode: {single_item}, Extra instructions: {extra_instructions}")
+    logger.info(f"Detecting items from {1 + additional_count} image(s)")
+    logger.debug(f"Single item mode: {single_item}")
     logger.info(f"Extract extended fields: {extract_extended_fields}")
 
     # Read and validate primary image
@@ -110,7 +110,7 @@ async def detect_items(
         for add_img in additional_images:
             add_bytes, add_mime = await _validated_image(add_img, request)
             additional_image_data.append((add_bytes, add_mime))
-            logger.debug(f"Additional image: {add_img.filename}, size: {len(add_bytes)} bytes")
+            logger.debug(f"Additional image size: {len(add_bytes)} bytes")
 
     logger.debug(f"Loaded {len(ctx.tags)} tags for context")
 
@@ -192,12 +192,9 @@ async def detect_items(
                         serial_number=match.serial_number,
                         location_name=match.location_name,
                     )
-                    logger.info(
-                        f"Duplicate found for '{item.name}': matches '{match.item_name}' "
-                        f"(serial: {match.serial_number})"
-                    )
+                    logger.info("Duplicate serial number detected")
             except Exception as e:
-                logger.warning(f"Duplicate check failed for serial '{item.serial_number}': {e}")
+                logger.warning("Duplicate check failed ({})", type(e).__name__)
 
         await asyncio.gather(*[check_one(item) for item in items_with_serials])
 
@@ -218,8 +215,6 @@ async def analyze_item_advanced(
     quantity: Annotated[int | None, Form(ge=1)] = None,
 ) -> AdvancedItemDetails:
     """Analyze multiple images to extract detailed item information."""
-    logger.info(f"Advanced analysis for item: {item_name}")
-    logger.debug(f"Description: {item_description}")
     logger.debug(f"Number of images: {len(images) if images else 0}")
 
     if not images:
@@ -295,8 +290,7 @@ async def correct_item(
 
     # Sanitize - strip and truncate for safety
     correction_instructions = correction_instructions.strip()[:MAX_CORRECTION_INSTRUCTIONS_LENGTH]
-    preview = correction_instructions[:100]
-    logger.debug(f"Correction instructions ({len(correction_instructions)} chars): {preview}...")
+    logger.debug(f"Correction instructions: {len(correction_instructions)} characters")
 
     # Parse current item from JSON string
     try:
@@ -304,8 +298,6 @@ async def correct_item(
     except json.JSONDecodeError as e:
         logger.exception("Invalid JSON for current_item")
         raise HTTPException(status_code=400, detail="Invalid current_item JSON") from e
-
-    logger.debug(f"Current item: {current_item_dict}")
 
     # Read and validate image size
     image_bytes, content_type = await _validated_image(image, request)

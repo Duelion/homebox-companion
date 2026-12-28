@@ -62,7 +62,7 @@ export const vision = {
 	 * Detect items from a single image
 	 */
 	detect: async (image: File, options: DetectOptions = {}): Promise<DetectionResponse> => {
-		log.debug(`Preparing detection request: file=${image.name}, size=${image.size} bytes`);
+		log.debug(`Preparing detection request (${image.size} bytes)`);
 		log.debug(
 			`Options: singleItem=${options.singleItem ?? false}, extractExtendedFields=${options.extractExtendedFields ?? true}, additionalImages=${options.additionalImages?.length ?? 0}`
 		);
@@ -75,9 +75,6 @@ export const vision = {
 		}
 		if (options.extraInstructions) {
 			formData.append('extra_instructions', options.extraInstructions);
-			log.debug(
-				`Extra instructions: ${options.extraInstructions.substring(0, 100)}${options.extraInstructions.length > 100 ? '...' : ''}`
-			);
 		}
 		if (options.extractExtendedFields !== undefined) {
 			formData.append('extract_extended_fields', String(options.extractExtendedFields));
@@ -107,7 +104,7 @@ export const vision = {
 		itemDescription?: string,
 		options: AnalyzeOptions = {}
 	): Promise<AdvancedItemDetails> => {
-		log.debug(`Preparing analysis request: item="${itemName}", images=${images.length}`);
+		log.debug(`Preparing analysis of ${images.length} images`);
 
 		const formData = new FormData();
 		for (const img of images) {
@@ -119,7 +116,7 @@ export const vision = {
 		}
 
 		const headers = await buildVisionHeaders();
-		log.info(`Sending vision/analyze request for "${itemName}" to backend`);
+		log.info('Sending analysis request');
 		return requestFormData<AdvancedItemDetails>('/tools/vision/analyze', formData, {
 			errorMessage: 'Analysis failed',
 			signal: options.signal,
@@ -157,11 +154,6 @@ export const vision = {
 		correctionInstructions: string,
 		options: CorrectOptions = {}
 	): Promise<CorrectionResponse> => {
-		log.debug(`Preparing correction request: item="${currentItem.name}"`);
-		log.debug(
-			`Correction instructions: ${correctionInstructions.substring(0, 100)}${correctionInstructions.length > 100 ? '...' : ''}`
-		);
-
 		const formData = new FormData();
 		formData.append('image', image);
 		for (const file of options.additionalImages ?? []) formData.append('additional_images', file);
@@ -169,7 +161,7 @@ export const vision = {
 		formData.append('correction_instructions', correctionInstructions);
 
 		const headers = await buildVisionHeaders();
-		log.info(`Sending vision/correct request for "${currentItem.name}" to backend`);
+		log.info('Sending correction request');
 		return requestFormData<CorrectionResponse>('/tools/vision/correct', formData, {
 			errorMessage: 'Correction failed',
 			signal: options.signal,

@@ -270,7 +270,7 @@ class AuthStore {
 			`[AUTH] markSessionExpired called. ` +
 				`expiresAt=${expiresAt?.toISOString() ?? 'null'}, ` +
 				`remaining=${remaining !== null ? Math.round(remaining / 1000) + 's' : 'N/A'}, ` +
-				`hasToken=${!!this._token}, caller=${new Error().stack?.split('\n')[2]?.trim() ?? 'unknown'}`
+				`hasToken=${!!this._token}`
 		);
 		this._sessionExpired = true;
 		this._phase = 'session_expired';
@@ -287,7 +287,7 @@ class AuthStore {
 		log.debug(
 			`[AUTH] setAuthenticatedState: expires=${expiresAt.toISOString()}, ` +
 				`remaining=${Math.round(remainingMs / 1000 / 60)} minutes, ` +
-				`token=${newToken.length} chars, wasExpired=${this._sessionExpired}`
+				`wasExpired=${this._sessionExpired}`
 		);
 		this._token = newToken;
 		this._expiresAt = expiresAt;
@@ -333,8 +333,7 @@ class AuthStore {
 			`[AUTH] logout called. ` +
 				`expiresAt=${expiresAt?.toISOString() ?? 'null'}, ` +
 				`remaining=${remaining !== null ? Math.round(remaining / 1000) + 's' : 'N/A'}, ` +
-				`sessionExpired=${this._sessionExpired}, ` +
-				`caller=${new Error().stack?.split('\n')[2]?.trim() ?? 'unknown'}`
+				`sessionExpired=${this._sessionExpired}`
 		);
 		lifecycle.stopRefreshTimer?.();
 		this._token = null;

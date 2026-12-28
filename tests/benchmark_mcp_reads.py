@@ -104,9 +104,11 @@ async def test_synthetic_hierarchy_paging_costs(size):
     g.get_location_tree = AsyncMock(
         return_value=[{"id": room, "type": "location", "children": [{"id": r["id"], "type": "item"} for r in rows]}]
     )
-    for name, args, expected in [
-        ("get_inventory_tree", {"page_size": 100}, size + 1),
-        ("list_items", {"page_size": 100, "location_id": room, "select": ["name"]}, size),
+    for mode, name, args, expected in [
+        ("tree", "get_inventory_tree", {"page_size": 100}, size + 1),
+        ("location", "list_items", {"page_size": 100, "location_id": room, "select": ["name"]}, size),
+        ("structural", "list_items", {"page_size": 100, "structural_parent_id": room, "select": ["name"]}, size),
+        ("projection", "list_items", {"page_size": 100, "select": ["physicalLocationId"]}, size),
     ]:
         g.reset_mock()
         seen = set()
@@ -123,10 +125,26 @@ async def test_synthetic_hierarchy_paging_costs(size):
             args["continuation"] = result["continuation"]
         pages = ceil(expected / 100)
         assert len(seen) == expected and len(durations) == pages and max(sizes) < RESULT_BYTES
-        assert g.get_location_tree.await_count == g.list_locations.await_count == pages
+        structural = "structural_parent_id" in args
+        assert g.get_location_tree.await_count == g.list_locations.await_count == (0 if structural else pages)
         g.get_item.assert_not_awaited()
-        assert g.list_items.await_count == pages * ceil(size / 1000) * (2 if name == "list_items" else 1)
+        scans = ceil(size / 1000)
+        extra = scans if "location_id" in args else int(args.get("select") == ["physicalLocationId"])
+        assert g.list_items.await_count == pages * (scans + extra)
+        calls = g.get_location_tree.await_count + g.list_locations.await_count + g.list_items.await_count
         print(
-            f"{name} size={size} median_ms={median(durations):.2f} "
+            f"{name} mode={mode} size={size} calls={calls} total_ms={sum(durations):.2f} "
+            f"median_ms={median(durations):.2f} "
             f"p95_ms={sorted(durations)[ceil(pages * 0.95) - 1]:.2f} bytes={sum(sizes)}"
         )
+
+    g.reset_mock()
+    start = time.perf_counter()
+    totals = await run(g, location_id=room, compact=True)
+    assert totals["record_count"] == size and totals["unit_count"] == size
+    assert g.list_items.await_count == ceil(size / 1000)
+    assert g.list_locations.await_count == g.get_location_tree.await_count == 1
+    g.get_item.assert_not_awaited()
+    print(
+        f"compact size={size} calls={2 + g.list_items.await_count} total_ms={(time.perf_counter() - start) * 1000:.2f}"
+    )

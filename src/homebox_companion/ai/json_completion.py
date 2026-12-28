@@ -15,7 +15,7 @@ from __future__ import annotations
 import copy
 import json
 import time
-from typing import Any
+from typing import Any, Literal
 
 from loguru import logger
 from pydantic import BaseModel
@@ -24,6 +24,7 @@ from ..core import config
 from ..core.exceptions import JSONRepairError, LLMServiceError
 from ..core.llm_logging import log_interaction
 from ..core.llm_router import get_primary_model_name, get_router
+from ..core.logging import diagnostic_guard
 from ..core.rate_limiter import acquire_rate_limit, estimate_tokens, is_rate_limiting_enabled
 
 # Maximum characters to include from malformed response in repair prompt
@@ -50,43 +51,11 @@ async def _acquire_rate_limit_if_enabled(messages: list[dict[str, Any]], context
     try:
         await acquire_rate_limit(estimated_tokens)
     except Exception as e:
-        logger.warning(f"Rate limit wait timeout{context_str}: {e}")
+        logger.warning(f"Rate limit wait timeout{context_str}: {type(e).__name__}")
         raise LLMServiceError(
             f"Rate limit wait timeout exceeded{context_str}. Consider increasing rate limits "
             "or disabling with HBC_RATE_LIMIT_ENABLED=false."
         ) from e
-
-
-def _format_messages_for_logging(messages: list[dict[str, Any]]) -> str:
-    """Format messages for readable logging output.
-
-    Args:
-        messages: List of message dicts for the conversation.
-
-    Returns:
-        Formatted string representation of messages.
-    """
-    output_lines = []
-    for msg in messages:
-        role = msg.get("role", "unknown").upper()
-        content = msg.get("content", "")
-
-        if isinstance(content, str):
-            output_lines.append(f"\n{'=' * 60}\n[{role}]\n{'=' * 60}\n{content}")
-        elif isinstance(content, list):
-            # Handle vision messages with mixed content
-            text_parts = []
-            image_count = 0
-            for item in content:
-                if item.get("type") == "text":
-                    text_parts.append(item.get("text", ""))
-                elif item.get("type") == "image_url":
-                    image_count += 1
-            text_content = "\n".join(text_parts)
-            image_note = f"\n[+ {image_count} image(s) attached]" if image_count else ""
-            output_lines.append(f"\n{'=' * 60}\n[{role}]{image_note}\n{'=' * 60}\n{text_content}")
-
-    return "".join(output_lines)
 
 
 def _build_repair_prompt(original_response: str, error_msg: str, expected_schema: str) -> str:
@@ -235,24 +204,24 @@ async def _logged_completion(router: Any, kwargs: dict[str, Any], interaction: s
         error_type = type(exc).__name__
         raise
     finally:
-        content = ""
-        model = kwargs["model"]
-        if response is not None:
-            model = _response_model(response, model)
-            if response.choices:
-                content = response.choices[0].message.content or ""
-            else:
-                error_type = "EmptyResponse"
-        log_interaction(
-            kwargs["messages"],
-            None,
-            content,
-            None,
-            int((time.perf_counter() - started) * 1000),
-            model,
-            interaction=interaction,
-            error_type=error_type,
-        )
+        with diagnostic_guard():
+            content = ""
+            model = kwargs["model"]
+            if response is not None:
+                model = _response_model(response, model)
+                if response.choices:
+                    content = response.choices[0].message.content or ""
+                else:
+                    error_type = "EmptyResponse"
+            log_interaction(
+                kwargs["messages"],
+                content,
+                int((time.perf_counter() - started) * 1000),
+                model,
+                interaction=interaction,
+                error_type=error_type,
+                usage=getattr(response, "usage", None),
+            )
 
 
 async def json_completion(
@@ -261,6 +230,7 @@ async def json_completion(
     response_format: dict[str, Any] | type[BaseModel] | None = None,
     expected_keys: list[str] | None = None,
     timeout: float | None = None,
+    purpose: Literal["chat", "vision"] = "chat",
 ) -> dict[str, Any]:
     """Make an LLM completion request expecting JSON output.
 
@@ -273,6 +243,7 @@ async def json_completion(
             ``{"type": "json_object"}``, a Pydantic ``BaseModel`` class
             for structured output (json_schema), or None.
         expected_keys: Keys to check in JSON response (triggers repair if missing).
+        purpose: Only explicit vision requests are eligible for content logging.
         timeout: Optional timeout override (uses config default if None).
 
     Returns:
@@ -293,11 +264,10 @@ async def json_completion(
     await _acquire_rate_limit_if_enabled(messages)
 
     logger.debug(f"Calling Router with model_name: {model_name}")
-    logger.trace(f">>> PROMPT SENT TO LLM ({model_name}) >>>{_format_messages_for_logging(messages)}\n{'=' * 60}")
 
     # First attempt via Router
     try:
-        completion = await _logged_completion(router, kwargs, "vision_completion")
+        completion = await _logged_completion(router, kwargs, f"{purpose}_completion")
     except Exception as e:
         logger.error("LLM provider request failed ({})", type(e).__name__)
         message = "The LLM provider request failed. Check the server configuration and try again."
@@ -311,27 +281,13 @@ async def json_completion(
         logger.warning("LLM returned None content, defaulting to empty JSON object")
         raw_content = "{}"
 
-    # Get actual model used (for logging)
-    actual_model = _response_model(completion, model_name)
-    logger.trace(f"<<< RESPONSE FROM LLM ({actual_model}) <<<\n{'=' * 60}\n{raw_content}\n{'=' * 60}")
-
-    # Log token usage
-    if completion.usage:
-        logger.debug(
-            f"LLM response received ({len(raw_content)} chars) | "
-            f"Tokens: {completion.usage.total_tokens} total "
-            f"({completion.usage.prompt_tokens} input, {completion.usage.completion_tokens} output)"
-        )
-    else:
-        logger.debug(f"LLM response received ({len(raw_content)} chars)")
-
     # Parse and validate
     parsed, error = _parse_json_response(raw_content, expected_keys)
     if error is None:
         return parsed
 
     # Repair attempt
-    logger.warning(f"JSON validation failed, attempting repair: {error}")
+    logger.warning("JSON validation failed, attempting repair")
 
     expected_schema = "JSON object"
     if expected_keys:
@@ -349,7 +305,7 @@ async def json_completion(
 
     try:
         repair_kwargs = _build_completion_kwargs(repair_messages, model_name, effective_timeout, response_format)
-        repair_completion = await _logged_completion(router, repair_kwargs, "vision_repair")
+        repair_completion = await _logged_completion(router, repair_kwargs, f"{purpose}_repair")
     except Exception as e:
         logger.error("LLM repair request failed ({})", type(e).__name__)
         message = "The LLM provider could not repair its response. Please try again."
@@ -363,15 +319,13 @@ async def json_completion(
         logger.warning("LLM returned None content during repair, defaulting to empty JSON object")
         repaired_content = "{}"
 
-    logger.trace(f"<<< REPAIR RESPONSE FROM LLM <<<\n{'=' * 60}\n{repaired_content}\n{'=' * 60}")
-
     repaired_parsed, repaired_error = _parse_json_response(repaired_content, expected_keys)
     if repaired_error is None:
         logger.info("JSON repair successful")
         return repaired_parsed
 
     # Repair failed
-    logger.error(f"JSON repair failed: {repaired_error}")
+    logger.error("JSON repair failed")
     raise JSONRepairError(
         f"AI returned invalid JSON that could not be repaired. Original error: {error}. Repair error: {repaired_error}."
     )

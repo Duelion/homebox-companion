@@ -18,6 +18,7 @@ class ConfigResponse(BaseModel):
     update_check_enabled: bool
     image_quality: str
     log_level: str
+    log_llm_content: bool
     capture_max_images: int
     capture_max_file_size_mb: int
     print_enabled: bool
@@ -41,6 +42,7 @@ async def get_config(request: Request) -> ConfigResponse:
         update_check_enabled=not app_settings.disable_update_check,
         image_quality=app_settings.image_quality.value,
         log_level=app_settings.log_level,
+        log_llm_content=app_settings.vision_log_content_enabled,
         capture_max_images=app_settings.capture_max_images,
         capture_max_file_size_mb=app_settings.capture_max_file_size_mb,
         print_enabled=app_settings.print_enabled,

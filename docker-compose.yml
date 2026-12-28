@@ -26,6 +26,7 @@ services:
       # Blank uses the backend timeout plus 60 seconds for browser AI requests.
       - HBC_AI_REQUEST_TIMEOUT=${HBC_AI_REQUEST_TIMEOUT:-}
       - HBC_LOG_LEVEL=${HBC_LOG_LEVEL:-INFO}
+      - HBC_LOG_LLM_CONTENT=${HBC_LOG_LLM_CONTENT:-false}
     ports:
       - 8000:8000
     volumes:

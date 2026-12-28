@@ -432,7 +432,7 @@ class ScanWorkflow {
 			this.captureService.restoreCards();
 			this._error = result.error || 'Analysis failed';
 			this._status = 'capturing';
-			log.error(`Analysis failed: ${this._error}, returning to capture mode`);
+			log.error('Analysis failed, returning to capture mode');
 		}
 
 		// Persist after analysis completes (success or partial)
@@ -505,7 +505,7 @@ class ScanWorkflow {
 			// If retry completely failed, go back to partial_analysis state
 			this._error = result.error || 'Retry failed';
 			this._status = 'partial_analysis';
-			log.error(`Retry failed: ${this._error}`);
+			log.error('Retry failed');
 		}
 
 		this.retryStartStatuses = null;
@@ -1092,10 +1092,7 @@ class ScanWorkflow {
 			log.info('Session recovered successfully');
 			return true;
 		} catch (error) {
-			// Extract meaningful error info for logging (avoids minified stack traces)
-			const errorMessage = error instanceof Error ? error.message : String(error);
-			const errorName = error instanceof Error ? error.name : 'Unknown';
-			log.error(`Failed to recover session: [${errorName}] ${errorMessage}`);
+			log.error('Session recovery failed', error);
 			// Clear corrupted session
 			if (generation === this.contextGeneration) await this.persistence.clear(scope);
 			return false;

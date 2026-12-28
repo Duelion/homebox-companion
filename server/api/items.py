@@ -91,7 +91,6 @@ async def create_items(
     via update, not create.
     """
     logger.info(f"Creating {len(request.items)} items")
-    logger.debug(f"Request location_id: {request.location_id}")
 
     created: list[dict[str, Any]] = []
     errors: list[str] = []
@@ -114,17 +113,13 @@ async def create_items(
         parent_id = item_input.parent_id or item_input.location_id or request.location_id
         selected_location_id = item_input.location_id or request.location_id
 
-        logger.debug(f"Creating item: {item_input.name}")
-        logger.debug(f"  parent_id: {parent_id}")
-        logger.debug(f"  tag_ids: {item_input.tag_ids}")
-
         # Validate tag_ids against Homebox to filter out invalid/stale IDs
         validated_tag_ids: list[str] | None = None
         if item_input.tag_ids:
             validated_tag_ids = [tid for tid in item_input.tag_ids if tid in valid_tag_ids]
             filtered_count = len(item_input.tag_ids) - len(validated_tag_ids)
             if filtered_count > 0:
-                logger.warning(f"Filtered out {filtered_count} invalid tag ID(s) for '{item_input.name}'")
+                logger.warning(f"Filtered out {filtered_count} invalid tag ID(s)")
 
         try:
             detected_item = DetectedItem(
@@ -155,14 +150,13 @@ async def create_items(
                     item_create.location_id = location_override
             result = await gateway.create_item(item_create)
             item_id = result.get("id")
-            logger.info(f"Created item: {result.get('name')} (id: {item_id})")
+            logger.info("Created item")
 
             # Step 2: If there are extended fields or custom fields, update the item
             has_custom = bool(item_input.custom_fields)
             if item_id and (detected_item.has_extended_fields() or has_custom):
                 extended_payload = detected_item.get_extended_fields_payload() or {}
                 if extended_payload or has_custom:
-                    logger.debug(f"  Updating with extended fields: {extended_payload.keys()}")
                     try:
                         # Get the full item to merge with extended fields
                         full_item = await require_entity(gateway, item_id, location=False)
@@ -188,14 +182,13 @@ async def create_items(
                     except Exception as update_err:
                         # Non-auth update failures - clean up the partially created item
                         logger.warning(
-                            f"Extended fields update failed for '{item_input.name}', "
-                            f"cleaning up item {item_id}: {update_err}"
+                            "Extended fields update failed ({}), cleaning up partial item", type(update_err).__name__
                         )
                         try:
                             await gateway.delete_item(item_id)
-                            logger.info(f"  Cleaned up partial item {item_id}")
+                            logger.info("Cleaned up partial item")
                         except Exception as delete_err:
-                            logger.error(f"  Failed to clean up item {item_id}: {delete_err}")
+                            logger.error("Failed to clean up partial item ({})", type(delete_err).__name__)
                             # Deletion was not confirmed; treat the known ID as an
                             # incomplete creation rather than inviting another POST.
                             created.append(result)
@@ -204,7 +197,7 @@ async def create_items(
             created.append(result)
         except HomeboxAuthError:
             # Auth failure means all subsequent items will also fail - abort early
-            logger.error(f"Authentication failed while creating '{item_input.name}'")
+            logger.error("Authentication failed during item creation")
             errors.append(f"Authentication failed for '{item_input.name}'")
             # Add remaining items as not attempted
             remaining = len(request.items) - index - 1
@@ -213,7 +206,7 @@ async def create_items(
             break
         except Exception as e:
             # Log full error details and include error type in response
-            logger.exception(f"Failed to create '{item_input.name}'")
+            logger.exception("Item creation failed")
             error_type = type(e).__name__
             error_msg = str(e) if str(e) else "Unknown error"
             # Truncate long error messages for the response
@@ -231,7 +224,7 @@ async def create_items(
                 logger.info(f"Assigned asset IDs to {assigned} item(s)")
         except Exception as e:
             # Non-fatal - log but don't fail the request
-            logger.warning(f"Failed to ensure asset IDs: {e}")
+            logger.warning(f"Failed to ensure asset IDs: {type(e).__name__}")
 
     return JSONResponse(
         content={
@@ -252,18 +245,17 @@ async def upload_item_attachment(
 ) -> dict[str, Any]:
     """Upload an attachment (image) to an existing item."""
     logger.info(f"Uploading attachment to item: {item_id}")
-    logger.debug(f"File: {file.filename}, content_type: {file.content_type}")
 
     # Validate file size (raises HTTPException if too large)
     file_bytes = await validate_file_size(file, request.app.state.settings)
 
     # Log file size for diagnostics - helps identify empty/corrupted uploads
     file_size = len(file_bytes)
-    logger.debug(f"Received file: {file.filename}, size: {file_size:,} bytes")
+    logger.debug(f"Received file of {file_size:,} bytes")
     if file_size == 0:
-        logger.warning(f"Empty file received for item {item_id}: {file.filename}")
+        logger.warning("Empty file received")
     elif file_size < 1000:
-        logger.warning(f"Suspiciously small file for item {item_id}: {file.filename} ({file_size} bytes)")
+        logger.warning(f"Suspiciously small file ({file_size} bytes)")
 
     filename = file.filename or "image.jpg"
     mime_type = file.content_type or "image/jpeg"
@@ -319,7 +311,6 @@ async def update_item(
     Fetches the full item first to merge with update data.
     """
     logger.info(f"Updating item: {item_id}")
-    logger.debug(f"Update data: {request}")
 
     if "assetId" in request:
         try:
@@ -428,7 +419,7 @@ async def print_item_label(
             )
 
         result = await gateway.print_label(item.asset_id)
-        logger.info(f"Label printed for item {item_id} (asset {item.asset_id}): {result}")
+        logger.info("Label printed")
         return {"message": result}
     except HomeboxCompanionError, HTTPException:
         raise

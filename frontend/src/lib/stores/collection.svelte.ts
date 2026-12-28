@@ -162,7 +162,7 @@ class CollectionStore {
 			log.info(`Switched from ${previousId} to ${id}`);
 			void import('./chat.svelte').then(({ chatStore }) => chatStore.invalidateContext());
 			void import('#lib/workflows/settings.svelte').then(({ settingsService }) =>
-				settingsService.clearRemoteLogs()
+				settingsService.clearScopedLogs()
 			);
 		}
 		return changed;

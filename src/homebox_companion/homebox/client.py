@@ -29,7 +29,7 @@ from ..core.exceptions import (
 )
 from .auth import HomeboxAccess
 from .models import Attachment, Group, Item, ItemCreate, Location, Tag
-from .reads import count_request, read_request, retry_seconds, traffic
+from .reads import count_request, read_request, retry_seconds, time_response, traffic
 from .relationships import InvalidMove, check_move, item_update_payload
 
 
@@ -123,7 +123,10 @@ class HomeboxClient:
             headers=DEFAULT_HEADERS,
             timeout=DEFAULT_TIMEOUT,
             follow_redirects=True,
-            event_hooks={"request": [count_request] if allow_cookies else [strip_cookie_header, count_request]},
+            event_hooks={
+                "request": [count_request] if allow_cookies else [strip_cookie_header, count_request],
+                "response": [time_response],
+            },
             transport=transport,
         )
         self._entity_types_cache: dict[tuple[str, str | None], list[dict[str, Any]]] = {}
@@ -198,8 +201,6 @@ class HomeboxClient:
             HomeboxAuthError: If authentication fails.
         """
         login_url = f"{self.base_url}/users/login"
-        logger.debug(f"Login: Attempting connection to {login_url}")
-        logger.debug(f"Login: Base URL configured as {self.base_url}")
 
         payload = {
             "username": username,
@@ -214,14 +215,14 @@ class HomeboxClient:
                 data=payload,
             )
         except httpx.TimeoutException as e:
-            logger.debug(f"Login: Timeout connecting to {login_url}")
+            logger.debug("Login connection timed out")
             raise HomeboxTimeoutError(
                 message=str(e),
                 user_message="Connection timed out. Check if server is reachable.",
                 context={"url": login_url},
             ) from e
         except httpx.ConnectError as e:
-            logger.debug(f"Login: Connection failed to {login_url}: {e}")
+            logger.debug("Login connection failed ({})", type(e).__name__)
             raise HomeboxConnectionError(
                 message=str(e),
                 user_message=self._classify_connection_error(e),
@@ -256,8 +257,7 @@ class HomeboxClient:
         try:
             data = response.json()
         except ValueError as json_err:
-            logger.error(f"Login: Failed to parse JSON response: {json_err}")
-            logger.error(f"Login: Content-Type was '{content_type}'")
+            logger.error("Login response was invalid JSON")
             raise HomeboxAuthError(
                 f"Server returned invalid JSON. Content-Type was '{content_type}'. "
                 "This usually indicates a reverse proxy or server configuration issue."
@@ -1552,22 +1552,20 @@ class HomeboxClient:
                 "Homebox rate limit reached",
                 context={"status_code": 429, "retry_after_seconds": retry_seconds(response.headers.get("Retry-After"))},
             )
-        # Safely get request info using public API
-        request_info = ""
+        # Paths can contain user-supplied asset IDs and other tool arguments.
         try:
-            if hasattr(response, "request") and response.request is not None:
-                request_info = f"{response.request.method} {response.request.url.path} "
+            method = response.request.method
         except AttributeError, RuntimeError:
-            pass
+            method = "HTTP"
 
         if response.is_success:
-            logger.debug(f"{context}: {request_info}-> {response.status_code}")
+            logger.debug(f"{context}: {method} -> {response.status_code}")
             return
 
         # Raise HomeboxAuthError for 401 so callers can handle session expiry
         # Don't log 401s as errors - they're expected when session expires
         if response.status_code == 401:
-            logger.debug(f"{context}: {request_info}-> 401 (unauthenticated)")
+            logger.debug(f"{context}: {method} -> 401 (unauthenticated)")
             raise HomeboxAuthError(f"{context} failed: unauthorized")
 
         if response.status_code == 403:
@@ -1583,7 +1581,7 @@ class HomeboxClient:
 
         # Use domain exception for all other non-success responses
         # This allows centralized exception handling in the FastAPI layer
-        logger.error(f"{context} failed: {request_info}-> {response.status_code}")
+        logger.error(f"{context} failed: {method} -> {response.status_code}")
         raise HomeboxAPIError(
             message=f"{context} failed with {response.status_code}",
             user_message=f"Homebox API error: {context} failed",

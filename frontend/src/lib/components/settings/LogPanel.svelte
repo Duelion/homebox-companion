@@ -34,6 +34,7 @@
 		isLoading?: boolean;
 		/** Error message to display */
 		error?: string | null;
+		downloadError?: string | null;
 		/** Whether content is empty */
 		isEmpty?: boolean;
 		/** Message to show when empty */
@@ -76,6 +77,7 @@
 		onToggle,
 		isLoading = false,
 		error = null,
+		downloadError = null,
 		isEmpty = false,
 		emptyMessage = 'No data available.',
 		subtitleLeft,
@@ -96,10 +98,32 @@
 	}: Props = $props();
 
 	let isFullscreen = $state(false);
+	$effect(() => {
+		if (!isExpanded) isFullscreen = false;
+	});
 
 	const hasContent = $derived(!isEmpty);
 	const showActions = $derived(isExpanded && (onRefresh || hasContent));
 </script>
+
+{#snippet status()}
+	{#if error || downloadError}
+		<div
+			class="rounded-lg border border-error-500/30 bg-error-500/10 p-3 text-body-sm text-error-500"
+			role="alert"
+		>
+			{#if error}<p>{error}</p>{/if}
+			{#if downloadError}<p>{downloadError}</p>{/if}
+		</div>
+	{/if}
+	{#if isEmpty && !error && !isLoading}
+		<div
+			class="rounded-lg border border-neutral-700 bg-neutral-800/50 p-3 text-center text-body-sm text-neutral-400"
+		>
+			{emptyMessage}
+		</div>
+	{/if}
+{/snippet}
 
 <!-- Reusable action buttons snippet -->
 {#snippet actionButtons()}
@@ -121,7 +145,7 @@
 			class="btn-icon-touch"
 			onclick={onDownload}
 			disabled={downloadDisabled}
-			title="Download"
+			title="Download the entire file"
 			aria-label="Download"
 		>
 			<Download size={20} strokeWidth={1.5} />
@@ -188,7 +212,7 @@
 		type="button"
 		class="flex w-full items-center gap-2 rounded-lg border border-neutral-700 bg-neutral-800/50 px-3 py-2.5 text-body-sm text-neutral-400 transition-all hover:bg-neutral-700 hover:text-neutral-100"
 		onclick={onToggle}
-		disabled={isLoading}
+		disabled={isLoading && !isExpanded}
 		aria-expanded={isExpanded}
 	>
 		{#if isLoading}
@@ -207,24 +231,13 @@
 
 	<!-- Content area (when expanded) -->
 	{#if isExpanded}
-		{#if error}
-			<div
-				class="rounded-lg border border-error-500/30 bg-error-500/10 p-3 text-body-sm text-error-500"
-				role="alert"
-			>
-				{error}
-			</div>
-		{/if}
-		{#if isEmpty && !error && !isLoading}
-			<div
-				class="rounded-lg border border-neutral-700 bg-neutral-800/50 p-3 text-center text-body-sm text-neutral-400"
-			>
-				{emptyMessage}
-			</div>
-		{:else if hasContent}
+		{@render status()}
+		{#if hasContent}
 			<div class="space-y-2">
 				{#if subtitleLeft || subtitleRight}
-					<div class="flex items-center justify-between text-caption text-neutral-500">
+					<div
+						class="flex items-center justify-between gap-2 text-caption break-all text-neutral-500"
+					>
 						<span>{subtitleLeft ?? ''}</span>
 						<span>{subtitleRight ?? ''}</span>
 					</div>
@@ -252,9 +265,10 @@
 			{@render actionButtons()}
 		{/snippet}
 
-		{#if fullscreenContent}
+		{@render status()}
+		{#if hasContent && fullscreenContent}
 			{@render fullscreenContent()}
-		{:else}
+		{:else if hasContent}
 			{@render children()}
 		{/if}
 	</FullscreenPanel>

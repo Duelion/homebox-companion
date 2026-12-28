@@ -32,6 +32,7 @@ NAMES = [
     "list_custom_field_values",
     "get_inventory_tree",
     "get_items",
+    "get_delete_dependencies",
     "list_maintenance_entries",
     "list_templates",
     "get_template",
@@ -470,7 +471,7 @@ def test_profiles(tmp_path, reader, writer, delete):
                 assert result.status_code == 404
                 continue
             tools = result.json()["result"]["tools"]
-            assert len(tools) == (16 if path == READER else 26 + 5 * delete)
+            assert len(tools) == (17 if path == READER else 27 + 5 * delete)
             deletion = next((t for t in tools if t["name"] == "delete_maintenance_entry"), None)
             if path == WRITER and delete:
                 assert deletion and deletion["annotations"]["destructiveHint"]
@@ -518,7 +519,12 @@ def test_live_files_via_caddy(tmp_path, homebox_test_account, homebox_key_factor
     if not caddy:
         pytest.skip("Set HBC_TEST_CADDY to the Caddy executable for the file interop gate")
     key = homebox_key_factory()
-    app = _writer(tmp_path, homebox_url=homebox_test_account.server.base_url, homebox_api_key=key.token)
+    app = _writer(
+        tmp_path,
+        homebox_url=homebox_test_account.server.base_url,
+        homebox_api_key=key.token,
+        mcp_read_write_allow_delete=True,
+    )
     server = CompanionServer(uvicorn.Config(app, log_level="warning", access_log=False, timeout_graceful_shutdown=3))
     with socket.socket() as sock, socket.socket() as port:
         sock.bind(("127.0.0.1", 0))
@@ -574,18 +580,79 @@ def test_live_files_via_caddy(tmp_path, homebox_test_account, homebox_key_factor
 
                     loc = make("create_location", name="Files")
                     item = make("create_item", name="Folder", location_id=loc)
-                    for fmt, mime, category in [("JPEG", "image/jpeg", "photo"), ("PDF", "application/pdf", "manual")]:
+
+                    def attachments():
+                        rows = reader.rpc("tools/call", name="list_attachments", arguments={"item_id": item})[
+                            "structuredContent"
+                        ]["rows"]
+                        return {r["id"]: r for r in rows}
+
+                    files = {}
+                    for color, fmt, mime, category in [
+                        ("green", "JPEG", "image/jpeg", "photo"),
+                        ("blue", "JPEG", "image/jpeg", "photo"),
+                        ("white", "PDF", "application/pdf", "manual"),
+                    ]:
                         buf = BytesIO()
-                        Image.new("RGB", (80, 60), "green").save(buf, format=fmt)
+                        Image.new("RGB", (80, 60), color).save(buf, format=fmt)
                         data = buf.getvalue()
-                        args = (item, "sample." + fmt.lower(), mime, category, data, uuid4())
+                        args = (item, color + "." + fmt.lower(), mime, category, data, uuid4())
                         result = writer.upload(*args)
                         assert result["attachment_id"] and writer.upload(*args) == result
-                        assert reader.download(item, result["attachment_id"]) == data
+                        files[result["attachment_id"]] = data
+                    first, second, manual = files
+                    assert set(attachments()) == set(files)
+                    for attachment_id, original in files.items():
+                        downloaded = reader.download(item, attachment_id)
+                        assert downloaded == original
+                        if attachment_id != manual:
+                            with Image.open(BytesIO(downloaded)) as rendered:
+                                assert rendered.size == (80, 60)
+                                assert rendered.getpixel((40, 30)) == Image.open(BytesIO(original)).getpixel((40, 30))
+                    make("update_attachment", item_id=item, attachment_id=first, title="Renamed.jpg", primary=True)
+                    assert attachments()[first]["primary"]
+                    make("update_attachment", item_id=item, attachment_id=second, primary=True)
+                    renamed = attachments()
+                    assert renamed[first]["name"] == "Renamed.jpg"
+                    assert [k for k, r in renamed.items() if r["primary"]] == [second]
+                    make("delete_attachment", item_id=item, attachment_id=first)
+                    assert set(attachments()) == {second, manual}
+                    assert reader.download(item, second) == files[second]
+                    for attachment_id in (second, manual):
+                        make("delete_attachment", item_id=item, attachment_id=attachment_id)
+                    assert not attachments()
+                    make("delete_item", item_id=item)
+                    make("delete_location", location_id=loc)
             finally:
                 proxy.terminate()
                 server.should_exit = True
                 thread.join(timeout=8)
+
+
+@pytest.mark.asyncio
+async def test_uncertain_mcp_write_returns_caller_key_on_first_response_and_replay(tmp_path):
+    app = _writer(tmp_path)
+    key = str(uuid4())
+    changes = []
+
+    def upstream(req):
+        if req.url.path.endswith("/users/self"):
+            return httpx.Response(200, json={"id": "alice", "groupId": "g", "groupIds": ["g"]})
+        assert req.method == "POST" and req.url.path.endswith("/tags")
+        changes.append(req.method)
+        raise httpx.ReadTimeout("private upstream message")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as transport:
+        with TestClient(app, base_url="http://localhost") as client:
+            app.state.profiles[WRITER].client = HomeboxClient(base_url="http://homebox.test/api/v1", client=transport)
+            args = {"name": "create_tag", "arguments": {"idempotency_key": key, "name": "Tools"}}
+            for _ in range(2):
+                result = _rpc(client, "tools/call", args, path=WRITER, headers=WRITE_AUTH).json()["result"]
+                assert result["isError"] and "private upstream message" not in json.dumps(result)
+                data = result["structuredContent"]
+                assert data["status"] == "outcome_unknown" and data["receipt_id"] == key
+                assert data["reason"] == "mutation_unconfirmed"
+            assert changes == ["POST"]
 
 
 @pytest.mark.asyncio
@@ -1021,10 +1088,11 @@ def test_live_projected_batched_and_aggregate_reads(tmp_path, homebox_test_accou
         box = _write(client, "create_item", name="Box", location_id=a)["id"]
         tag = _write(client, "create_tag", name="Power")["id"]
         child_tag = _write(client, "create_tag", name="Tools", parent_id=tag)["id"]
-        device = _write(
+        created = _write(
             client,
             "create_item",
             name="Drill",
+            purchase_price=12.5,
             location_id=a,
             tag_ids=[child_tag],
             manufacturer="Acme",
@@ -1032,7 +1100,10 @@ def test_live_projected_batched_and_aggregate_reads(tmp_path, homebox_test_accou
             serial_number="private-number",
             quantity=1.5,
             insured=True,
-        )["id"]
+        )
+        device = created["id"]
+        assert created["purchase_price"] == 12.5 and created["tag_ids"] == [child_tag]
+        assert created["verified_fields"] == ["purchase_price", "tag_ids"]
         _write(client, "update_item", item_id=device, parent_id=box, location_override_id=b)
         overrides = _call(client, "get_items", item_ids=[box, device], select=["locationId"])
         assert overrides["complete"] and [r["item"]["locationId"] for r in overrides["rows"]] == [None, b]
@@ -1075,6 +1146,55 @@ def test_live_projected_batched_and_aggregate_reads(tmp_path, homebox_test_accou
         assert (
             _call(client, "get_inventory_statistics", location_id=b, metrics=["location", "notes"])["record_count"] == 1
         )
+        _write(client, "update_tag", tag_id=child_tag, name="Renamed")
+        stale = {
+            "item_id": device,
+            "quantity": 5,
+            "expected_revision": detail["revision"],
+            "idempotency_key": str(uuid4()),
+        }
+        rejected = _rpc(
+            client, "tools/call", {"name": "update_item", "arguments": stale}, headers=WRITE_AUTH, path=WRITER
+        ).json()["result"]
+        assert rejected["structuredContent"]["status"] == "rejected"
+        refreshed = _call(client, "get_item", item_id=device)
+        assert refreshed["revision"] != detail["revision"] and refreshed["item"]["quantity"] == 1.5
+
+        for archived, overridden in [(False, True), (True, True), (True, False), (False, False)]:
+            if archived and overridden:
+                _write(client, "update_item", item_id=device, archived=True)
+            elif archived:
+                _write(client, "update_item", item_id=device, clear_location_override=True)
+            elif not overridden:
+                _write(client, "update_item", item_id=device, archived=False)
+            for where, matches in [
+                ({"structural_parent_id": box}, True),
+                ({"parent_ids": [box]}, not overridden),
+                ({"parent_ids": [b]}, overridden),
+                ({"location_id": b}, overridden),
+            ]:
+                found = _call(client, "list_items", include_archived=archived, select=["physicalLocationId"], **where)
+                assert found["rows"] == (
+                    [{"id": device, "physicalLocationId": b if overridden else a}] if matches else []
+                )
+                totals = _call(
+                    client,
+                    "get_inventory_statistics",
+                    archive="archived" if archived else "active",
+                    compact=True,
+                    **where,
+                )
+                assert totals["record_count"] == int(matches) and totals["unit_count"] == (1.5 if matches else 0)
+            if archived:
+                assert not _call(client, "list_items", structural_parent_id=box)["rows"]
+        _write(client, "update_item", item_id=device, location_override_id=b)
+        for kind, target, edge in [
+            ("item", box, "children"),
+            ("location", b, "overrides"),
+            ("tag", child_tag, "assignments"),
+        ]:
+            preview = _call(client, "get_delete_dependencies", target_type=kind, target_id=target)
+            assert preview["dependencies"]["relationships"][edge] == {"ids": [device], "count": 1, "truncated": False}
         # The physical filter on the box cannot see this structural child.
         args = {"item_id": box, "idempotency_key": str(uuid4())}
 
@@ -1086,6 +1206,8 @@ def test_live_projected_batched_and_aggregate_reads(tmp_path, homebox_test_accou
 
         first = delete()
         assert first["status"] == "outcome_unknown" and first == delete()
+        assert first["reason"] == "dependent_effects_unverified" and first["receipt_id"] == args["idempotency_key"]
+        assert first["dependencies"]["relationships"]["children"]["ids"] == [device]
         survivor = _call(client, "get_item", item_id=device)["item"]
         assert survivor["id"] == device and survivor["parent"] is None and survivor["locationId"] == b
         tree = _call(client, "get_inventory_tree")
@@ -1161,8 +1283,15 @@ def test_get_items_obeys_scan_admission_and_ordinary_lookup_is_independent():
         assert client.portal is not None
         for _ in range(2):
             client.portal.call(slots.acquire)
-        for name in ["get_items", "get_inventory_statistics", "get_inventory_tree"]:
-            result = _rpc(client, "tools/call", {"name": name, "arguments": {}}).json()["result"]
+        for name, arguments in [
+            ("get_items", {}),
+            ("get_inventory_statistics", {}),
+            ("get_inventory_tree", {}),
+            ("get_delete_dependencies", {}),
+            ("list_items", {"structural_parent_id": str(uuid4())}),
+            ("list_items", {"select": ["physicalLocationId"]}),
+        ]:
+            result = _rpc(client, "tools/call", {"name": name, "arguments": arguments}).json()["result"]
             err = json.loads(result["content"][0]["text"])
             assert err["code"] == "busy" and err["retry_after_seconds"] > 0
         err = _rpc(client, "tools/call", {"name": "get_item", "arguments": {}}).json()["result"]
@@ -1228,7 +1357,7 @@ def test_partial_batch_preserves_siblings_and_reports_row_outcomes():
         api = HomeboxClient(base_url="http://homebox.test/api/v1", transport=httpx.MockTransport(upstream))
         app.state.profiles[READER].client = api
         logs = []
-        sink = logger.add(logs.append, format="{message}", filter="server.mcp.server")
+        sink = logger.add(logs.append, format="{message}", filter=lambda r: r["extra"].get("channel") == "mcp")
         try:
             page = _call(
                 client, "get_items", item_ids=["lost", "ok", "slow", "path-lost"], select=[], include_path=True
@@ -1236,9 +1365,10 @@ def test_partial_batch_preserves_siblings_and_reports_row_outcomes():
             assert not page["complete"] and "sensitive" not in json.dumps(page)
             assert [r["status"] for r in page["rows"]] == ["unavailable", "ok", "upstream_timeout", "unavailable"]
             assert page["rows"][1]["path"] == []
-            line = next(s for s in logs if "tool=get_items" in s)
-            assert "result=partial" in line and "'unavailable': 2" in line and "'upstream_timeout': 1" in line
-            assert "sensitive" not in line
+            event = next(row for row in map(json.loads, logs) if row.get("tool") == "get_items")
+            assert event["result"] == "partial"
+            assert event["batch_rows"] == {"unavailable": 2, "upstream_timeout": 1, "ok": 1}
+            assert "sensitive" not in json.dumps(event)
             schema = next(t for t in _rpc(client, "tools/list").json()["result"]["tools"] if t["name"] == "get_items")[
                 "outputSchema"
             ]
@@ -1310,3 +1440,95 @@ async def test_profile_scans_share_actual_io_capacity_and_release_after_cancella
             writer.close()
         assert active == 0
         assert not reader.scans.locked() and not writer.scans.locked()
+
+
+@pytest.mark.parametrize("level,failed_sink", [("INFO", False), ("DEBUG", False), ("TRACE", False), ("TRACE", True)])
+def test_dedicated_activity_log_is_bounded_and_private_on_replay(tmp_path, monkeypatch, level, failed_sink, capsys):
+    from loguru import logger
+
+    from homebox_companion.core import logging as app_logging
+    from homebox_companion.inventory.receipts import receipt_reference
+
+    monkeypatch.chdir(tmp_path)
+    app = _writer(tmp_path, log_level=level)
+    if failed_sink:
+        (tmp_path / "logs").write_text("unavailable")
+    key = str(uuid4())
+    changes = []
+
+    def upstream(req):
+        if req.url.path.endswith("/users/self"):
+            return httpx.Response(200, json={"id": "owner", "groupId": "group", "groupIds": ["group"]})
+        if req.method == "POST":
+            changes.append(req.method)
+            return httpx.Response(201, json={"id": "tag", "name": "private-tag"})
+        return httpx.Response(
+            200, json={"items": [{"id": "private-id", "name": "private-item", "quantity": 1}], "total": 1}
+        )
+
+    try:
+        with TestClient(app, base_url="http://localhost") as client:
+            shared = HomeboxClient(base_url="http://homebox.test/api/v1", transport=httpx.MockTransport(upstream))
+            for profile in app.state.profiles.values():
+                profile.client = shared
+            try:
+                _call(client, "list_items", select=["name"], query="private-query", page_size=10)
+                _rpc(client, "tools/call", {"name": "list_items", "arguments": {"private-argument": "private-value"}})
+                _rpc(client, "tools/call", {"name": "private-unknown"})
+                args = {"name": "create_tag", "arguments": {"name": "private-tag", "idempotency_key": key}}
+                for _ in range(2):
+                    assert (
+                        not _rpc(client, "tools/call", args, path=WRITER, headers=WRITE_AUTH)
+                        .json()["result"]
+                        .get("isError")
+                    )
+                assert _rpc(client, "tools/list", headers={"Authorization": "Bearer private-token"}).status_code == 401
+                assert (
+                    client.get(READER + "/files", headers={**BEARER, "X-HBC-Transfer": "private-transfer"}).status_code
+                    == 404
+                )
+                app_logging.emit_event("llm", "test", {"content": "private-llm"})
+            finally:
+                assert client.portal is not None
+                client.portal.call(shared.aclose)
+    finally:
+        logger.remove()
+    stderr = capsys.readouterr().err
+    assert all(
+        value not in stderr
+        for value in ("private-", key, "receipt_ref", "Record was:", "reader-secret", "writer-secret")
+    )
+    assert changes == ["POST"]
+    if failed_sink:
+        assert "unavailable" in stderr
+        return
+    files = tmp_path / "logs"
+    content = next(files.glob("mcp_*.log")).read_text(encoding="utf8")
+    assert not any(secret in content for secret in ("private-", key, "reader-secret", "writer-secret", "hb_example"))
+    assert "receipt_ref" not in next(files.glob("homebox_companion_*.log")).read_text(encoding="utf8")
+    assert "receipt_ref" not in next(files.glob("llm_debug_*.log")).read_text(encoding="utf8")
+    events = [json.loads(line) for line in content.splitlines()]
+    assert [e["result"] for e in events] == [
+        "ok",
+        "invalid_arguments",
+        "unknown_tool",
+        "completed",
+        "completed",
+        "unauthorized",
+        "transfer_failed",
+    ]
+    read = events[0]
+    assert read["endpoint"] == READER and read["action"] == "read" and read["response_bytes"] > 0
+    assert read["upstream_calls"] == 2 and read["routes"] == {"identity": 1, "entities": 1}
+    assert read["request_id"] and read["duration_ms"] >= 0
+    assert ("arguments" in read) == (level != "INFO")
+    if level != "INFO":
+        assert read["arguments"] == ["page_size", "query", "select"] and read["page_size"] == 10
+    assert ("upstream_headers_ms" in read) == (level == "TRACE")
+    if level == "TRACE":
+        assert read["bind_ms"] >= 0 and set(read["upstream_headers_ms"]) == {"identity", "entities"}
+    assert changes == ["POST"]
+    writes = [e for e in events if e["action"] == "write"]
+    assert [e["replay"] for e in writes] == [False, True]
+    assert all(e["receipt_ref"] == receipt_reference(key) and e["endpoint"] == WRITER for e in writes)
+    assert events[-1]["action"] == "download" and events[-1]["http_status"] == 404

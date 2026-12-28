@@ -263,9 +263,7 @@ class ChatStore {
 			}
 			this.messageIdCounter = maxCounter;
 
-			log.debug(
-				`Loaded ${this._messages.length} messages from storage (session_id: ${this._sessionId ?? 'none'})`
-			);
+			log.debug(`Loaded ${this._messages.length} messages from storage`);
 		} catch (error) {
 			log.warn('Failed to load chat messages from storage:', error);
 			// Don't fail silently - clear corrupted data
@@ -363,7 +361,7 @@ class ChatStore {
 		// Case 1: No local messages - just store the backend session ID in memory
 		// It will be persisted to localStorage when the first message is sent
 		if (this._messages.length === 0) {
-			log.debug(`No local messages, storing backend session ID: ${backendSessionId}`);
+			log.debug('Storing backend session ID');
 			this._sessionId = backendSessionId;
 			// Don't call saveToStorage() - it would clear the session ID since messages is empty
 			return;
@@ -371,17 +369,12 @@ class ChatStore {
 
 		// Case 2: Local messages exist - check if session IDs match
 		if (this._sessionId === backendSessionId) {
-			log.debug(
-				`Session IDs match (${backendSessionId}), keeping ${this._messages.length} local messages`
-			);
+			log.debug('Local messages match the current session');
 			return;
 		}
 
 		// Case 3: Session ID mismatch - backend was reset, clear local messages
-		log.info(
-			`Session ID mismatch (local: ${this._sessionId ?? 'none'}, backend: ${backendSessionId}). ` +
-				`Clearing ${this._messages.length} stale local messages.`
-		);
+		log.info(`Session changed, clearing ${this._messages.length} messages`);
 
 		// Clear all pending tool timeouts
 		for (const timeoutId of this.toolTimeouts.values()) {
@@ -400,7 +393,7 @@ class ChatStore {
 		// Store the new session ID in memory - will be persisted with first message
 		this._sessionId = backendSessionId;
 
-		log.debug(`Synced to new backend session: ${backendSessionId}`);
+		log.debug('Synced to new backend session');
 	}
 
 	// =========================================================================
@@ -516,16 +509,12 @@ class ChatStore {
 		const messageId = this.streamingMessageId ?? this.findLastAssistantMessageId();
 
 		if (!messageId) {
-			log.warn(
-				`markToolExecuting: No assistant message found for tool '${toolName}' with executionId '${executionId}'`
-			);
+			log.warn('No assistant message for tool execution');
 			return;
 		}
 
 		if (!executionId) {
-			log.warn(
-				`markToolExecuting: No executionId provided for tool '${toolName}' - tool result matching may fail`
-			);
+			log.warn('Missing tool execution ID');
 		}
 
 		// Track the mapping for reliable result correlation
@@ -557,9 +546,7 @@ class ChatStore {
 				: msg
 		);
 
-		log.trace(
-			`markToolExecuting: Added tool '${toolName}' (executionId: ${executionId}) to message ${messageId}`
-		);
+		log.trace('Added tool to assistant message');
 	}
 
 	/** Update an executing tool with its final result */
@@ -588,9 +575,7 @@ class ChatStore {
 
 		// Fallback: search messages if not found in map (handles edge cases)
 		if (!messageId) {
-			log.trace(
-				`updateToolResult: executionId '${executionId}' not in pendingTools map, searching messages`
-			);
+			log.trace('Checking messages for a pending tool');
 			for (let i = this._messages.length - 1; i >= 0; i--) {
 				const msg = this._messages[i];
 				if (msg.role !== 'assistant') continue;
@@ -606,9 +591,7 @@ class ChatStore {
 		}
 
 		if (!messageId) {
-			log.warn(
-				`updateToolResult: Could not find message for tool '${toolName}' with executionId '${executionId}'`
-			);
+			log.warn('No matching message for tool result');
 			return;
 		}
 
@@ -623,25 +606,21 @@ class ChatStore {
 				: toolResults.findIndex((tr) => tr.tool === toolName && tr.isExecuting);
 
 			if (toolIndex === -1) {
-				log.warn(
-					`updateToolResult: Found message ${messageId} but no matching tool entry for '${toolName}' with executionId '${executionId}'`
-				);
+				log.warn('No matching tool in message');
 				return msg;
 			}
 
 			const updatedResults = [...toolResults];
 			updatedResults[toolIndex] = { tool: toolName, executionId, ...result, isExecuting: false };
 
-			log.trace(
-				`updateToolResult: Updated tool '${toolName}' (executionId: ${executionId}) in message ${messageId} to success=${result.success}`
-			);
+			log.trace(`Tool result updated, success=${result.success}`);
 			return { ...msg, toolResults: updatedResults };
 		});
 	}
 
 	/** Handle a tool that has timed out without receiving a result */
 	private handleToolTimeout(executionId: string, toolName: string): void {
-		log.warn(`Tool '${toolName}' timed out (executionId: ${executionId})`);
+		log.warn('Tool timed out');
 
 		// Clean up the timeout handle
 		this.toolTimeouts.delete(executionId);

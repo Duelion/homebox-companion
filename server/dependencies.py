@@ -480,7 +480,7 @@ async def get_valid_tag_ids(gateway: HomeboxGateway) -> set[str]:
         raise
     except Exception as e:
         # Non-fatal: log and return empty set - items will be created without tags
-        logger.warning(f"Failed to fetch tags for validation: {e}")
+        logger.warning(f"Failed to fetch tags for validation: {type(e).__name__}")
         return set()
 
 
@@ -551,7 +551,7 @@ async def get_vision_context(
             filtered = {k: v for k, v in prefs_dict.items() if v is not None}
             prefs = FieldPreferences.model_validate(filtered)
         except (json.JSONDecodeError, ValueError) as e:
-            logger.warning(f"Invalid field preferences in header, ignoring: {e}")
+            logger.warning(f"Invalid field preferences in header, ignoring: {type(e).__name__}")
             prefs = load_field_preferences()
     else:
         prefs = load_field_preferences()

@@ -30,6 +30,8 @@ class Traffic:
     wait: float = 0
     throttled: int = 0
     cooldown_denials: int = 0
+    replay: bool | None = None
+    timings: Counter[str] | None = None
 
 
 traffic = ContextVar[Traffic | None]("inventory_traffic", default=None)
@@ -50,6 +52,16 @@ async def count_request(request: httpx.Request) -> None:
         else:
             route = "identity" if path == "users/self" else "other"
         stats.requests[route] += 1
+        if stats.timings is not None:
+            request.extensions["hbc_timing"] = (route, time.monotonic())
+
+
+async def time_response(response: httpx.Response) -> None:
+    """Accumulate time to response headers by route, without retaining paths."""
+    stats = traffic.get()
+    if stats is not None and stats.timings is not None and (start := response.request.extensions.get("hbc_timing")):
+        route, since = start
+        stats.timings[route] += round((time.monotonic() - since) * 1000)
 
 
 def retry_seconds(raw: str | None) -> int:

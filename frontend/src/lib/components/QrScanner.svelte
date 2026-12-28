@@ -69,10 +69,7 @@
 
 			// Get list of available cameras to help with selection
 			const cameras = await QrScanner.listCameras(true);
-			log.info(
-				'Available cameras:',
-				cameras.map((c) => ({ id: c.id, label: c.label }))
-			);
+			log.info('Available cameras', cameras.length);
 
 			// Determine which camera to use:
 			// - Prefer 'environment' (back camera) for QR scanning
@@ -90,7 +87,7 @@
 			if (!hasEnvironmentCamera && cameras.length > 0) {
 				// No labeled back camera - use the first available camera by ID
 				preferredCamera = cameras[0].id;
-				log.info(`No environment camera found, using camera: ${cameras[0].label || cameras[0].id}`);
+				log.info('Using the first available camera');
 			}
 
 			qrScanner = new QrScanner(
@@ -119,21 +116,8 @@
 			isStarting = false;
 			cameraFailed = true;
 
-			// Gather diagnostic info
 			const errorName = err instanceof Error ? err.name : 'Unknown';
-			const errorMessage = err instanceof Error ? err.message : String(err);
-			const userAgent = navigator.userAgent;
-
-			// Log detailed diagnostic info for debugging
-			log.error('Camera initialization failed:', {
-				errorName,
-				errorMessage,
-				errorStack: err instanceof Error ? err.stack : undefined,
-				userAgent,
-				isSecureContext: window.isSecureContext,
-				protocol: window.location.protocol,
-				hostname: window.location.hostname,
-			});
+			log.error('Camera initialization failed', err);
 
 			// Create a short error code for support reference (e.g., "NOTALLOW" from "NotAllowedError")
 			errorDebugCode =

@@ -2,6 +2,7 @@
  * Settings and configuration API endpoints
  */
 
+import { settingsLogger } from '#lib/utils/logger';
 import { requestBlobUrl, request } from './client';
 
 // =============================================================================
@@ -53,9 +54,9 @@ function loadDemoPreferences(): FieldPreferences {
 		if (stored) {
 			return JSON.parse(stored) as FieldPreferences;
 		}
-	} catch (e) {
+	} catch {
 		// Log parsing errors for debugging but don't break the app
-		console.warn('[Demo] Failed to load preferences from sessionStorage:', e);
+		settingsLogger.warn('[Demo] Failed to load preferences from sessionStorage.');
 	}
 	return getEmptyPreferences();
 }
@@ -64,9 +65,9 @@ function loadDemoPreferences(): FieldPreferences {
 function saveDemoPreferences(prefs: FieldPreferences): void {
 	try {
 		sessionStorage.setItem(DEMO_PREFS_KEY, JSON.stringify(prefs));
-	} catch (e) {
+	} catch {
 		// Log storage errors (e.g., quota exceeded) for debugging
-		console.warn('[Demo] Failed to save preferences to sessionStorage:', e);
+		settingsLogger.warn('[Demo] Failed to save preferences to sessionStorage.');
 	}
 }
 
@@ -74,9 +75,9 @@ function saveDemoPreferences(prefs: FieldPreferences): void {
 function clearDemoPreferences(): void {
 	try {
 		sessionStorage.removeItem(DEMO_PREFS_KEY);
-	} catch (e) {
+	} catch {
 		// Log removal errors for debugging
-		console.warn('[Demo] Failed to clear preferences from sessionStorage:', e);
+		settingsLogger.warn('[Demo] Failed to clear preferences from sessionStorage.');
 	}
 }
 
@@ -122,6 +123,7 @@ export interface ConfigResponse {
 	update_check_enabled: boolean;
 	image_quality: string;
 	log_level: string;
+	log_llm_content?: boolean;
 	capture_max_images: number;
 	capture_max_file_size_mb: number;
 	print_enabled: boolean;
@@ -136,17 +138,33 @@ export const getConfig = () => request<ConfigResponse>('/config');
 export interface LogsResponse {
 	logs: string;
 	filename: string | null;
-	total_lines: number;
+	total_lines: number | null;
+	file_id?: string;
 	truncated: boolean;
 }
 
-export const getLogs = (lines: number = 200, signal?: AbortSignal) =>
-	request<LogsResponse>(`/logs?lines=${lines}`, { signal });
+function logFiles(path: string) {
+	return {
+		preview: (lines: number, signal: AbortSignal) =>
+			request<LogsResponse>(`${path}?view=tail&lines=${lines}`, { signal }),
+		async download(file: LogsResponse, signal: AbortSignal) {
+			if (!file.filename) return;
+			const date = /_(\d{4}-\d{2}-\d{2})\.log$/.exec(file.filename)?.[1];
+			const params = new URLSearchParams();
+			if (date) params.set('date', date);
+			if (file.file_id) params.set('file_id', file.file_id);
+			await downloadLogFile(`${path}/download?${params}`, file.filename, signal);
+		},
+	};
+}
 
-export const downloadLogs = async (filename: string, signal?: AbortSignal) => {
-	const result = await requestBlobUrl('/logs/download', {
-		signal,
-	});
+export const { preview: getLogs, download: downloadLogs } = logFiles('/logs');
+export const { preview: getLLMDebugLogs, download: downloadLLMDebugLogs } =
+	logFiles('/logs/llm-debug');
+export const { preview: getMcpActivity, download: downloadMcpActivity } = logFiles('/logs/mcp');
+
+async function downloadLogFile(path: string, filename: string, signal?: AbortSignal) {
+	const result = await requestBlobUrl(path, { signal });
 	if (signal?.aborted) {
 		result.revoke();
 		signal.throwIfAborted();
@@ -162,33 +180,7 @@ export const downloadLogs = async (filename: string, signal?: AbortSignal) => {
 	// Cleanup
 	result.revoke();
 	document.body.removeChild(a);
-};
-
-export const getLLMDebugLogs = (lines: number = 200, signal?: AbortSignal) =>
-	request<LogsResponse>(`/logs/llm-debug?lines=${lines}`, {
-		signal,
-	});
-
-export const downloadLLMDebugLogs = async (filename: string, signal?: AbortSignal) => {
-	const result = await requestBlobUrl('/logs/llm-debug/download', {
-		signal,
-	});
-	if (signal?.aborted) {
-		result.revoke();
-		signal.throwIfAborted();
-	}
-
-	// Create a temporary link and trigger download
-	const a = document.createElement('a');
-	a.href = result.url;
-	a.download = filename;
-	document.body.appendChild(a);
-	a.click();
-
-	// Cleanup
-	result.revoke();
-	document.body.removeChild(a);
-};
+}
 
 // =============================================================================
 // FIELD PREFERENCES

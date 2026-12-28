@@ -14,6 +14,7 @@ from ..homebox.reads import limited_read, traffic
 from ..homebox.totals import observation
 from .dispatch import Query, QueryError
 from .parallel import gather_reads
+from .queries import _parent
 
 
 async def _read_detail(client: HomeboxGateway, key: str) -> dict[str, Any]:
@@ -116,7 +117,12 @@ class StatisticsParams(Query):
 
 class InventoryStatistics:
     async def execute(
-        self, client: HomeboxGateway, params: StatisticsParams, *, filters: dict[str, Any] | None = None
+        self,
+        client: HomeboxGateway,
+        params: StatisticsParams,
+        *,
+        filters: dict[str, Any] | None = None,
+        structural_parent_id: str | None = None,
     ) -> dict[str, Any]:
         from ..core.config import settings
 
@@ -136,7 +142,7 @@ class InventoryStatistics:
             results = []
             common_ids: set[str] | None = None
             for tag in selected or [None]:
-                rows = await self._read(client, params, tag, scope, cache, observed, filters)
+                rows = await self._read(client, params, tag, scope, cache, observed, filters, structural_parent_id)
                 if len(selected) > 1:
                     if common_ids is None:
                         common_ids = {row["id"] for row in rows}
@@ -186,6 +192,7 @@ class InventoryStatistics:
         cache: dict[str, dict[str, Any]],
         observed: dict[str, dict[str, Any]],
         filters: dict[str, Any] | None,
+        structural_parent_id: str | None,
     ) -> list[dict[str, Any]]:
         from ..core.config import settings
 
@@ -236,6 +243,8 @@ class InventoryStatistics:
                 if scope is not None and key not in scope.selected:
                     continue
                 if params.archive != "all" and bool(item.get("archived")) != (params.archive == "archived"):
+                    continue
+                if structural_parent_id and _parent(item) != structural_parent_id:
                     continue
                 batch.append(item)
             required = {"name", field}

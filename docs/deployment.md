@@ -253,7 +253,7 @@ mode, when disabled or without a Homebox key.
 
 | Exact path | Enable independently | Optional bearer secret | Inventory access |
 | --- | --- | --- | --- |
-| `/mcp/read-only` | `HBC_MCP_READ_ONLY_ENABLED` | `HBC_MCP_READ_ONLY_TOKEN` | 16 queries, plus downloads with file support |
+| `/mcp/read-only` | `HBC_MCP_READ_ONLY_ENABLED` | `HBC_MCP_READ_ONLY_TOKEN` | 17 queries, plus downloads with file support |
 | `/mcp/read-write` | `HBC_MCP_READ_WRITE_ENABLED` | `HBC_MCP_READ_WRITE_TOKEN` | All reader operations plus 10 creates and updates, uploads with file support and optional deletion |
 
 All switches default to false. **A blank token opens that profile to everyone who can
@@ -323,7 +323,7 @@ tool_timeout_sec = 330
 ```
 
 Compare discovery with the [MCP tool reference](mcp.md#tool-reference).
-Queries have 60 seconds, except statistics which have 300 seconds. Allow extra
+Statistics and deletion dependency previews have 300 seconds. Other queries have 60 seconds. Allow extra
 time in client and proxy timeouts. JSON requests are limited to 64 KiB. Inventory
 query results have a 192 KiB budget including both structured and text copies.
 
@@ -332,7 +332,7 @@ query results have a 192 KiB budget including both structured and text copies.
 | Signal | What happened | How to recover |
 | --- | --- | --- |
 | HTTP 429, `rate_limited` | Companion admits 120 requests per rolling minute per profile and source address, including discovery and unauthorized requests. | Wait for `Retry-After`. The JSON body also gives `retry_after_seconds`. |
-| Tool error `busy` | Two scans are already running on this profile. Statistics, batch reads, tree, custom field discovery and physical location searches count as scans. | Wait for `retry_after_seconds` and reduce parallel scans. Ordinary lookups have separate capacity. |
+| Tool error `busy` | Two scans are already running on this profile. Statistics, batch reads, tree, dependency previews, custom field discovery, structural searches and physical placement reads count as scans. | Wait for `retry_after_seconds` and reduce parallel scans. Ordinary lookups have separate capacity. |
 | Tool error `upstream_rate_limited` | Homebox throttled a request. Safe inventory reads share a cooldown and can retry once for delays up to five seconds. | Respect the reported delay. Never automatically issue a new write after a lost reply. |
 | `upstream_timeout` or `timeout` | Homebox timed out or the tool exhausted its budget. | Narrow the selection. Follow the write recovery steps below for changes. |
 
@@ -448,11 +448,77 @@ single server worker so conversations and approvals use the same state.
 
 ## Logs
 
-Authenticated users can view and download server and LLM debug logs from Settings.
-Access uses the configured Homebox key's identity in API-key mode or the logged-in
-Homebox user in username/password mode. Credentials are revalidated for access.
+Open **Settings → Logs & Debugging → View Logs**. Server files cover the whole
+installation, including other collections. Each preview and download revalidates
+the logged-in Homebox user or the configured Homebox key in API-key mode.
+Keep Settings private and review exports before sharing. Old logs can contain
+private text and credentials. Upgrading leaves historical content intact.
 
-New entries redact configured credentials and common credential fields before
-emission, and exception logs do not include diagnostic local variables. Historical
-log files are not rewritten. Logs can contain inventory prompts, responses and
-other sensitive details, so review exports before sharing them.
+| Server file | Contents | Rotate at | Keep for |
+| --- | --- | --- | --- |
+| `homebox_companion_YYYY-MM-DD.log` | Application events in plain text | 50 MB | 7 days |
+| `llm_debug_YYYY-MM-DD.log` | Chat and vision diagnostics in JSON lines | 10 MB | 3 days |
+| `mcp_YYYY-MM-DD.log` | External MCP activity in JSON lines | 10 MB | 7 days |
+
+Companion creates each file on the first event for that server-local date.
+Structured timestamps use UTC and the viewer shows local time. Files live in
+`logs/` under the working directory (`/app/logs` in Docker). The default
+Compose setup keeps these files in the container. Replacing it can remove them.
+Companion checks file modification times at startup and on rotation of that
+channel, so idle files can remain past the retention period. Size-rotated
+segments stay available on disk until cleanup.
+
+Settings previews up to 300 recent lines within 512 KiB. Expand a structured
+event to inspect its JSON. Use the request ID to match events to the application
+log. Incomplete or older entries that cannot be parsed stay hidden until you
+select **Show unreadable lines**. They may contain private text.
+Filters apply only to the preview. **Download** saves the entire displayed
+file including subsequent appends up to the start of the download. If rotation
+replaces that file, refresh to select the new one.
+
+The browser log buffer lives in memory. Reloading, signing out or changing
+collections clears it. The chat transcript and MCP write receipts have their own
+storage. Clearing a conversation leaves server diagnostics and receipts intact.
+
+### LLM diagnostics
+
+New LLM events record metadata such as interaction type, model, duration, counts,
+token usage when available and error type. These summaries remain enabled at
+every log level. Chat records always omit conversation text and tool arguments.
+
+To troubleshoot vision or JSON repair, temporarily set `HBC_LOG_LLM_CONTENT=true`
+**and** `HBC_LOG_LEVEL=DEBUG` or `TRACE`, then restart Companion. This allows
+short original vision prompts and responses in the dedicated LLM file.
+Generated repair prompts are omitted. Logged text can include inventory data
+and instructions. Companion omits image blocks and oversized content, masks
+known credentials, and keeps structured activity out of its console and
+application log. Disable the flag and restart after troubleshooting. Review
+any reverse proxy or external server access logs separately.
+
+### MCP activity
+
+Open **Settings → Logs & Debugging → View Logs → MCP Activity**. The panel
+shows recent activity in the latest file. Filter them by tool, endpoint,
+action or result. Expand an event for its JSON details. Refresh to fetch new
+events. Download saves the complete file for the displayed date, regardless of
+filters. The panel uses local time and the file stores UTC timestamps.
+
+`HBC_LOG_LEVEL` controls MCP event detail. At `WARNING` or higher, ordinary
+tool events are suppressed.
+
+| `HBC_LOG_LEVEL` | MCP detail |
+| --- | --- |
+| `INFO` (default) | Tool, endpoint, request and group IDs, result, duration, upstream counts, retries, rate limits, waits, batch counts and result size. Includes access failures and file transfer outcomes. |
+| `DEBUG` | Adds recognized argument names, page numbers, page size, continuation presence and batch size where supplied. |
+| `TRACE` | Adds collection binding time and cumulative time to Homebox response headers by route. Parallel timings can overlap. |
+
+`response_bytes` measures one JSON result before the MCP envelope. `received_bytes`
+measures upstream traffic. Activity omits raw arguments, inventory text, credentials,
+file contents and transfer tickets. A successful download tool call issues a ticket.
+Look for the separate download event to confirm the host used it.
+
+For writes, `replay` indicates whether the journal returned an existing result.
+The short `receipt_ref` matches the offline [receipt inspection output](#enabling-writes-and-recovering-a-lost-reply)
+without exposing the original write key. It cannot authorize retries or resolve
+a receipt. Keep the original UUID and follow the recovery procedure for uncertain
+outcomes. The SQLite journal has its own retention rules.

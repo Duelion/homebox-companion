@@ -174,11 +174,11 @@ class MemorySessionStore:
                     # Session expired, remove it
                     del self._sessions[session_key]
                     del self._last_access[session_key]
-                    logger.debug(f"Session {session_key[:8]}... expired, creating new")
+                    logger.debug("Session expired")
 
             if session_key not in self._sessions:
                 self._sessions[session_key] = ChatSession()
-                logger.debug(f"Created new session for key {session_key[:8]}...")
+                logger.debug("Session created")
 
             # Update last access time
             self._last_access[session_key] = now
@@ -199,7 +199,7 @@ class MemorySessionStore:
             if session_key in self._sessions:
                 del self._sessions[session_key]
                 self._last_access.pop(session_key, None)
-                logger.info(f"Deleted session for key {session_key[:8]}...")
+                logger.info("Session deleted")
                 return True
             return False
 

@@ -8,7 +8,7 @@ from loguru import logger
 
 from ...ai.llm import vision_completion
 from ...ai.response_models import get_single_item_response_model
-from .models import DetectedItem, get_single_item_adapter
+from .models import DetectedItem, get_single_item_adapter, validate_vision_output
 from .prompts import build_analysis_system_prompt
 
 if TYPE_CHECKING:
@@ -41,9 +41,8 @@ async def analyze_item_details_from_images(
         A validated DetectedItem with extracted fields.
     """
 
-    logger.info(f"Analyzing {len(image_data_uris)} images for item: {item_name}")
+    logger.info(f"Analyzing {len(image_data_uris)} images")
     logger.debug(f"Field preferences: {len(field_preferences) if field_preferences else 0}")
-    logger.debug(f"Output language: {output_language or 'English (default)'}")
 
     # Build system prompt using the consolidated builder
     system_prompt = build_analysis_system_prompt(
@@ -68,8 +67,8 @@ async def analyze_item_details_from_images(
 
     # Validate through Pydantic (same dynamic model as detector)
     adapter = get_single_item_adapter(custom_fields)
-    item = adapter.validate_python(parsed_content)
+    item = validate_vision_output(adapter, parsed_content)
 
-    logger.info(f"Analysis complete. Fields: {list(type(item).model_fields.keys())}")
+    logger.info("Analysis complete")
 
     return item

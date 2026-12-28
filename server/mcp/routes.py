@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hmac
+import time
 from contextlib import AsyncExitStack, asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
@@ -11,6 +12,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ..api.auth import RateLimiter
+from .activity import record
 
 READER = "/mcp/read-only"
 WRITER = "/mcp/read-write"
@@ -82,18 +84,14 @@ class MCPRoutes:
 
         denied = await profile.guard.validate_request(request)
         if denied is not None:
+            record(path, "transport", "denied", http_status=denied.status_code, warning=True)
             await denied(scope, receive, send)
             return
         try:
             self.limiters[path].check(request, limit=120)
         except HTTPException as exc:
             delay = int((exc.headers or {})["Retry-After"])
-            logger.warning(
-                "MCP {} request={} source=transport result=rate_limited retry_after_seconds={}",
-                path,
-                scope.get("state", {}).get("request_id"),
-                delay,
-            )
+            record(path, "transport", "rate_limited", http_status=429, retry_after_seconds=delay, warning=True)
             await JSONResponse(
                 {
                     "code": "rate_limited",
@@ -113,14 +111,29 @@ class MCPRoutes:
             if scheme.lower() != "bearer" or not hmac.compare_digest(
                 secret.encode(), token.get_secret_value().encode()
             ):
+                record(path, "transport", "unauthorized", http_status=401, warning=True)
                 await Response(status_code=401, headers={"WWW-Authenticate": "Bearer"})(scope, receive, send)
                 return
         if "x-group-id" in request.headers or "x-tenant" in request.headers or scope.get("query_string"):
+            record(path, "transport", "invalid_request", http_status=400)
             await Response(status_code=400)(scope, receive, send)
             return
         if transfer:
-            response = await profile.transfers.serve(request, profile.bind)
-            await response(scope, receive, send)
+            started = time.monotonic()
+            action = {"GET": "download", "PUT": "upload"}.get(request.method, "transport")
+            status = 0
+            try:
+                response = await profile.transfers.serve(request, profile.bind)
+                await response(scope, receive, send)
+                status = response.status_code
+            finally:
+                record(
+                    path,
+                    action,
+                    "ok" if 200 <= status < 300 else "transfer_failed",
+                    http_status=status or None,
+                    duration_ms=round(1000 * (time.monotonic() - started)),
+                )
             return
         # SDK callbacks receive the Starlette request for this ASGI scope.
         # Tickets only survive a successful delivery of the issuing response.

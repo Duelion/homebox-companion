@@ -768,3 +768,138 @@ async def test_streamed_bytes_counted_after_read_including_rejected_content():
         assert stats.received == 3 * len(b'["example"]') and stats.requests == {"fields": 1, "attachment": 2}
     finally:
         traffic.reset(token)
+
+
+ROOM = "00000000-0000-4000-8000-000000000001"
+BOX = "00000000-0000-4000-8000-000000000002"
+
+
+@pytest.mark.asyncio
+async def test_structural_filter_pages_and_counts_share_scope_and_keep_price_compatibility():
+    rows = [
+        {
+            "id": str(i),
+            "name": "Drill",
+            "parent": {"id": BOX if i else ROOM},
+            "quantity": 1.5,
+            "purchasePrice": 0,
+            "archived": i == 3,
+            "locationId": ROOM,
+            "tags": [{"id": "t"}],
+        }
+        for i in range(4)
+    ]
+    g = gateway(rows)
+    g.list_tags = AsyncMock(return_value=[{"id": "t", "name": "Tools", "parentId": "a"}, {"id": "a", "name": "All"}])
+    filters = {"structural_parent_id": BOX}
+    first = await run(g, "list_items", include_archived=True, select=["name"], page_size=2, **filters)
+    assert first["total"] == 3 and [r["id"] for r in first["rows"]] == ["1", "2"]
+    resume = {"include_archived": True, "select": ["name"], "page_size": 2, "continuation": first["continuation"]}
+    assert (await run(g, "list_items", **resume, **filters))["rows"] == [{"id": "3", "name": "Drill"}]
+    with pytest.raises(QueryError):
+        await run(g, "list_items", **resume, structural_parent_id=ROOM)
+    for archive, count in [("active", 2), ("archived", 1), ("all", 3)]:
+        legacy = await run(g, **filters, archive=archive, operation="count")
+        assert legacy["record_count"] == legacy["without_purchase_price"] == count
+        assert legacy["unpriced_items_truncated"] and not legacy["unpriced_items"]
+        compact = await run(g, **filters, archive=archive, compact=True, operation="count")
+        assert compact["record_count"] == count and compact["unit_count"] == 1.5 * count
+        assert not {"note", "unpriced_items", "without_purchase_price", "unpriced_items_truncated"} & compact.keys()
+        grouped = await run(g, **filters, archive=archive, compact=True, tag_names=["All", "Tools"])
+        assert grouped["union"]["record_count"] == grouped["shared_by_all_tags"]["record_count"] == count
+        assert [t["unit_count"] for t in grouped["tags"]] == [count * 1.5] * 2
+        assert (await run(g, **filters, archive=archive, metrics=["purchasePrice"]))["metrics"]["purchasePrice"][
+            "missing"
+        ] == count
+    g.get_item.assert_not_called()
+    for invalid in [
+        {"operation": "sum"},
+        {"list_limit": 1},
+        {"metrics": ["purchasePrice"]},
+        {"parent_ids": [ROOM]},
+        {"root_only": True},
+    ]:
+        with pytest.raises(ValidationError):
+            await run(g, **filters, compact=True, **invalid)
+
+
+def location_gateway(rows, effective):
+    g = gateway(rows)
+    target = {"id": ROOM, "name": "Room", "entityType": {"isLocation": True}}
+    g.get_item.return_value = target
+    g.delete_location = AsyncMock()
+
+    async def listing(*, page, page_size, include_archived, filters=None):
+        assert include_archived
+        if filters:
+            assert filters == {"parentIds": [ROOM]}
+        source = effective if filters else rows
+        # Model a server that caps pages below the requested size.
+        size = min(page_size, 100)
+        return {"items": source[(page - 1) * size : page * size], "total": len(source)}
+
+    g.list_items.side_effect = listing
+    return g
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("count", [99, 100, 101, 485])
+async def test_empty_location_deletes_with_complete_evidence_and_no_unrelated_detail_reads(count):
+    g = location_gateway([{"id": str(i), "parent": {"id": BOX}} for i in range(count)], [])
+    ctx = MagicMock(gateway=g)
+    result = await commands.delete(ctx, commands.LocationTarget(location_id=ROOM))
+    assert result.dependencies is not None
+    assert result.status == "completed" and not result.dependencies.check_dependents
+    assert all(r.count == 0 and not r.truncated for r in result.dependencies.relationships.values())
+    assert g.list_items.await_count == (count + 99) // 100 + 1
+    assert [call.args[0] for call in g.get_item.await_args_list] == [ROOM, ROOM]
+    g.delete_location.assert_awaited_once_with(ROOM)
+
+
+@pytest.mark.asyncio
+async def test_late_override_archived_child_stored_elsewhere_and_bounded_preview():
+    direct = [{"id": str(i), "parent": {"id": ROOM}} for i in range(101)]
+    remote = {"id": "remote", "parent": {"id": ROOM}, "locationId": BOX, "archived": True}
+    override = {"id": "override", "parent": {"id": BOX}, "archived": True}
+    g = location_gateway([*direct, remote, override], [*direct, override])
+    target = g.get_item.return_value
+    g.get_item.side_effect = lambda key: target if key == ROOM else {**override, "locationId": ROOM}
+    g.list_locations.return_value = [{"id": "shelf", "parentId": ROOM}]
+    preview = await run(g, "get_delete_dependencies", target_type="location", target_id=ROOM)
+    assert [call.args[0] for call in g.get_item.await_args_list] == [ROOM, "override", ROOM]
+    g.delete_location.assert_not_called()
+    edges = preview["dependencies"]["relationships"]
+    assert edges["children"]["count"] == 103 and edges["children"]["truncated"] and len(edges["children"]["ids"]) == 100
+    assert edges["overrides"] == {"count": 1, "truncated": False, "ids": ["override"]}
+    ctx = MagicMock(gateway=g)
+    outcome = await commands.delete(
+        ctx, commands.LocationTarget(location_id=ROOM, expected_revision=preview["revision"])
+    )
+    assert outcome.dependencies is not None
+    assert outcome.dependencies.model_dump() == preview["dependencies"]
+    assert outcome.status == "outcome_unknown" and "Do not repeat" in outcome.message
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["interrupted", "duplicate", "conflict", "missing", "changed", "unverified"])
+async def test_location_scan_failure_never_sends_delete(failure):
+    row = {"id": "other", "parent": {"id": BOX}}
+    g = location_gateway([row], [])
+    if failure == "interrupted":
+        g.list_items.side_effect = [{"items": [], "total": 0}, {"items": [row], "total": 2}, {"items": [], "total": 2}]
+    elif failure == "duplicate":
+        g = location_gateway([row, row], [])
+    elif failure == "conflict":
+        g = location_gateway([row], [{**row, "parent": {"id": ROOM}}])
+    elif failure == "missing":
+        g = location_gateway([], [row])
+    elif failure == "unverified":
+        g = location_gateway([row], [row])
+        g.get_item.side_effect = [g.get_item.return_value, row]
+    else:
+        g.get_item.side_effect = [g.get_item.return_value, {**g.get_item.return_value, "name": "Renamed"}]
+    ctx = MagicMock(gateway=g)
+    with pytest.raises(QueryError):
+        await commands.delete(ctx, commands.LocationTarget(location_id=ROOM))
+    ctx.begin.assert_not_called()
+    g.delete_location.assert_not_awaited()

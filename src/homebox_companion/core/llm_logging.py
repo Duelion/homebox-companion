@@ -2,14 +2,10 @@
 
 from __future__ import annotations
 
-import json
 import re
-from datetime import UTC, datetime
 from typing import Any
 
-from loguru import logger
-
-from .logging import get_log_level_value
+from . import logging
 
 
 def _without_images(value: Any) -> Any:
@@ -25,120 +21,71 @@ def _without_images(value: Any) -> Any:
     return value
 
 
-def _build_log_entry(
-    messages: list[dict[str, Any]],
-    tools: list[dict[str, Any]] | None,
-    response_content: str,
-    response_tool_calls: list[dict[str, Any]] | None,
+def _usage(usage: Any) -> dict[str, int]:
+    counts = {}
+    for name in ("prompt_tokens", "completion_tokens", "total_tokens"):
+        count = usage.get(name) if isinstance(usage, dict) else getattr(usage, name, None)
+        if type(count) is int:
+            counts[name] = count
+    return counts
+
+
+def log_chat(
+    *,
+    message_count: int,
+    tool_count: int,
+    content_length: int,
+    tool_call_count: int,
     latency_ms: int,
     model: str,
-) -> dict[str, Any]:
-    """Build a log entry with detail level based on configured log level.
-
-    Detail levels:
-    - TRACE: Full detail (all messages, complete tool schemas, full response)
-    - DEBUG: Moderate detail (all messages, tool names only, full response)
-    - INFO+: Minimal (timestamp, model, latency, counts/summaries)
-
-    Args:
-        messages: The messages sent to the LLM.
-        tools: The tool definitions sent to the LLM.
-        response_content: The response content from the LLM.
-        response_tool_calls: The tool calls from the response.
-        latency_ms: Time taken for the request in milliseconds.
-        model: The model identifier used for this request.
-
-    Returns:
-        Dict containing the log entry with appropriate detail level.
-    """
-    level_value = get_log_level_value()
-    timestamp = datetime.now(UTC).isoformat()
-
-    # Base entry (always included)
-    entry: dict[str, Any] = {
-        "timestamp": timestamp,
-        "latency_ms": latency_ms,
-        "model": model,
-    }
-
-    if level_value <= logger.level("TRACE").no:
-        # TRACE: Full detail
-        entry["request"] = {
-            "messages": _without_images(messages),
-            "tools": tools,
-        }
-        entry["response"] = {
-            "content": response_content,
-            "tool_calls": response_tool_calls,
-        }
-    elif level_value <= logger.level("DEBUG").no:
-        # DEBUG: Moderate detail - tool names only, no full schemas
-        entry["request"] = {
-            "messages": _without_images(messages),
-            "tool_names": [t["function"]["name"] for t in tools] if tools else None,
-        }
-        entry["response"] = {
-            "content": response_content,
-            "tool_calls": response_tool_calls,
-        }
-    else:
-        # INFO+: Minimal - just summaries
-        entry["request"] = {
-            "message_count": len(messages),
-            "tool_count": len(tools) if tools else 0,
-            "tool_names": [t["function"]["name"] for t in tools] if tools else None,
-        }
-        entry["response"] = {
-            "content_length": len(response_content),
-            "tool_call_count": len(response_tool_calls) if response_tool_calls else 0,
-            "tool_calls_summary": ([tc.get("name") for tc in response_tool_calls] if response_tool_calls else None),
-        }
-
-    return entry
+    usage: Any = None,
+    error_type: str | None = None,
+) -> None:
+    """No prompt, response, schema or arguments cross this boundary."""
+    logging.emit_event(
+        "llm",
+        "chat",
+        {
+            "interaction": "chat",
+            "model": model,
+            "latency_ms": latency_ms,
+            "request": {"message_count": message_count, "tool_count": tool_count},
+            "response": {"content_length": content_length, "tool_call_count": tool_call_count},
+            **_usage(usage),
+            **({"error_type": error_type} if error_type else {}),
+        },
+        warning=bool(error_type),
+    )
 
 
 def log_interaction(
     messages: list[dict[str, Any]],
-    tools: list[dict[str, Any]] | None,
     response_content: str,
-    response_tool_calls: list[dict[str, Any]] | None,
     latency_ms: int,
     model: str,
     *,
-    interaction: str | None = None,
+    interaction: str,
     error_type: str | None = None,
+    usage: Any = None,
 ) -> None:
-    """Log chat or vision interactions to the existing dedicated JSONL sink.
-
-    Image payloads are omitted before emission. Credential redaction remains
-    the responsibility of the central logging patcher.
-
-    The detail level varies based on the configured log level:
-    - TRACE: Full messages, full tool schemas, full response
-    - DEBUG: Full messages, tool names only, full response
-    - INFO+: Counts and summaries only
-
-    Args:
-        messages: The exact messages sent to the LLM.
-        tools: The tool definitions sent to the LLM.
-        response_content: The accumulated response content.
-        response_tool_calls: The parsed tool calls from the response.
-        latency_ms: Time taken for the request in milliseconds.
-        model: The model identifier used for this request.
-        interaction: Optional operation identifier, such as vision_repair.
-        error_type: Exception class name only; never a provider exception message.
-    """
-    try:
-        entry = _build_log_entry(messages, tools, response_content, response_tool_calls, latency_ms, model)
-
-        if interaction is not None:
-            entry["interaction"] = interaction
-        if error_type is not None:
-            entry["error_type"] = error_type
-
-        # Log with llm_debug=True so it's captured by the dedicated handler
-        logger.bind(llm_debug=True).info(json.dumps(_without_images(entry)))
-        logger.trace("[LLM_LOG] Logged interaction")
-
-    except Exception as e:
-        logger.warning("[LLM_LOG] Failed to log interaction ({})", type(e).__name__)
+    """Vision content requires a separate opt-in, even at TRACE."""
+    entry: dict[str, Any] = {
+        "interaction": interaction,
+        "model": model,
+        "latency_ms": latency_ms,
+        "request": {"message_count": len(messages)},
+        "response": {"content_length": len(response_content)},
+        **_usage(usage),
+    }
+    if error_type:
+        entry["error_type"] = error_type
+    if logging.vision_content_enabled and interaction in {"vision_completion", "vision_repair"}:
+        # A repair prompt splices the ends of malformed JSON. Its tail can contain
+        # image bytes without a data URL prefix. Keep only the original request.
+        clean = _without_images(messages[:-2] if interaction == "vision_repair" else messages)
+        if len(str(clean)) + len(response_content) <= 12000:
+            entry["request"]["messages"] = clean
+            entry["response"]["content"] = _without_images(response_content)
+        else:
+            entry["content_omitted"] = "size"
+    logging.emit_event("llm", interaction, entry, warning=bool(error_type))

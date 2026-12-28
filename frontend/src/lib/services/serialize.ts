@@ -9,6 +9,7 @@
  * - Object URLs (blob:...) are session-scoped and become invalid after page reload
  * - Base64 data URLs preserve image bytes across reloads
  */
+import { workflowLogger } from '#lib/utils/logger';
 import { createUuidV4 } from '#lib/utils/uuid';
 
 import type {
@@ -182,9 +183,8 @@ export async function dataUrlToFile(
 
 	// Log warning if we had to fall back to default MIME type
 	if (!mimeType && !mimeMatch?.[1]) {
-		console.warn(
-			'[serialize] Could not extract MIME type from data URL, falling back to image/jpeg',
-			{ filename, dataUrlPrefix: dataUrl.substring(0, 50) }
+		workflowLogger.warn(
+			'[serialize] Could not extract MIME type from data URL, falling back to image/jpeg'
 		);
 	}
 
@@ -366,9 +366,8 @@ export async function deserializeReviewItem(stored: StoredReviewItem): Promise<R
 		);
 	} else if (stored.compressedDataUrl && !stored.originalFilename) {
 		// Log warning when we have image data but no filename to reconstruct with
-		console.warn(
-			'[serialize] Cannot reconstruct originalFile: compressedDataUrl exists but originalFilename is missing',
-			{ name: stored.name }
+		workflowLogger.warn(
+			'[serialize] Cannot reconstruct originalFile: compressedDataUrl exists but originalFilename is missing'
 		);
 	}
 

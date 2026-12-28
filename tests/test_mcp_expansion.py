@@ -20,6 +20,7 @@ from homebox_companion.tooling.catalog import Exposure, catalog
 MCP = catalog(REGISTRATIONS, audience=Exposure.MCP_ONLY, writes=True, delete=True)
 NEW = {
     "get_items",
+    "get_delete_dependencies",
     "get_tag",
     "list_entity_types",
     "list_custom_fields",
@@ -37,7 +38,7 @@ NEW = {
 
 
 def test_exposure_and_disjoint_contracts():
-    assert len(MCP) == 33
+    assert len(MCP) == 34
     assert set(MCP) - set(CHAT) == NEW | {"upload_attachment", "get_attachment", "delete_attachment"}
     assert set(CHAT) - set(MCP) == {"get_statistics", "ensure_asset_ids"}
     for name in set(MCP) & set(CHAT):
@@ -62,7 +63,7 @@ def test_exposure_and_disjoint_contracts():
 async def test_hidden_operations_unreachable_before_binding():
     reader = catalog(REGISTRATIONS, audience=Exposure.MCP_ONLY)
     writer = catalog(REGISTRATIONS, audience=Exposure.MCP_ONLY, writes=True)
-    assert len(reader) == 17 and len(writer) == 28
+    assert len(reader) == 18 and len(writer) == 29
     assert MCP["delete_maintenance_entry"].permission is Permission.DESTRUCTIVE
     for name in NEW:
         bind = AsyncMock()
@@ -147,6 +148,7 @@ async def test_filters_validate_before_query_and_preserve_wire_semantics():
             {"tag_ids": ["bad"]},
             {"entity_type_ids": ["invalid"]},
             {"parent_ids": ["bad"]},
+            {"structural_parent_id": "bad"},
             {"tag_match": "all"},
             {"fields": [{"name": "a=b", "value": "y"}]},
         ]:
@@ -278,3 +280,63 @@ async def test_maintenance_cost_is_for_all_matching_entries_and_dates_are_inclus
     assert (await m.entries(g, m.Entries(status="completed"))).total == 4
     with pytest.raises(ValidationError):
         m.Entries(start_date="2024-02-30")
+
+
+@pytest.mark.asyncio
+async def test_uncertain_delete_replays_safe_evidence_after_restart(tmp_path):
+    g = MagicMock()
+    g.base_url = "http://test"
+    g.access.identity_scope, g.access.group_id = "user", "group"
+    g.get_tag = AsyncMock(return_value={"id": "t", "name": "Private name"})
+    g.list_tags = AsyncMock(return_value=[{"id": "t"}, {"id": "c", "parentId": "t"}])
+    g.list_items = AsyncMock(
+        side_effect=[
+            {"items": [{"id": str(i)} for i in range(100)], "total": 101},
+            {"items": [{"id": "last"}], "total": 101},
+        ]
+    )
+    g.delete_tag = AsyncMock(side_effect=TimeoutError("private upstream failure"))
+    key = uuid4()
+
+    async def dispatch():
+        store = Receipts(tmp_path / "db")
+        try:
+            return await dispatch_write(MCP, "delete_tag", {"tag_id": "t"}, g, store, key, "external-writer")
+        finally:
+            store.close()
+
+    first = await dispatch()
+    assert first.status == "outcome_unknown" and str(key) not in first.model_dump_json()
+    assert first.reason == "mutation_unconfirmed" and "Do not repeat" in first.message
+    assert "private" not in first.model_dump_json().lower()
+    assert first.dependencies is not None
+    assert first.dependencies.relationships["child_tags"].ids == ["c"]
+    assignments = first.dependencies.relationships["assignments"]
+    assert assignments.count == 101 and len(assignments.ids) == 100 and assignments.truncated
+    assert first == await dispatch()
+    assert g.list_items.await_count == 2
+    g.delete_tag.assert_awaited_once_with("t")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("saved", [{}, {"tags": []}, {"tags": [{"id": "actual"}]}])
+async def test_create_receipt_never_echoes_unconfirmed_tags(tmp_path, saved):
+    g = MagicMock()
+    g.base_url = "http://test"
+    g.access.identity_scope, g.access.group_id = "user", "group"
+    g.get_item = AsyncMock(return_value={"id": "room", "entityType": {"isLocation": True}})
+    g.list_tags = AsyncMock(return_value=[{"id": "requested"}])
+    g.create_item = AsyncMock(return_value={"id": "tool", **saved})
+    store = Receipts(tmp_path / "db")
+    try:
+        key = uuid4()
+        args = {"name": "Private", "location_id": "room", "tag_ids": ["requested"]}
+        for _ in range(2):
+            result = await dispatch_write(MCP, "create_item", args, g, store, key, "external-writer")
+            assert result.status == "completed" and result.id == "tool"
+            assert result.verified_fields == (["tag_ids"] if "tags" in saved else [])
+            assert result.tag_ids == ([t["id"] for t in saved["tags"]] if "tags" in saved else None)
+            assert "requested" not in result.model_dump_json()
+        g.create_item.assert_awaited_once()
+    finally:
+        store.close()

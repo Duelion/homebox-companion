@@ -22,7 +22,8 @@ from typing import Any
 from loguru import logger
 from pydantic import ValidationError
 
-from homebox_companion.core.llm_logging import log_interaction
+from homebox_companion.core.llm_logging import log_chat
+from homebox_companion.core.logging import diagnostic_guard
 
 from ..core.config import Settings, settings
 from ..inventory.dispatch import QueryError
@@ -138,7 +139,7 @@ class ToolCallAccumulator:
                 if tc_data["id"]:
                     # Has ID but no name - LLM expects a response
                     incomplete.append((tc_data["id"], "Tool call incomplete: missing tool name"))
-                    logger.warning(f"[CHAT] Incomplete tool call (has id, missing name): id={tc_data['id']}")
+                    logger.warning("[CHAT] Missing tool name")
                 else:
                     # No ID and no name - can't respond, just log
                     logger.warning(
@@ -148,7 +149,7 @@ class ToolCallAccumulator:
 
             if not tc_data["id"]:
                 # Has name but no ID - unusual, log and skip
-                logger.warning(f"[CHAT] Skipping tool call with name but no id: name={tc_data['name']}")
+                logger.warning("[CHAT] Missing tool call ID")
                 continue
 
             # Parse arguments JSON into dict
@@ -157,13 +158,10 @@ class ToolCallAccumulator:
             except json.JSONDecodeError as e:
                 # Has ID but invalid arguments - send error response
                 incomplete.append((tc_data["id"], f"Failed to parse arguments: {e}"))
-                logger.warning(f"[CHAT] Failed to parse tool arguments for {tc_data['name']}: {e}")
+                logger.warning("[CHAT] Failed to parse tool arguments")
                 continue
 
             tool_calls.append(ToolCall(id=tc_data["id"], name=tc_data["name"], arguments=args))
-
-        for tc in tool_calls:
-            logger.trace(f"[CHAT] Tool call: {tc.name}")
 
         # Deduplicate tool calls (LLM sometimes generates duplicates)
         tool_calls = self._deduplicate_tool_calls(tool_calls)
@@ -202,7 +200,7 @@ class ToolCallAccumulator:
                 duplicates.append((tc.name, tc.arguments))
 
         if duplicates:
-            logger.warning(f"[CHAT] Removed {len(duplicates)} duplicate tool call(s): {[d[0] for d in duplicates]}")
+            logger.warning(f"[CHAT] Removed {len(duplicates)} duplicate tool calls")
 
         return unique_calls
 
@@ -408,6 +406,16 @@ class ChatOrchestrator:
                     )
 
         except Exception as e:
+            with diagnostic_guard():
+                log_chat(
+                    message_count=len(messages),
+                    tool_count=len(tools or []),
+                    content_length=0,
+                    tool_call_count=0,
+                    model=LLMClient.get_resolved_model(),
+                    latency_ms=int((time.perf_counter() - start_time) * 1000),
+                    error_type=type(e).__name__,
+                )
             logger.error("[CHAT] LLM streaming failed ({})", type(e).__name__)
             yield self._emitter.error("The LLM provider stream failed. Please try again.")
             return
@@ -425,15 +433,16 @@ class ChatOrchestrator:
         # Build tool calls from accumulator
         tool_calls, incomplete_calls = accumulator.build()
 
-        # Inventory text and change arguments must stay out of persisted LLM diagnostics.
-        log_interaction(
-            messages=[{"role": m["role"], "content": "[private chat]"} for m in messages],
-            tools=tools,
-            response_content="[private chat]",
-            response_tool_calls=[{"name": tc.name, "arguments": {}} for tc in tool_calls] or None,
-            latency_ms=int(elapsed_ms),
-            model=LLMClient.get_resolved_model(),
-        )
+        with diagnostic_guard():
+            log_chat(
+                message_count=len(messages),
+                tool_count=len(tools or []),
+                content_length=len(full_content),
+                tool_call_count=len(tool_calls),
+                latency_ms=int(elapsed_ms),
+                model=LLMClient.get_resolved_model(),
+                usage=usage_info,
+            )
 
         # Add error responses for incomplete tool calls so LLM doesn't hang
         # waiting for responses it will never receive
@@ -575,7 +584,7 @@ class ChatOrchestrator:
 
         # Invalid writes go back to the model so it can correct the call
         for tc, error in invalid_writes:
-            logger.warning(f"Rejected {tc.name} before approval")
+            logger.warning("Rejected tool call before approval")
             self._record_tool_result(
                 tc.id,
                 json.dumps(
@@ -636,7 +645,7 @@ class ChatOrchestrator:
                 async with asyncio.timeout(deadline):
                     result = await self._executor.execute(tc.name, tc.arguments)
             except TimeoutError:
-                logger.warning(f"[CHAT] Tool '{tc.name}' timed out after {deadline}s")
+                logger.warning(f"[CHAT] Tool timed out after {deadline}s")
                 result = ToolResult(success=False, error=f"Tool execution timed out after {deadline:g} seconds")
             except Exception:
                 result = ToolResult(success=False, error="Tool execution failed. Check current access and IDs.")

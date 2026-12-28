@@ -216,3 +216,34 @@ def test_matching_digest_does_not_make_truncated_jpeg_valid():
     )
     with pytest.raises(QueryError):
         verify(params, data)
+
+
+@pytest.mark.asyncio
+async def test_download_detects_jpeg_despite_incorrect_stored_type_and_absent_size():
+    from io import BytesIO
+
+    from PIL import Image
+
+    from homebox_companion.inventory import files, queries
+    from homebox_companion.inventory.commands import AttachmentTarget
+
+    buf = BytesIO()
+    Image.new("RGB", (8, 8), "green").save(buf, format="JPEG")
+    g = MagicMock()
+    g.base_url = "http://test"
+    g.access.group_id = "group"
+    g.access.identity_scope = "owner"
+    g.get_item = AsyncMock(
+        return_value={
+            "id": "i",
+            "entityType": {"isLocation": False},
+            "attachments": [{"id": "photo", "type": "photo", "mimeType": "text/plain; charset=utf-8"}],
+        }
+    )
+    g.download_attachment = AsyncMock(return_value=buf.getvalue())
+    listed = await queries.attachments(g, queries.Attachments(item_id="i"), extended=True)
+    assert listed.rows[0]["mime_type"] == "text/plain; charset=utf-8" and listed.rows[0]["size"] is None
+    g.download_attachment.assert_not_called()
+    result = await files.download(g, AttachmentTarget(item_id="i", attachment_id="photo"))
+    assert result.model_dump() == {"attachment_id": "photo", "mime_type": "image/jpeg", "size": len(buf.getvalue())}
+    assert result.content == buf.getvalue()

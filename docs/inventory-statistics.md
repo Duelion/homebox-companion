@@ -2,6 +2,12 @@
 
 In chat, ask “How many drills are in the workshop, how many units do I own, and which are missing serial numbers?” External clients can use [`get_inventory_statistics`](mcp.md#find-unphotographed-items-and-their-value) directly.
 
+## Count records and units
+
+For external MCP, use `{"compact":true,"archive":"all"}` to count records and units without computing price coverage or returning examples. Omit `operation` or set it to `count`. Combine with `tag_names` for per-tag results, a deduplicated `union` and `shared_by_all_tags`. Use [structural and physical filters](mcp.md#check-what-a-container-holds) to distinguish membership from storage.
+
+The existing `operation="count"` response retains its field coverage. `unpriced_items_truncated` means some examples were omitted, including when none were requested. Counts still cover every matching record.
+
 ## What the totals mean
 
 | Result | Meaning |

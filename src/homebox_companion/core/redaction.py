@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 from threading import RLock
+from typing import Any
 
 from pydantic import SecretStr
 
@@ -17,7 +18,8 @@ _lock = RLock()
 _REDACTED = "[REDACTED]"
 _CREDENTIAL_FIELD = re.compile(
     r"""(?i)((?:["']?(?:api[_ -]?key|access[_ -]?token|refresh[_ -]?token|password|authorization|"""
-    r"""client[_ -]?secret|secret|token|cookie|set-cookie|x-companion-log-token)["']?)\s*(?::|=|provided:)\s*)"""
+    r"""client[_ -]?secret|secret|token|cookie|set-cookie|x-hbc-transfer|"""
+    r"""idempotency[_-]key|x-companion-log-token)["']?)\s*(?::|=|provided:)\s*)"""
     r"""("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;}"']+)"""
 )
 _BEARER = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+")
@@ -48,6 +50,7 @@ def _redact_text(text: str) -> str:
 
     # Handle complete auth schemes before field masking could remove "Bearer".
     # Mask labels before configured short values can alter a credential label.
+    text = re.sub(r"data:image/[^;\s]+;base64,[A-Za-z0-9+/=_-]+", "[image omitted]", text, flags=re.I)
     text = _BEARER.sub("Bearer [REDACTED]", text)
     text = _CREDENTIAL_FIELD.sub(replace_field, text)
     text = _KEY.sub(_REDACTED, text)
@@ -81,6 +84,19 @@ def _redact_text(text: str) -> str:
     return text
 
 
+def redact_value(value: Any) -> Any:
+    if isinstance(value, str):
+        return _redact_text(value)
+    if isinstance(value, list):
+        return [redact_value(item) for item in value]
+    if isinstance(value, dict):
+        return {
+            key: (_REDACTED if _CREDENTIAL_FIELD.search(f"{key}=value") else redact_value(item))
+            for key, item in value.items()
+        }
+    return value
+
+
 def redact_sensitive(text: str) -> str:
     """Mask credentials while preserving the structure of JSON log entries."""
     if text.lstrip().startswith(("{", "[")):
@@ -89,18 +105,5 @@ def redact_sensitive(text: str) -> str:
         except ValueError, RecursionError:
             pass
         else:
-
-            def redact_value(value: object) -> object:
-                if isinstance(value, str):
-                    return _redact_text(value)
-                if isinstance(value, list):
-                    return [redact_value(item) for item in value]
-                if isinstance(value, dict):
-                    return {
-                        key: (_REDACTED if _CREDENTIAL_FIELD.search(f"{key}=value") else redact_value(item))
-                        for key, item in value.items()
-                    }
-                return value
-
             return json.dumps(redact_value(parsed), ensure_ascii=False) + ("\n" if text.endswith("\n") else "")
     return _redact_text(text)

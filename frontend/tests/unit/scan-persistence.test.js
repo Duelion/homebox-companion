@@ -15,12 +15,17 @@ function load(filename, imports = {}, globals = {}) {
 	const exports = {};
 	runInNewContext(outputText, {
 		exports,
-		require: (name) => (name === '#lib/utils/uuid' ? uuid : imports[name]),
+		require: (name) => {
+			if (name === '#lib/utils/uuid') return uuid;
+			if (name === '#lib/utils/logger') return browserLogger;
+			return imports[name];
+		},
 		crypto: globalThis.crypto,
 		...globals,
 	});
 	return exports;
 }
+const browserLogger = load('../utils/logger.ts');
 const uuid = load('../utils/uuid.ts');
 const serialize = load('serialize.ts', { '#lib/utils/uuid': uuid });
 function draft(name = 'Original') {

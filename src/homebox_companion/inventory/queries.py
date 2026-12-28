@@ -300,8 +300,10 @@ async def item_page(
         summary = view.model_dump(mode="json", by_alias=True)
         summary["tags"] = [_ref(t, "tag") for t in summary["tags"]]
         target = row.get("locationId") or (params.location_id if direct else None)
-        if placements:
-            target = placements.get(row["id"])
+        if placements is not None:
+            target = placements[row["id"]]
+            if select and "physicalLocationId" in select:
+                summary["physicalLocationId"] = target
         if not direct:
             price = row.get("purchasePrice")
             kind = row.get("entityType")

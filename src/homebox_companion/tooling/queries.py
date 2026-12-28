@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict
 
 from ..homebox.client import HomeboxGateway
 from ..inventory import batch as b
+from ..inventory import commands as c
 from ..inventory import explore as e
 from ..inventory import queries as q
 from ..inventory.analytics import analyze
@@ -87,7 +88,8 @@ async def get_statistics(gateway: HomeboxGateway, params: Query) -> Dashboard:
 async def search(gateway: HomeboxGateway, params: e.Search) -> q.Page:
     """Find items using text, photo, tag IDs, item types and exact custom field filters. Location includes
     nested items and defaults to all sublocations. Use select for compact summaries including createdAt
-    and updatedAt. A null summary location may be inherited. Use get_inventory_tree for physical placement
+    and updatedAt. A null location does not mean unlocated. Select physicalLocationId to resolve it.
+    Use structural_parent_id for direct children regardless of override
     and get_inventory_statistics for exact totals. Repeat all filters and select on continuation."""
     return await e.search(gateway, params)
 
@@ -102,20 +104,25 @@ async def location_search(gateway: HomeboxGateway, params: e.LocationSearch) -> 
 @get_item.external
 async def detail(gateway: HomeboxGateway, params: q.Item) -> e.Detail:
     """Read one item by item_id or asset_id, including revision, typed field IDs, warranty, purchase and sale
-    details."""
+    details. Path follows structural parents. A related tag rename can invalidate the revision."""
     return await e.detail(gateway, params)
 
 
 @get_inventory_statistics.external
 async def totals(gateway: HomeboxGateway, params: e.Totals) -> StatisticsResult:
-    """Exact aggregates. Default purchase-price completeness includes up to 50 examples. Use count for totals.
+    """Exact aggregates. Default purchase-price completeness includes up to 50 examples.
+    Use compact=true for record and unit counts. Evidence truncation never truncates totals.
     Use metrics for combined presence counts, group_by for calendar counts, inclusive YYYY-MM-DD bounds.
     Date and metrics queries omit examples. Detail metrics can scan every match. tag_names returns a union.
     Prices default to per unit. Zero prices are unpriced."""
     filters = await params.predicates(gateway)
     if params.analytical():
         return StatisticsResult.model_validate(await analyze(gateway, params, filters))
-    return StatisticsResult.model_validate(await InventoryStatistics().execute(gateway, params, filters=filters))
+    return StatisticsResult.model_validate(
+        await InventoryStatistics().execute(
+            gateway, params, filters=filters, structural_parent_id=params.structural_parent_id
+        )
+    )
 
 
 @inventory_tool(permission=Permission.READ, exposure=Exposure.MCP_ONLY)
@@ -158,16 +165,26 @@ async def get_inventory_tree(gateway: HomeboxGateway, params: q.Paged) -> q.Page
 
 @list_attachments.external
 async def metadata(gateway: HomeboxGateway, params: q.Attachments) -> q.Page:
-    """List attachment IDs, names, types and primary status. File content and external URLs are excluded."""
+    """List IDs, names and primary status. mime_type is stored metadata and size may be absent.
+    get_attachment reports detected type and size on download. Uploads require upload_attachment."""
     return await q.attachments(gateway, params, extended=True)
 
 
 @inventory_tool(permission=Permission.READ, exposure=Exposure.MCP_ONLY, scan=True)
 async def get_items(gateway: HomeboxGateway, params: b.Batch) -> b.BatchPage:
     """Read up to 50 explicit item IDs in input order. Use list_items for summary fields.
-    Select detail values or request presence flags. Paths cost another read per item. Inspect each status,
+    Read selected values under rows[].item (e.g. rows[0].item.manufacturer) or request presence flags.
+    Paths cost another read per item. Inspect each status,
     unavailable_fields and continuation. Repeat identical arguments to resume."""
     return await b.batch(gateway, params)
+
+
+@inventory_tool(permission=Permission.READ, exposure=Exposure.MCP_ONLY, scan=True, timeout=300)
+async def get_delete_dependencies(gateway: HomeboxGateway, params: c.DependencyQuery) -> c.DependencyPreview:
+    """Preview deletion effects including archived items. Counts are complete, IDs capped at 100 per relationship.
+    Tag assignments include descendant matches. Pass revision as expected_revision. No lock is held after preview.
+    Deletion repeats the checks and may require operator verification."""
+    return await c.preview(gateway, params)
 
 
 QUERIES = (
@@ -185,4 +202,5 @@ QUERIES = (
     list_custom_field_values,
     get_inventory_tree,
     get_items,
+    get_delete_dependencies,
 )

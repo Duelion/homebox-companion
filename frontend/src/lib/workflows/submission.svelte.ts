@@ -70,7 +70,7 @@ export class SubmissionService {
 	private async dataUrlToFile(dataUrl: string, filename: string): Promise<File> {
 		// Validate data URL format
 		if (!dataUrl || !dataUrl.startsWith('data:')) {
-			log.warn(`Invalid data URL for ${filename}: missing or malformed`);
+			log.warn('Invalid data URL');
 			throw new Error(`Invalid data URL for ${filename}`);
 		}
 
@@ -79,13 +79,13 @@ export class SubmissionService {
 
 		// Validate blob has content
 		if (blob.size === 0) {
-			log.warn(`Empty blob created from data URL for ${filename}`);
+			log.warn('Empty image');
 			throw new Error(`Empty image data for ${filename}`);
 		} else if (blob.size < 1000) {
-			log.warn(`Suspiciously small blob for ${filename}: ${blob.size} bytes`);
+			log.warn(`Small image (${blob.size} bytes)`);
 		}
 
-		log.debug(`Converted data URL to file: ${filename}, size: ${blob.size} bytes`);
+		log.debug(`Converted data URL (${blob.size} bytes)`);
 		return new File([blob], filename, { type: blob.type || 'image/jpeg' });
 	}
 
@@ -116,7 +116,7 @@ export class SubmissionService {
 				if (error instanceof Error && error.name === 'AbortError') {
 					throw error;
 				}
-				log.error(`Failed to upload thumbnail for ${confirmedItem.name}`, error);
+				log.error(`Failed to upload thumbnail`, error);
 				primaryFailed = true;
 			}
 		} else if (confirmedItem.compressedDataUrl) {
@@ -134,7 +134,7 @@ export class SubmissionService {
 				if (error instanceof Error && error.name === 'AbortError') {
 					throw error;
 				}
-				log.error(`Failed to upload compressed image for ${confirmedItem.name}`, error);
+				log.error(`Failed to upload compressed image`, error);
 				primaryFailed = true;
 			}
 		} else if (confirmedItem.originalFile) {
@@ -151,7 +151,7 @@ export class SubmissionService {
 				if (error instanceof Error && error.name === 'AbortError') {
 					throw error;
 				}
-				log.error(`Failed to upload image for ${confirmedItem.name}`, error);
+				log.error(`Failed to upload image`, error);
 				primaryFailed = true;
 			}
 		}
@@ -198,7 +198,7 @@ export class SubmissionService {
 				if (error instanceof Error && error.name === 'AbortError') {
 					throw error;
 				}
-				log.error(`Failed to upload additional image for ${confirmedItem.name}`, error);
+				log.error(`Failed to upload additional image`, error);
 				additionalFailed = true;
 			}
 		}
@@ -248,7 +248,7 @@ export class SubmissionService {
 				// For single-item submission, if there's an error, the item failed
 				if (response.created.length === 0) {
 					const errorMsg = response.errors[0];
-					log.error(`Backend error creating item ${confirmedItem.name}: ${errorMsg}`);
+					log.error('Backend error creating item');
 					this.itemStatuses = { ...this.itemStatuses, [index]: 'failed' };
 					return { status: 'failed', error: errorMsg };
 				}
@@ -270,9 +270,7 @@ export class SubmissionService {
 
 					// If primary image failed, delete the created item and mark as failed
 					if (uploadResult.primaryFailed) {
-						log.warn(
-							`Primary image upload failed for ${confirmedItem.name}, deleting item ${createdItem.id}`
-						);
+						log.warn(`Primary image upload failed, deleting item ${createdItem.id}`);
 						try {
 							await itemsApi.delete(createdItem.id, signal);
 							log.info(`Deleted item ${createdItem.id} after image upload failure`);
@@ -298,9 +296,7 @@ export class SubmissionService {
 
 					// Primary succeeded - check for additional image failures
 					if (uploadResult.additionalFailed) {
-						log.warn(
-							`Additional images failed to upload for ${confirmedItem.name} (item created successfully)`
-						);
+						log.warn(`Additional images failed to upload (item created successfully)`);
 						this.itemStatuses = { ...this.itemStatuses, [index]: 'partial_success' };
 						return {
 							status: 'partial_success',
@@ -314,14 +310,11 @@ export class SubmissionService {
 					if (confirmedItem.asset_id) {
 						try {
 							await itemsApi.update(createdItem.id, { assetId: confirmedItem.asset_id }, signal);
-							log.debug(`Set asset ID ${confirmedItem.asset_id} for item ${createdItem.id}`);
+							log.debug('Asset ID set');
 						} catch (error) {
 							// Non-fatal: item created successfully, but asset ID assignment failed
 							// Track this failure to report to user
-							log.warn(
-								`Failed to set asset ID ${confirmedItem.asset_id} for ${confirmedItem.name}:`,
-								error
-							);
+							log.warn('Failed to set asset ID', error);
 							assetIdFailed = true;
 						}
 					}
@@ -329,9 +322,7 @@ export class SubmissionService {
 					// Determine final status based on all upload/update results
 					if (assetIdFailed) {
 						// Asset ID assignment failed - item created but with issue
-						log.warn(
-							`Asset ID assignment failed for ${confirmedItem.name}, item created without custom ID`
-						);
+						log.warn(`Asset ID assignment failed, item created without custom ID`);
 						this.itemStatuses = { ...this.itemStatuses, [index]: 'partial_success' };
 						return {
 							status: 'partial_success',
@@ -346,7 +337,7 @@ export class SubmissionService {
 					return { status, createdId: createdItem.id };
 				}
 				// Item created but no ID returned - log warning and treat as partial success
-				log.warn(`Item ${confirmedItem.name} created but response missing 'id' field`);
+				log.warn('Item created without an ID');
 				this.itemStatuses = { ...this.itemStatuses, [index]: 'partial_success' };
 				return {
 					status: 'partial_success',
@@ -354,7 +345,7 @@ export class SubmissionService {
 				};
 			} else {
 				// No created items and no errors - unexpected state
-				log.error(`No items created for ${confirmedItem.name} and no error reported`);
+				log.error('No items created and no error reported');
 				this.itemStatuses = { ...this.itemStatuses, [index]: 'failed' };
 				return { status: 'failed', error: 'Item creation failed - no items returned' };
 			}
@@ -369,7 +360,7 @@ export class SubmissionService {
 				throw error;
 			}
 			const errorMsg = error instanceof Error ? error.message : 'Unknown error';
-			log.error(`Failed to create item ${confirmedItem.name}`, error);
+			log.error('Failed to create item', error);
 			this.itemStatuses = { ...this.itemStatuses, [index]: 'failed' };
 			return { status: 'failed', error: errorMsg };
 		}

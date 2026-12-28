@@ -21,6 +21,7 @@ test('Markdown rendering failures display assistant content as escaped text', as
 	await expect(bubble.locator('strong')).toHaveCount(0);
 	await expect(bubble.locator('.markdown-content')).toHaveCount(0);
 	expect(renderErrors.length).toBeGreaterThan(0);
+	expect(renderErrors.join(' ')).not.toContain('Literal markup');
 });
 
 async function chatContext(context: BrowserContext): Promise<string> {

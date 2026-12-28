@@ -78,7 +78,7 @@ async def ensure_asset_ids(ctx: Mutation, params: Query) -> Outcome:
 @create_item.external
 async def create_extended(ctx: Mutation, params: c.ExtendedNew) -> Outcome:
     """Create an item with positive fractional quantity, purchase, sale, warranty and typed custom fields.
-    Inspect incomplete results by ID before editing."""
+    verified_fields identifies saved price and tag summaries. Read other values or incomplete results by ID."""
     return await c.create(ctx, params)
 
 

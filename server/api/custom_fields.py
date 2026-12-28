@@ -58,8 +58,6 @@ async def update_custom_fields(
     persistent = mutate_settings(update)
 
     logger.info(f"Custom fields updated: {len(fields)} definitions")
-    for f in fields:
-        logger.debug(f"  {f.name}: {f.ai_instruction}")
 
     return persistent.custom_fields
 
@@ -76,6 +74,6 @@ async def delete_custom_field(field_name: str) -> list[CustomFieldDefinition]:
             raise HTTPException(status_code=404, detail=f"Custom field '{field_name}' not found")
 
     persistent = mutate_settings(delete)
-    logger.info(f"Custom field '{field_name}' deleted")
+    logger.info("Custom field deleted")
 
     return persistent.custom_fields

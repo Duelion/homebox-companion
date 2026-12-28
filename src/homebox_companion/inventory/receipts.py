@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, PrivateAttr
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 from ..core import persistent_settings
 from .dispatch import QueryError
@@ -22,6 +22,36 @@ def fingerprint(value: Any) -> str:
     return hashlib.sha256(
         json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     ).hexdigest()
+
+
+def receipt_reference(key: str) -> str:
+    """Correlate operator output and activity without logging a write key."""
+    return fingerprint(key)[:16]
+
+
+class Relationship(BaseModel):
+    count: int
+    ids: list[str] = Field(max_length=100)
+    truncated: bool
+
+
+class DependencyEvidence(BaseModel):
+    check_dependents: bool
+    relationships: dict[str, Relationship]
+    location_override: str | None = None
+
+    @classmethod
+    def from_facts(cls, facts: dict[str, Any]) -> DependencyEvidence:
+        # Preserve the existing flat, offline-readable journal. Never expose arbitrary facts.
+        return cls(
+            check_dependents=facts["check_dependents"],
+            location_override=facts.get("location_override"),
+            relationships={
+                name: Relationship(ids=facts[name], count=facts[name + "_count"], truncated=facts[name + "_truncated"])
+                for name in ("children", "overrides", "attachments", "maintenance", "child_tags", "assignments")
+                if name in facts
+            },
+        )
 
 
 class Outcome(BaseModel):
@@ -41,6 +71,11 @@ class Outcome(BaseModel):
     items_updated: int | None = None
     message: str = ""
     retry_after_seconds: int | None = None
+    dependencies: DependencyEvidence | None = Field(default=None, exclude_if=lambda v: v is None)
+    reason: Literal["dependent_effects_unverified", "mutation_unconfirmed"] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+    verified_fields: list[str] | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class Conflict(QueryError):
@@ -183,6 +218,8 @@ def uncertain(facts: dict[str, Any]) -> Outcome:
         status="outcome_unknown",
         id=facts.get("id"),
         attachment_id=facts.get("attachment_id"),
+        reason="mutation_unconfirmed",
+        dependencies=DependencyEvidence.from_facts(facts) if "check_dependents" in facts else None,
         message="Verify the original collection and affected records before any further change. Do not repeat.",
     )
 
@@ -237,7 +274,9 @@ def main() -> None:
             "SELECT * FROM receipts WHERE uuid=?" if args.key else "SELECT * FROM receipts WHERE finished IS NULL",
             (str(args.key),) if args.key else (),
         ):
-            print(json.dumps({k: row[k] for k in row.keys() if k != "binding"}))
+            public = {k: row[k] for k in row.keys() if k != "binding"}
+            public["receipt_ref"] = receipt_reference(row["uuid"])
+            print(json.dumps(public))
 
 
 if __name__ == "__main__":

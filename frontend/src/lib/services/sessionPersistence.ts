@@ -280,10 +280,7 @@ export async function save(
 		log.debug(`Saved session: status=${session.status}, images=${session.images?.length ?? 0}`);
 		return true;
 	} catch (error) {
-		// Extract meaningful error info for logging (avoids minified stack traces)
-		const errorMessage = error instanceof Error ? error.message : String(error);
-		const errorName = error instanceof Error ? error.name : 'Unknown';
-		log.error(`Error saving session: [${errorName}] ${errorMessage}`);
+		log.error('Session save failed', error);
 		// Don't throw - persistence failures shouldn't break the workflow
 		return false;
 	}

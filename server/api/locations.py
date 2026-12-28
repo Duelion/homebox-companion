@@ -129,7 +129,7 @@ async def get_location(
             except Exception as e:
                 # Graceful degradation: if we can't get details, include basic info
                 child_id = child.get("id")
-                logger.warning(f"Failed to get details for child location {child_id}: {e}")
+                logger.warning(f"Failed to get details for child location {child_id}: {type(e).__name__}")
                 return {
                     "id": child.get("id"),
                     "name": child.get("name"),

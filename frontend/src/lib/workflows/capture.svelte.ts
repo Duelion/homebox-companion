@@ -25,7 +25,7 @@ export class CaptureService {
 
 	/** Add a captured image */
 	addImage(image: CapturedImage): void {
-		log.debug(`Adding image: file="${image.file.name}", size=${image.file.size} bytes`);
+		log.debug(`Adding image (${image.file.size} bytes)`);
 		this.images = [{ ...image, cardId: image.cardId ?? photoId(image.file) }, ...this.images];
 		log.info(`Image added. Total images: ${this.images.length}`);
 	}
@@ -34,7 +34,7 @@ export class CaptureService {
 	removeImage(index: number): void {
 		const removedImage = this.images[index];
 		if (removedImage) {
-			log.debug(`Removing image at index ${index}: file="${removedImage.file.name}"`);
+			log.debug(`Removing image at index ${index}`);
 			// Revoke Object URLs to prevent memory leaks
 			revokeImageObjectUrls(removedImage);
 		}
@@ -47,7 +47,7 @@ export class CaptureService {
 		index: number,
 		options: Partial<Pick<CapturedImage, 'separateItems' | 'extraInstructions' | 'assetId'>>
 	): void {
-		log.debug(`Updating options for image ${index}:`, options);
+		log.debug(`Updating options for image ${index}`);
 		this.images = this.images.map((img, i) => (i === index ? { ...img, ...options } : img));
 	}
 

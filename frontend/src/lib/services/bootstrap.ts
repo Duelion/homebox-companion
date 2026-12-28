@@ -18,7 +18,7 @@ registerAuthLifecycle({
 	async cleanupRelatedStores() {
 		// Run each cleanup even when another store fails.
 		const results = await Promise.allSettled([
-			Promise.resolve().then(() => settingsService.clearRemoteLogs()),
+			Promise.resolve().then(() => settingsService.clearScopedLogs()),
 			Promise.resolve().then(() => locationStore.clear()),
 			Promise.resolve().then(() => tagStore.clear()),
 			Promise.resolve().then(() => scanWorkflow.reset()),
@@ -33,7 +33,7 @@ registerAuthLifecycle({
 let bootstrapPromise: Promise<void> | null = null;
 
 async function clearScopedState(): Promise<void> {
-	settingsService.clearRemoteLogs();
+	settingsService.clearScopedLogs();
 	scanWorkflow.switchContext();
 	chatStore.invalidateContext();
 	tagStore.clear();

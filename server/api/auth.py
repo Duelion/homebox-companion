@@ -118,7 +118,6 @@ async def login(request: LoginRequest, client_request: Request) -> LoginResponse
     _limiter.check(client_request, settings.auth_rate_limit_rpm, context="login attempts")
 
     logger.info("Login attempt")
-    logger.debug(f"Login: HBC_HOMEBOX_URL configured as: {settings.homebox_url}")
 
     client = get_client()
     response_data = await client.login(request.username, request.password)

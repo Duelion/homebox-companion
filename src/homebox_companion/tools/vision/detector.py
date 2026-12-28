@@ -9,7 +9,7 @@ from loguru import logger
 from ...ai.images import encode_image_bytes_to_data_uri
 from ...ai.llm import vision_completion
 from ...ai.response_models import get_items_response_model
-from .models import DetectedItem, get_items_adapter
+from .models import DetectedItem, get_items_adapter, validate_vision_output
 from .prompts import (
     build_detection_system_prompt,
     build_detection_user_prompt,
@@ -102,7 +102,6 @@ async def _detect_items_from_data_uris(
     logger.debug(f"Extract extended fields: {extract_extended_fields}")
     logger.debug(f"Tags provided: {len(tags) if tags else 0}")
     logger.debug(f"Field preferences: {len(field_preferences) if field_preferences else 0}")
-    logger.debug(f"Output language: {output_language or 'English (default)'}")
     logger.debug(f"Custom fields: {len(custom_fields) if custom_fields else 0}")
 
     # Build prompts
@@ -139,15 +138,8 @@ async def _detect_items_from_data_uris(
 
     # Validate LLM output with Pydantic (dynamic model if custom fields configured)
     adapter = get_items_adapter(custom_fields)
-    items = adapter.validate_python(parsed_content.get("items", []))
+    items = validate_vision_output(adapter, parsed_content.get("items", []))
 
     logger.info(f"Detected {len(items)} items from {len(image_data_uris)} image(s)")
-    for item in items:
-        logger.debug(f"  Item: {item.name}, qty: {item.quantity}, tags: {item.tag_ids}")
-        if extract_extended_fields and item.has_extended_fields():
-            logger.debug(
-                f"    Extended: manufacturer={item.manufacturer}, "
-                f"model={item.model_number}, serial={item.serial_number}"
-            )
 
     return items

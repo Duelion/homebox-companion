@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal, Self
+from typing import TYPE_CHECKING, Literal, Self
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, model_validator
@@ -18,6 +18,9 @@ from . import queries as q
 from .dispatch import QueryError
 from .parallel import gather_reads
 from .statistics import InventoryStatistics, PhysicalScope, StatisticsParams, _read_detail, physical_scope
+
+if TYPE_CHECKING:
+    from .explore import Totals
 
 Metric = Literal[
     "name",
@@ -71,6 +74,7 @@ def present(key: str, value: object) -> bool:
 
 
 class Analysis(StatisticsParams):
+    compact: bool = Field(default=False, description="Count records and units only, omitting pricing and examples.")
     metrics: list[Metric] | None = Field(
         default=None,
         min_length=1,
@@ -95,11 +99,21 @@ class Analysis(StatisticsParams):
 
     def analytical(self) -> bool:
         return bool(
-            self.metrics or self.group_by or any(x is not None for pair in self.bounds().values() for x in pair)
+            self.compact
+            or self.metrics
+            or self.group_by
+            or any(x is not None for pair in self.bounds().values() for x in pair)
         )
 
     @model_validator(mode="after")
     def validate_analysis(self) -> Self:
+        if self.compact and (
+            self.metrics
+            or ("operation" in self.model_fields_set and self.operation != "count")
+            or self.price_basis != "per_unit"
+            or self.unpriced_limit is not None
+        ):
+            raise ValueError("compact requires a count without metrics or price options")
         if self.interval != "day" and not self.group_by:
             raise ValueError("interval requires group_by")
         if not self.analytical():
@@ -193,7 +207,7 @@ async def _tags(g: HomeboxGateway, p: Analysis) -> tuple[dict[str, Counts], dict
     return {name: Counts() for name in selected.values()}, ancestors
 
 
-async def analyze(g: HomeboxGateway, p: Analysis, filters: q.Row) -> q.Row:
+async def analyze(g: HomeboxGateway, p: Totals, filters: q.Row) -> q.Row:
     """Use the same conflict policy as exact totals. Never return partial aggregates."""
     try:
         return await _scan(g, p, filters)
@@ -201,7 +215,7 @@ async def analyze(g: HomeboxGateway, p: Analysis, filters: q.Row) -> q.Row:
         raise QueryError("Inventory data incomplete or changed. Exact totals unavailable.") from None
 
 
-async def _scan(g: HomeboxGateway, p: Analysis, filters: q.Row) -> q.Row:
+async def _scan(g: HomeboxGateway, p: Totals, filters: q.Row) -> q.Row:
     tags, ancestors = await _tags(g, p)
     zone = ZoneInfo(p.timezone)
     required = set(p.metrics or [])
@@ -244,6 +258,8 @@ async def _scan(g: HomeboxGateway, p: Analysis, filters: q.Row) -> q.Row:
                 if key not in scope.selected:
                     continue
             if p.archive != "all" and bool(row.get("archived")) != (p.archive == "archived"):
+                continue
+            if p.structural_parent_id and q._parent(row) != p.structural_parent_id:
                 continue
             groups = [union]
             if tags:

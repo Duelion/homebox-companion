@@ -203,3 +203,32 @@ async def test_analysis_passes_inventory_quantity_to_vision(monkeypatch, quantit
         assert "Recorded inventory quantity:" not in prompt
     else:
         assert f"Recorded inventory quantity: {quantity}." in prompt
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["detect", "analyze", "correct"])
+async def test_invalid_vision_fields_do_not_escape_asgi(monkeypatch, route, capsys):
+    from homebox_companion.tools.vision import analyzer, corrector, detector
+    from server.app import create_app
+
+    app = create_app(Settings(_env_file=None, homebox_api_key=None))
+    app.dependency_overrides[get_vision_context] = lambda: SimpleNamespace(
+        tags=[], field_preferences=None, custom_fields=[], output_language=None, default_tag_id=None
+    )
+    app.dependency_overrides[require_llm_configured] = lambda: "dummy"
+    bad = {"name": "Item", "description": "test", "quantity": 1, "serialNumber": ["PRIVATE_SERIAL_123"]}
+    completion = AsyncMock(return_value=bad if route == "analyze" else {"items": [bad]})
+    monkeypatch.setattr(
+        {"detect": detector, "analyze": analyzer, "correct": corrector}[route], "vision_completion", completion
+    )
+    files = {"images" if route == "analyze" else "image": ("photo.jpg", photo(), "image/jpeg")}
+    form = {"item_name": "Test", "current_item": '{"name":"Item"}', "correction_instructions": "check it"}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app, raise_app_exceptions=True),
+        base_url="http://test",
+        headers={"Authorization": "Bearer synthetic"},
+    ) as client:
+        response = await client.post("/api/tools/vision/" + route, data=form, files=files)
+    assert response.status_code == 502 and response.json()["code"] == "LLM_UNAVAILABLE", response.text
+    completion.assert_awaited_once()
+    assert "PRIVATE_SERIAL" not in response.text + capsys.readouterr().err

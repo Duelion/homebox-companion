@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 import uuid
-from contextvars import ContextVar
 
 from loguru import logger
 from starlette.datastructures import Headers, MutableHeaders
@@ -13,11 +12,8 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from homebox_companion.core.config import Settings
+from homebox_companion.core.logging import request_id_var
 from homebox_companion.homebox.auth import LegacySessionProvider
-
-# ContextVar for request ID - accessible throughout the request lifecycle
-# Default "-" handles cases outside request context (startup, background tasks)
-request_id_var: ContextVar[str] = ContextVar("request_id", default="-")
 
 
 class RequestBodyLimitMiddleware:

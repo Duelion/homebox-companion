@@ -456,7 +456,7 @@ async def test_dependent_delete_remains_unresolved_with_bounded_evidence(tools, 
     g.get_tag = AsyncMock(return_value={"id": "i", "name": "Tools"})
     g.list_tags = AsyncMock(return_value=[{"id": "nested", "parentId": "i"}])
     if name == "tag":
-        g.list_items.return_value = {"items": children[:100], "total": 105}
+        g.list_items.return_value = {"items": children, "total": 105}
     op = "delete_" + name
     setattr(g, op, AsyncMock())
     key = uuid4()

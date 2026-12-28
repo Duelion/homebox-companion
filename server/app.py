@@ -7,6 +7,7 @@ import os
 import time
 from contextlib import asynccontextmanager, nullcontext
 from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
 
 import httpx
 import uvicorn
@@ -149,16 +150,16 @@ async def _get_latest_github_version() -> str | None:
         except httpx.NetworkError as e:
             _version_cache["last_check"] = now
             _version_cache["latest_version"] = None
-            logger.warning(f"Network error checking for updates: {e}")
+            logger.warning(f"Network error checking for updates: {type(e).__name__}")
         except (ValueError, KeyError) as e:
             _version_cache["last_check"] = now
             _version_cache["latest_version"] = None
-            logger.warning(f"Invalid response from GitHub API: {e}")
+            logger.warning(f"Invalid response from GitHub API: {type(e).__name__}")
         except Exception as e:
             # Catch-all for unexpected errors, but still log prominently
             _version_cache["last_check"] = now
             _version_cache["latest_version"] = None
-            logger.error(f"Unexpected error checking for updates: {e}", exc_info=True)
+            logger.error(f"Unexpected error checking for updates: {type(e).__name__}", exc_info=True)
 
         return None
 
@@ -179,7 +180,6 @@ async def _test_homebox_connectivity() -> None:
     host = parsed.hostname
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
 
-    logger.debug(f"Connectivity test: Target URL: {settings.homebox_url}")
     logger.debug(f"Connectivity test: Parsed host: {host}, port: {port}, scheme: {parsed.scheme}")
 
     # Test DNS resolution
@@ -192,7 +192,7 @@ async def _test_homebox_connectivity() -> None:
                 family_name = "IPv4" if family == socket.AF_INET else "IPv6"
                 logger.debug(f"Connectivity test:   {family_name}: {sockaddr[0]}:{sockaddr[1]}")
         except socket.gaierror as e:
-            logger.warning(f"Connectivity test: DNS resolution failed for {host}: {e}")
+            logger.warning(f"Connectivity test: DNS resolution failed for {host}: {type(e).__name__}")
             if host in ("localhost", "127.0.0.1"):
                 logger.warning(
                     "Connectivity test: Using localhost from Docker container won't work. "
@@ -205,22 +205,22 @@ async def _test_homebox_connectivity() -> None:
         async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
             # Just do a HEAD request to check connectivity
             response = await client.head(settings.homebox_url)
-            logger.debug(f"Connectivity test: HEAD {settings.homebox_url} -> {response.status_code}")
-            if response.status_code in (301, 302, 307, 308):
-                redirect_location = response.headers.get("location")
-                logger.debug(f"Connectivity test: Redirect to: {redirect_location}")
+            logger.debug(f"Connectivity check returned {response.status_code}")
     except httpx.ConnectError as e:
-        logger.warning(f"Connectivity test: Connection failed: {e}")
+        logger.warning(f"Connectivity test: Connection failed: {type(e).__name__}")
     except httpx.TimeoutException:
         logger.warning("Connectivity test: Connection timed out")
     except Exception as e:
-        logger.warning(f"Connectivity test: Unexpected error: {type(e).__name__}: {e}")
+        logger.warning("Connectivity test failed ({})", type(e).__name__)
 
 
 class CachedStaticFiles(StaticFiles):
     """StaticFiles with proper cache control headers for cache busting."""
 
     async def get_response(self, path: str, scope) -> Response:
+        # Even a custom static root must not expose historical diagnostic files.
+        if path.lower().endswith(".log"):
+            return Response(status_code=404)
         response = await super().get_response(path, scope)
 
         # index.html and root: always revalidate
@@ -249,11 +249,9 @@ async def lifespan(app: FastAPI):
     """Manage shared resources across the app lifecycle."""
     # Setup
     app_settings: Settings = app.state.settings
-    setup_logging()
+    setup_logging(app_settings, app.state.static_directory)
     logger.info("Starting Homebox Companion API")
     logger.info(f"Version: {__version__}")
-    logger.info(f"Homebox URL (HBC_HOMEBOX_URL): {app_settings.homebox_url}")
-    logger.info(f"Full API endpoint: {app_settings.api_url}")
     logger.info(f"LLM Model: {app_settings.effective_llm_model}")
     logger.info(f"Log level: {app_settings.log_level}")
 
@@ -401,18 +399,13 @@ def create_app(app_settings: Settings | None = None, *, static_directory: str | 
     async def domain_error_handler(request, exc: HomeboxCompanionError):
         """Convert domain exceptions to appropriate HTTP responses.
 
-        - Logs with appropriate level and exception chain
+        - Logs the error code and exception type
         - Returns structured JSON with error code and user message
         - Includes request-ID in response header for correlation
         """
-        # Log with appropriate level and include exception chain
+        # Log with appropriate level without logging the request or error details
         log_method = getattr(logger, exc.log_level, logger.error)
-        log_method(
-            "{error_code}: {details}",
-            error_code=exc.error_code,
-            details=str(exc.to_dict()),
-            exc_info=exc if exc.log_level == "error" else None,
-        )
+        log_method("{} ({})", exc.error_code, type(exc).__name__)
 
         return JSONResponse(
             status_code=exc.status_code,
@@ -448,6 +441,7 @@ def create_app(app_settings: Settings | None = None, *, static_directory: str | 
     # Serve static frontend files (SvelteKit SPA)
     static_dir = static_directory if static_directory is not None else os.path.join(os.path.dirname(__file__), "static")
 
+    app.state.static_directory = Path(static_dir).resolve()
     if os.path.isdir(static_dir):
         # Mount static files at root to serve _app/, favicon, etc.
         # This must come after API routes so /api/* takes priority
@@ -501,7 +495,9 @@ class CompanionServer(uvicorn.Server):
 
 def run():
     """Entry point for the homebox-companion CLI command."""
-    config = uvicorn.Config(app, host=settings.server_host, port=settings.server_port, timeout_graceful_shutdown=15)
+    config = uvicorn.Config(
+        app, host=settings.server_host, port=settings.server_port, access_log=False, timeout_graceful_shutdown=15
+    )
     CompanionServer(config).run()
 
 

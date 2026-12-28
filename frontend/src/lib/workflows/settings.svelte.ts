@@ -10,6 +10,8 @@ import {
 	getConfig,
 	getLogs,
 	downloadLogs,
+	getMcpActivity,
+	downloadMcpActivity,
 	getLLMDebugLogs,
 	downloadLLMDebugLogs,
 	getVersion,
@@ -83,6 +85,71 @@ export const FIELD_META: FieldMeta[] = [
 // SETTINGS SERVICE CLASS
 // =============================================================================
 
+export class RemoteLog {
+	file = $state<LogsResponse | null>(null);
+	open = $state(false);
+	loading = $state(false);
+	downloading = $state(false);
+	error = $state<string | null>(null);
+	downloadError = $state<string | null>(null);
+	private request?: AbortController;
+
+	constructor(
+		private load: typeof getLogs,
+		private save: typeof downloadLogs
+	) {}
+
+	async toggle() {
+		if (this.open) return this.clear();
+		this.open = true;
+		await this.refresh();
+	}
+
+	async refresh() {
+		this.request?.abort();
+		const request = (this.request = new AbortController());
+		this.loading = true;
+		this.downloading = false;
+		this.downloadError = null;
+		this.error = null;
+		try {
+			const file = await this.load(DEFAULT_LOG_LINES, request.signal);
+			if (!request.signal.aborted) this.file = file;
+		} catch (error) {
+			if (!request.signal.aborted) this.error = getErrorMessage(error, 'Failed to load logs');
+		} finally {
+			if (!request.signal.aborted) this.loading = false;
+		}
+	}
+
+	async download() {
+		if (!this.file?.filename || this.downloading || this.loading) return;
+		const request = (this.request = new AbortController());
+		this.downloading = true;
+		this.downloadError = null;
+		try {
+			await this.save(this.file, request.signal);
+		} catch (error) {
+			if (request.signal.aborted) return;
+			const status = error instanceof Error && 'status' in error ? error.status : null;
+			if (status === 409) this.downloadError = 'The log rotated. Refresh before downloading.';
+			else if (status === 404)
+				this.downloadError = 'The file is no longer available. Refresh to select the latest log.';
+			else this.downloadError = getErrorMessage(error, 'Failed to download logs');
+		} finally {
+			if (!request.signal.aborted) this.downloading = false;
+		}
+	}
+
+	clear() {
+		this.request?.abort();
+		this.file = null;
+		this.error = null;
+		this.downloadError = null;
+		this.open = this.loading = this.downloading = false;
+	}
+}
+
 class SettingsService {
 	// =========================================================================
 	// CORE CONFIG STATE
@@ -102,8 +169,9 @@ class SettingsService {
 	// SERVER LOGS STATE
 	// =========================================================================
 
-	serverLogs = $state<LogsResponse | null>(null);
-	showServerLogs = $state(false);
+	serverLogs = new RemoteLog(getLogs, downloadLogs);
+	llmDebugLog = new RemoteLog(getLLMDebugLogs, downloadLLMDebugLogs);
+	mcpActivity = new RemoteLog(getMcpActivity, downloadMcpActivity);
 
 	// =========================================================================
 	// FRONTEND LOGS STATE
@@ -111,13 +179,6 @@ class SettingsService {
 
 	frontendLogs = $state<LogEntry[]>([]);
 	showFrontendLogs = $state(false);
-
-	// =========================================================================
-	// LLM DEBUG LOG STATE (raw LLM request/response pairs for debugging)
-	// =========================================================================
-
-	llmDebugLog = $state<LogsResponse | null>(null);
-	showLLMDebugLog = $state(false);
 
 	// =========================================================================
 	// FIELD PREFERENCES STATE
@@ -144,8 +205,7 @@ class SettingsService {
 
 	isLoading = $state({
 		config: true,
-		serverLogs: false,
-		llmDebugLog: false,
+
 		fieldPrefs: false,
 		promptPreview: false,
 		updateCheck: false,
@@ -163,8 +223,7 @@ class SettingsService {
 
 	errors = $state({
 		init: null as string | null,
-		serverLogs: null as string | null,
-		llmDebugLog: null as string | null,
+
 		fieldPrefs: null as string | null,
 		updateCheck: null as string | null,
 	});
@@ -178,10 +237,8 @@ class SettingsService {
 
 	// Track cleanup timeouts
 	private _timeoutIds: number[] = [];
-	private _serverLogsRequest = 0;
-	private _llmDebugLogRequest = 0;
+
 	private _promptPreviewRequest = 0;
-	private _remoteLogsController = new AbortController();
 
 	// =========================================================================
 	// INITIALIZATION
@@ -194,22 +251,28 @@ class SettingsService {
 	async initialize(): Promise<void> {
 		this.isLoading.config = true;
 		this.errors.init = null;
+		this.config = null;
 
 		try {
-			const [configResult, versionResult, tagsResult] = await Promise.all([
+			const [configResult, versionResult, tagsResult] = await Promise.allSettled([
 				getConfig(),
 				getVersion(true), // Force check for updates
 				tagsApi.list(), // Auth-required call to detect expired sessions early
 			]);
 
-			this.config = configResult;
-			setDemoMode(configResult.is_demo_mode, configResult.demo_mode_explicit);
-			this.availableTags = tagsResult;
+			if (configResult.status === 'rejected') throw configResult.reason;
+			this.config = configResult.value;
+			setDemoMode(this.config.is_demo_mode, this.config.demo_mode_explicit);
+			if (tagsResult.status === 'rejected') throw tagsResult.reason;
+			this.availableTags = tagsResult.value;
 
-			// Set update info
-			if (versionResult.update_available && versionResult.latest_version) {
-				this.updateAvailable = true;
-				this.latestVersion = versionResult.latest_version;
+			if (versionResult.status === 'fulfilled') {
+				const version = versionResult.value;
+				this.updateAvailable = Boolean(version.update_available && version.latest_version);
+				this.latestVersion = version.latest_version;
+			} else {
+				this.updateAvailable = false;
+				this.latestVersion = null;
 			}
 
 			// Eagerly load field preferences and custom fields
@@ -220,47 +283,6 @@ class SettingsService {
 			this.errors.init = getErrorMessage(error, 'Failed to load settings');
 		} finally {
 			this.isLoading.config = false;
-		}
-	}
-
-	// =========================================================================
-	// SERVER LOGS
-	// =========================================================================
-
-	async toggleServerLogs(): Promise<void> {
-		this.showServerLogs = !this.showServerLogs;
-		if (this.showServerLogs && !this.serverLogs) await this.refreshServerLogs();
-	}
-
-	async refreshServerLogs(): Promise<void> {
-		if (this.isLoading.serverLogs) return;
-		const request = ++this._serverLogsRequest;
-		this.isLoading.serverLogs = true;
-		this.errors.serverLogs = null;
-
-		try {
-			const result = await getLogs(DEFAULT_LOG_LINES, this._remoteLogsController.signal);
-			if (request !== this._serverLogsRequest) return;
-			this.serverLogs = result;
-		} catch (error) {
-			if (request !== this._serverLogsRequest) return;
-			log.error('Failed to refresh logs:', error);
-			this.errors.serverLogs = getErrorMessage(error, 'Failed to load logs');
-		} finally {
-			if (request === this._serverLogsRequest) this.isLoading.serverLogs = false;
-		}
-	}
-
-	async downloadServerLogs(): Promise<void> {
-		if (!this.serverLogs?.filename) return;
-		const request = this._serverLogsRequest;
-
-		try {
-			await downloadLogs(this.serverLogs.filename, this._remoteLogsController.signal);
-		} catch (error) {
-			if (request !== this._serverLogsRequest) return;
-			log.error('Failed to download logs:', error);
-			this.errors.serverLogs = getErrorMessage(error, 'Failed to download logs');
 		}
 	}
 
@@ -293,47 +315,6 @@ class SettingsService {
 		a.click();
 		window.URL.revokeObjectURL(url);
 		document.body.removeChild(a);
-	}
-
-	// =========================================================================
-	// LLM DEBUG LOG (raw LLM request/response pairs for debugging)
-	// =========================================================================
-
-	async toggleLLMDebugLog(): Promise<void> {
-		this.showLLMDebugLog = !this.showLLMDebugLog;
-		if (this.showLLMDebugLog && !this.llmDebugLog) await this.refreshLLMDebugLog();
-	}
-
-	async refreshLLMDebugLog(): Promise<void> {
-		if (this.isLoading.llmDebugLog) return;
-		const request = ++this._llmDebugLogRequest;
-		this.isLoading.llmDebugLog = true;
-		this.errors.llmDebugLog = null;
-
-		try {
-			const result = await getLLMDebugLogs(DEFAULT_LOG_LINES, this._remoteLogsController.signal);
-			if (request !== this._llmDebugLogRequest) return;
-			this.llmDebugLog = result;
-		} catch (error) {
-			if (request !== this._llmDebugLogRequest) return;
-			log.error('Failed to refresh LLM debug log:', error);
-			this.errors.llmDebugLog = getErrorMessage(error, 'Failed to load LLM debug log');
-		} finally {
-			if (request === this._llmDebugLogRequest) this.isLoading.llmDebugLog = false;
-		}
-	}
-
-	async downloadLLMDebugLogs(): Promise<void> {
-		if (!this.llmDebugLog?.filename) return;
-		const request = this._llmDebugLogRequest;
-
-		try {
-			await downloadLLMDebugLogs(this.llmDebugLog.filename, this._remoteLogsController.signal);
-		} catch (error) {
-			if (request !== this._llmDebugLogRequest) return;
-			log.error('Failed to download LLM debug logs:', error);
-			this.errors.llmDebugLog = getErrorMessage(error, 'Failed to download LLM debug logs');
-		}
 	}
 
 	// =========================================================================
@@ -371,12 +352,7 @@ class SettingsService {
 	async clearAllChatData(): Promise<void> {
 		try {
 			await chatStore.clearHistory();
-			// Reset our local view of the LLM debug log (will reload from files on next toggle)
-			this._llmDebugLogRequest++;
-			this.isLoading.llmDebugLog = false;
-			this.errors.llmDebugLog = null;
-			this.llmDebugLog = null;
-			this.showLLMDebugLog = false;
+			this.llmDebugLog.clear();
 			log.success('All chat data cleared');
 		} catch (error) {
 			log.error('Failed to clear chat data:', error);
@@ -588,18 +564,16 @@ class SettingsService {
 	// =========================================================================
 
 	clearRemoteLogs(): void {
-		this._remoteLogsController.abort();
-		this._remoteLogsController = new AbortController();
-		this._serverLogsRequest++;
-		this._llmDebugLogRequest++;
-		this.serverLogs = null;
-		this.llmDebugLog = null;
-		this.showServerLogs = false;
-		this.showLLMDebugLog = false;
-		this.errors.serverLogs = null;
-		this.errors.llmDebugLog = null;
-		this.isLoading.serverLogs = false;
-		this.isLoading.llmDebugLog = false;
+		this.serverLogs.clear();
+		this.llmDebugLog.clear();
+		this.mcpActivity.clear();
+		this.frontendLogs = [];
+		this.showFrontendLogs = false;
+	}
+
+	clearScopedLogs(): void {
+		this.clearRemoteLogs();
+		clearLogBuffer();
 	}
 
 	/**
@@ -641,12 +615,6 @@ class SettingsService {
 		this.availableTags = [];
 		this.updateAvailable = false;
 		this.latestVersion = null;
-		this.serverLogs = null;
-		this.showServerLogs = false;
-		this.frontendLogs = [];
-		this.showFrontendLogs = false;
-		this.llmDebugLog = null;
-		this.showLLMDebugLog = false;
 		this.fieldPrefs = getEmptyPreferences();
 		this.effectiveDefaults = null;
 		this.showGeneralSettings = false;
@@ -662,8 +630,7 @@ class SettingsService {
 
 		this.isLoading = {
 			config: true,
-			serverLogs: false,
-			llmDebugLog: false,
+
 			fieldPrefs: false,
 			promptPreview: false,
 			updateCheck: false,
@@ -671,8 +638,7 @@ class SettingsService {
 
 		this.errors = {
 			init: null,
-			serverLogs: null,
-			llmDebugLog: null,
+
 			fieldPrefs: null,
 			updateCheck: null,
 		};

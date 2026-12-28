@@ -213,7 +213,7 @@ async def test_lifespan_shared_transport_cannot_authenticate_with_previous_login
         return HomeboxClient(**kwargs, transport=httpx.MockTransport(upstream))
 
     monkeypatch.setattr(app_module, "HomeboxClient", shared_client)
-    monkeypatch.setattr(app_module, "setup_logging", lambda: None)
+    monkeypatch.setattr(app_module, "setup_logging", lambda *_: None)
     monkeypatch.setattr(app_module, "_test_homebox_connectivity", AsyncMock())
     monkeypatch.setattr(persistent_settings, "check_settings_storage", lambda *args: None)
     app = create_app(Settings(_env_file=None, homebox_url="http://homebox.test", homebox_api_key=api_key))

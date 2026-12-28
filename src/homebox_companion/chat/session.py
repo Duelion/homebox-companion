@@ -443,9 +443,9 @@ class ChatSession:
         msg = self._tool_message_index.get(tool_call_id)
         if msg:
             msg.content = new_content
-            logger.debug(f"Updated tool message for tool_call_id={tool_call_id}")
+            logger.debug("Updated tool message")
             return True
-        logger.debug(f"Tool message not found for tool_call_id={tool_call_id}")
+        logger.debug("Tool message not found")
         return False
 
     def get_tool_call_id_for_approval(self, approval_id: str) -> str | None:
@@ -558,7 +558,7 @@ class ChatSession:
             self.update_tool_message(tool_call_id, rejection_message)
 
         del self.pending_approvals[approval_id]
-        logger.info(f"Rejected approval {approval_id} for tool {approval.tool_name}: {reason}")
+        logger.info("Rejected approval")
         return True
 
     def _auto_reject_approvals(self, approvals: list[PendingApproval], reason: str) -> int:
@@ -577,7 +577,7 @@ class ChatSession:
                 rejected_count += 1
 
         if rejected_count:
-            logger.debug(f"Auto-rejected {rejected_count} pending approvals: {reason}")
+            logger.info(f"Rejected {rejected_count} pending approvals")
 
         return rejected_count
 

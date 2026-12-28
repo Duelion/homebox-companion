@@ -28,7 +28,7 @@ export interface LogEntry {
 	level: LogLevel;
 	module: string; // Logger prefix
 	message: string;
-	error?: string; // Serialized error/stack
+	error?: string; // Safe error category and status
 }
 
 /**
@@ -104,7 +104,7 @@ export function setLogLevel(level: string): void {
 	if (normalized in LOG_LEVELS) {
 		currentLogLevel = LOG_LEVELS[normalized];
 	} else {
-		console.warn(`[Logger] Unknown log level "${level}", keeping current level`);
+		console.warn('[Logger] Unknown log level, keeping current level');
 	}
 }
 
@@ -115,36 +115,37 @@ function shouldLog(level: LogLevel): boolean {
 	return LOG_LEVELS[level] >= currentLogLevel;
 }
 
-/** Max length for JSON-stringified objects in log messages */
-const MAX_JSON_LENGTH = 1000;
-
-/**
- * Safely stringify an object with length limit.
- */
-function safeStringify(obj: object): string {
-	try {
-		const str = JSON.stringify(obj);
-		if (str.length > MAX_JSON_LENGTH) {
-			return str.substring(0, MAX_JSON_LENGTH) + '...[truncated]';
-		}
-		return str;
-	} catch {
-		return '[Circular]';
-	}
+// Only the operation label and numeric metrics belong in browser diagnostics.
+function safeLabel(text: string): string {
+	if (
+		/(?:https?:\/\/|blob:|data:image\/|\bbearer\s|(?:password|api[_ -]?key|token|authorization|cookie|idempotency[_-]key|x-hbc-transfer|secret)["']?\s*[:=]|\b(?:sk-|hb_|hf_)[\w-]{8,})/i.test(
+			text
+		)
+	)
+		return '[redacted]';
+	return text.slice(0, 500);
 }
 
-/**
- * Serialize an error including its cause chain.
- */
-function serializeError(error: Error, depth = 0): string {
-	// Prevent infinite recursion on malformed cause chains
-	if (depth > 5) return '[max cause depth]';
-
-	const parts = [error.stack || error.message];
-	if (error.cause instanceof Error) {
-		parts.push(`Caused by: ${serializeError(error.cause, depth + 1)}`);
-	}
-	return parts.join('\n');
+function errorSummary(error: Error): string {
+	const category = [
+		'ApiError',
+		'NetworkError',
+		'AbortError',
+		'TypeError',
+		'TimeoutError',
+		'SyntaxError',
+	].includes(error.name)
+		? error.name
+		: 'Error';
+	const status =
+		'status' in error && typeof error.status === 'number' ? ' HTTP ' + error.status : '';
+	const id =
+		'requestId' in error &&
+		typeof error.requestId === 'string' &&
+		/^[\w.-]{1,64}$/.test(error.requestId)
+			? ' request ' + safeLabel(error.requestId)
+			: '';
+	return category + status + id;
 }
 
 /**
@@ -156,7 +157,7 @@ function serializeError(error: Error, depth = 0): string {
  * log.error('Failed:', error);    // Always logs
  */
 export function createLogger(options: LoggerOptions) {
-	const { prefix } = options;
+	const prefix = safeLabel(options.prefix);
 	const tag = `[${prefix}]`;
 
 	/**
@@ -168,30 +169,14 @@ export function createLogger(options: LoggerOptions) {
 			return;
 		}
 
-		// Single-pass: find error and build message args
-		let errorArg: Error | undefined;
-		const messageParts: string[] = [];
-
-		for (const arg of args) {
-			if (arg instanceof Error) {
-				// Keep only the first error for structured logging
-				errorArg = errorArg ?? arg;
-			} else if (typeof arg === 'string') {
-				messageParts.push(arg);
-			} else if (typeof arg === 'object' && arg !== null) {
-				messageParts.push(safeStringify(arg));
-			} else {
-				messageParts.push(String(arg));
-			}
-		}
-
-		const message = messageParts.join(' ');
-
-		// Format timestamp
+		const label = typeof args[0] === 'string' ? safeLabel(args[0]) : 'Application event';
+		const metrics = args
+			.slice(1)
+			.filter((value) => typeof value === 'number' || typeof value === 'boolean');
+		const message = [label, ...metrics].join(' ');
+		const error = args.find((value) => value instanceof Error);
+		const errorStr = error ? errorSummary(error) : undefined;
 		const timestamp = new Date().toISOString();
-
-		// Serialize error with cause chain if present
-		const errorStr = errorArg ? serializeError(errorArg) : undefined;
 
 		// Add to ring buffer
 		addToBuffer({
@@ -207,18 +192,18 @@ export function createLogger(options: LoggerOptions) {
 			case 'TRACE':
 			case 'DEBUG':
 				// Use console.debug to allow filtering in browser DevTools
-				console.debug(tag, message, ...(errorArg ? [errorArg] : []));
+				console.debug(tag, message, ...(errorStr ? [errorStr] : []));
 				break;
 			case 'INFO':
 			case 'SUCCESS':
-				console.info(tag, message, ...(errorArg ? [errorArg] : []));
+				console.info(tag, message, ...(errorStr ? [errorStr] : []));
 				break;
 			case 'WARNING':
-				console.warn(tag, message, ...(errorArg ? [errorArg] : []));
+				console.warn(tag, message, ...(errorStr ? [errorStr] : []));
 				break;
 			case 'ERROR':
 			case 'CRITICAL':
-				console.error(tag, message, ...(errorArg ? [errorArg] : []));
+				console.error(tag, message, ...(errorStr ? [errorStr] : []));
 				break;
 		}
 	}

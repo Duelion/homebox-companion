@@ -127,7 +127,10 @@ test('cancelled retry retains failed images and can be retried again', async ({ 
 		if (detectionRequests === 1) return json(detectedItems(['Saved item']));
 		if (detectionRequests === 2)
 			return json({ detail: 'Detection failed', code: 'LLM_UNAVAILABLE' }, 502);
-		if (detectionRequests === 3) await retryGate.promise;
+		if (detectionRequests === 3) {
+			await retryGate.promise;
+			return json(detectedItems(['Cancelled result']));
+		}
 		return json(detectedItems(['Retried item']));
 	});
 
@@ -142,7 +145,14 @@ test('cancelled retry retains failed images and can be retried again', async ({ 
 	retryGate.release();
 	await page.getByRole('button', { name: 'Retry Failed Images' }).click();
 	await expect(page).toHaveURL(/\/review$/);
-	await expect(page.getByLabel('Name')).toHaveValue('Saved item');
+	// Parallel requests can arrive in either order. Review follows upload order.
+	const name = page.getByLabel('Name', { exact: true });
+	await expect(name).toHaveValue(/^(Saved|Retried) item$/);
+	const first = await name.inputValue();
+	await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+	await expect(name).toHaveValue(first === 'Saved item' ? 'Retried item' : 'Saved item');
+	await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+	await expect(page).toHaveURL(/\/summary$/);
 	expect(detectionRequests).toBe(4);
 });
 

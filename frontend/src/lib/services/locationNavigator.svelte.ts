@@ -265,7 +265,7 @@ class LocationNavigator {
 	 */
 	async navigateInto(location: Location): Promise<void> {
 		const valid = this.guardOperation();
-		log.debug('Navigating into location:', location.name, location.id);
+		log.debug('Opening location');
 		this._isLoading = true;
 		try {
 			const details = await locationsApi.get(location.id);
@@ -368,7 +368,7 @@ class LocationNavigator {
 	 * Select a location for the scan workflow.
 	 */
 	selectLocation(location: Location, pathStr: string): void {
-		log.debug('Selected location:', location.name, 'itemCount:', location.itemCount ?? 'unknown');
+		log.debug('Location selected');
 		// Update both the location store (for UI) and the workflow (for scan flow)
 		locationStore.setSelected(location);
 		scanWorkflow.setLocation(location.id, location.name, pathStr);

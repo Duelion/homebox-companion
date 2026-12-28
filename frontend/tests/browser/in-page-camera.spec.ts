@@ -108,6 +108,8 @@ test('a desktop Camera button opens the in-page camera and adds each photo taken
 });
 
 test('the in-page camera adds additional photos to the chosen image', async ({ page }) => {
+	// Keep the camera button stationary while the options panel opens.
+	await page.emulateMedia({ reducedMotion: 'reduce' });
 	await fakeCamera(page);
 	await selectLocation(page);
 	await uploadPhoto(page);
@@ -299,4 +301,15 @@ test('camera fallback after a successful shot keeps the same card', async ({ pag
 	await dialog.getByRole('button', { name: 'Choose a photo instead' }).click();
 	await (await chooser).setFiles('../tests/assets/single_item_multi_image_2.jpg');
 	await expect(page.getByText('2 photos', { exact: true })).toBeVisible();
+});
+
+test('QR camera fallback keeps the device label and identifier out of logs', async ({ page }) => {
+	const messages: string[] = [];
+	page.on('console', (message) => messages.push(message.text()));
+	await fakeCamera(page, { deny: true });
+	await page.goto('/location');
+	await page.getByTitle('Scan QR Code').click();
+	await expect(page.getByRole('button', { name: 'Try Camera Again' })).toBeVisible();
+	expect(messages.join(' ')).toContain('Using the first available camera');
+	expect(messages.join(' ')).not.toMatch(/Camera 0|camera-0/);
 });

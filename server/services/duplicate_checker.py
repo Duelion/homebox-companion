@@ -66,13 +66,12 @@ class DuplicateChecker:
             return None
 
         normalized = serial.strip().upper()
-        logger.debug(f"Checking for duplicate serial: {normalized}")
 
         # Search Homebox - the query param searches across multiple fields
         try:
             results = await self.client.list_items(query=normalized)
         except Exception as e:
-            logger.warning(f"Failed to search for duplicates: {e}")
+            logger.warning(f"Failed to search for duplicates: {type(e).__name__}")
             return None
 
         items = results.get("items", [])
@@ -93,11 +92,10 @@ class DuplicateChecker:
                         serial_number=full_item.get("serialNumber", ""),
                         location_name=location.name if location else None,
                     )
-                    logger.info(f"Duplicate found: '{match.item_name}' (ID: {match.item_id})")
+                    logger.info("Duplicate found")
                     return match
             except Exception as e:
-                logger.warning(f"Failed to fetch item {item_summary.get('id', '?')}: {e}")
+                logger.warning("Failed to fetch candidate ({})", type(e).__name__)
                 continue
 
-        logger.debug(f"No duplicate found for serial: {normalized}")
         return None

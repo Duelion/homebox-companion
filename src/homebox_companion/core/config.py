@@ -146,6 +146,11 @@ class Settings(BaseSettings):
 
     # Logging configuration
     log_level: str = "INFO"
+    log_llm_content: bool = False
+
+    @property
+    def vision_log_content_enabled(self) -> bool:
+        return self.log_llm_content and self.log_level.upper() in {"DEBUG", "TRACE"}
 
     # Update check configuration
     disable_update_check: bool = False

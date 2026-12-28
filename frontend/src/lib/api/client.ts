@@ -132,7 +132,12 @@ export class ApiError extends Error {
 	status: number;
 	data: unknown;
 
-	constructor(status: number, message: string, data?: unknown) {
+	constructor(
+		status: number,
+		message: string,
+		data?: unknown,
+		readonly requestId?: string
+	) {
 		super(message);
 		this.status = status;
 		this.data = data;
@@ -223,7 +228,7 @@ async function handleUnauthorized(response: Response, scope: string): Promise<bo
 	}
 
 	log.info(
-		`[AUTH 401] Received 401 from ${response.url}, ` +
+		`[AUTH 401] Received 401, ` +
 			`attempting token refresh. Token expiry: ${authStore.expiresAt?.toISOString() ?? 'unknown'}`
 	);
 
@@ -410,7 +415,7 @@ export async function request<T>(endpoint: string, options: RequestOptions = {})
 		});
 	} catch (error) {
 		const networkError = wrapFetchError(error, endpoint, signal);
-		log.error(`Network error for ${endpoint}`, networkError);
+		log.error('Network error for API request', networkError);
 		throw networkError;
 	}
 	assertCurrentScope(scope);
@@ -428,7 +433,7 @@ export async function request<T>(endpoint: string, options: RequestOptions = {})
 					? createTimeoutSignal(options.signal, timeoutMs)
 					: options.signal;
 
-			log.debug(`Retrying ${endpoint} after token refresh`);
+			log.debug('Retrying API request after token refresh');
 			try {
 				response = await fetch(`${BASE_URL}${endpoint}`, {
 					...options,
@@ -437,7 +442,7 @@ export async function request<T>(endpoint: string, options: RequestOptions = {})
 				});
 			} catch (error) {
 				const networkError = wrapFetchError(error, endpoint, retrySignal);
-				log.error(`Network error on retry for ${endpoint}`, networkError);
+				log.error('Network error on retry', networkError);
 				throw networkError;
 			}
 			assertCurrentScope(scope);
@@ -469,7 +474,8 @@ export async function request<T>(endpoint: string, options: RequestOptions = {})
 			typeof errorData === 'object' && errorData !== null && 'detail' in errorData
 				? String((errorData as { detail: unknown }).detail)
 				: `Request failed with status ${response.status}`,
-			errorData
+			errorData,
+			response.headers.get('X-Request-ID') ?? undefined
 		);
 	}
 	assertCurrentScope(scope);
@@ -588,7 +594,7 @@ export async function requestBlobUrl(
 		});
 	} catch (error) {
 		const networkError = wrapFetchError(error, endpoint, signal);
-		log.debug(`Blob request network error for ${endpoint}:`, networkError.message);
+		log.debug('Download failed', networkError);
 		throw networkError;
 	}
 	assertCurrentScope(scope);
@@ -605,7 +611,7 @@ export async function requestBlobUrl(
 					? createTimeoutSignal(opts.signal, timeoutMs)
 					: opts.signal;
 
-			log.debug(`Retrying blob request ${endpoint} after token refresh`);
+			log.debug('Retrying download after token refresh');
 			try {
 				response = await fetch(`${BASE_URL}${endpoint}`, {
 					headers: getHeaders(),
@@ -613,7 +619,7 @@ export async function requestBlobUrl(
 				});
 			} catch (error) {
 				const networkError = wrapFetchError(error, endpoint, retrySignal);
-				log.debug(`Blob request network error on retry for ${endpoint}:`, networkError.message);
+				log.debug('Download retry failed', networkError);
 				throw networkError;
 			}
 			assertCurrentScope(scope);
@@ -622,13 +628,18 @@ export async function requestBlobUrl(
 
 	// Handle other errors
 	if (!response.ok) {
-		log.debug(`Blob request failed for ${endpoint}: ${response.status}`);
+		log.debug(`Download failed with status ${response.status}`);
 		promoteConfiguredKeyFailure(
 			response.status,
 			undefined,
 			`Blob request failed with status ${response.status}`
 		);
-		throw new ApiError(response.status, `Blob request failed with status ${response.status}`);
+		throw new ApiError(
+			response.status,
+			`Blob request failed with status ${response.status}`,
+			undefined,
+			response.headers.get('X-Request-ID') ?? undefined
+		);
 	}
 	assertCurrentScope(scope);
 
@@ -675,7 +686,7 @@ export async function requestFormData<T>(
 	// First attempt
 	let response: Response;
 	try {
-		log.debug(`FormData request to ${endpoint}`);
+		log.debug('Sending form data');
 		response = await fetch(`${BASE_URL}${endpoint}`, {
 			method: 'POST',
 			headers: getHeaders(),
@@ -684,12 +695,12 @@ export async function requestFormData<T>(
 		});
 	} catch (error) {
 		const networkError = wrapFetchError(error, endpoint, signal);
-		log.error(`Network error for ${endpoint}`, networkError);
+		log.error('Network error for API request', networkError);
 		throw networkError;
 	}
 	assertCurrentScope(scope);
 
-	log.debug(`Response from ${endpoint}:`, response.status, response.statusText);
+	log.debug('Form submission status', response.status);
 
 	// Handle 401 with automatic retry after refresh
 	if (!response.ok && response.status === 401) {
@@ -703,7 +714,7 @@ export async function requestFormData<T>(
 					? createTimeoutSignal(options.signal, timeoutMs)
 					: options.signal;
 
-			log.debug(`Retrying FormData request ${endpoint} after token refresh`);
+			log.debug('Retrying form submission after token refresh');
 			try {
 				response = await fetch(`${BASE_URL}${endpoint}`, {
 					method: 'POST',
@@ -711,10 +722,10 @@ export async function requestFormData<T>(
 					body: formData,
 					signal: retrySignal,
 				});
-				log.debug(`Retry response from ${endpoint}:`, response.status, response.statusText);
+				log.debug('Form retry status', response.status);
 			} catch (error) {
 				const networkError = wrapFetchError(error, endpoint, retrySignal);
-				log.error(`Network error on retry for ${endpoint}`, networkError);
+				log.error('Network error on retry', networkError);
 				throw networkError;
 			}
 			assertCurrentScope(scope);
@@ -739,7 +750,8 @@ export async function requestFormData<T>(
 			typeof errorData === 'object' && errorData !== null && 'detail' in errorData
 				? String((errorData as { detail: unknown }).detail)
 				: errorMessage,
-			errorData
+			errorData,
+			response.headers.get('X-Request-ID') ?? undefined
 		);
 	}
 	assertCurrentScope(scope);

@@ -12,6 +12,8 @@
 	import { settingsService } from '#lib/workflows/settings.svelte';
 	import { chatStore } from '#lib/stores/chat.svelte';
 	import LogViewer from '#lib/components/LogViewer.svelte';
+	import RemoteLogPanel from './RemoteLogPanel.svelte';
+	import Activity from '@lucide/svelte/icons/activity';
 	import LogPanel from '#lib/components/settings/LogPanel.svelte';
 
 	const service = settingsService;
@@ -22,31 +24,6 @@
 
 	// Chat transcript state (local to this component)
 	let showChatTranscript = $state(false);
-
-	// Derived values for cleaner templates
-	const serverLogsSubtitleRight = $derived.by(() => {
-		if (!service.serverLogs) return '';
-		const { truncated, total_lines } = service.serverLogs;
-		const shown = truncated && total_lines > 300 ? 300 : total_lines;
-		return truncated ? `Last ${shown} of ${total_lines} lines` : `${total_lines} lines`;
-	});
-
-	const serverLogsFullscreenSubtitle = $derived.by(() => {
-		if (!service.serverLogs?.filename) return undefined;
-		return `${service.serverLogs.filename} • ${serverLogsSubtitleRight}`;
-	});
-
-	const llmDebugLogsSubtitleRight = $derived.by(() => {
-		if (!service.llmDebugLog) return '';
-		const { truncated, total_lines } = service.llmDebugLog;
-		const shown = truncated && total_lines > 300 ? 300 : total_lines;
-		return truncated ? `Last ${shown} of ${total_lines} lines` : `${total_lines} lines`;
-	});
-
-	const llmDebugLogsFullscreenSubtitle = $derived.by(() => {
-		if (!service.llmDebugLog?.filename) return undefined;
-		return `${service.llmDebugLog.filename} • ${llmDebugLogsSubtitleRight}`;
-	});
 </script>
 
 {#snippet logsIcon(className: string)}
@@ -60,13 +37,17 @@
 	</h2>
 
 	<p class="text-body-sm text-neutral-400">
-		View application logs, frontend console output, and AI interaction history for debugging.
+		Server logs cover the whole installation and may include sensitive data from other collections.
+		Downloads include the entire selected file, regardless of filters.
 	</p>
 
 	<button
 		type="button"
 		class="flex w-full items-center gap-2 rounded-xl border border-neutral-700 bg-neutral-800/50 px-4 py-3 text-neutral-400 transition-all hover:bg-neutral-700 hover:text-neutral-100"
-		onclick={() => (showLogsSection = !showLogsSection)}
+		onclick={() => {
+			showLogsSection = !showLogsSection;
+			if (!showLogsSection) service.clearRemoteLogs();
+		}}
 		aria-expanded={showLogsSection}
 		aria-controls={logsId}
 	>
@@ -80,38 +61,23 @@
 
 	<div id={logsId} hidden={!showLogsSection} class="space-y-4">
 		{#if showLogsSection}
-			<!-- Application Logs -->
-			<LogPanel
+			<RemoteLogPanel
 				title="Application Logs"
 				toggleLabel="Show Server Logs"
-				isExpanded={service.showServerLogs}
-				onToggle={() => service.toggleServerLogs()}
-				isLoading={service.isLoading.serverLogs}
-				error={service.errors.serverLogs}
-				isEmpty={!service.serverLogs?.logs}
 				emptyMessage="No server logs available."
-				subtitleLeft={service.serverLogs?.filename ?? undefined}
-				subtitleRight={serverLogsSubtitleRight}
-				fullscreenSubtitle={serverLogsFullscreenSubtitle}
-				onRefresh={() => service.refreshServerLogs()}
-				refreshDisabled={service.isLoading.serverLogs}
-				refreshLoading={service.isLoading.serverLogs}
-				onDownload={() => service.downloadServerLogs()}
-				downloadDisabled={!service.serverLogs?.filename}
-				hasFullscreen={true}
-			>
-				{#snippet icon()}
-					{@render logsIcon('h-4 w-4 text-neutral-400')}
-				{/snippet}
-				{#if service.serverLogs}
-					<LogViewer source={{ type: 'backend', logs: service.serverLogs.logs }} />
-				{/if}
-				{#snippet fullscreenContent()}
-					{#if service.serverLogs}
-						<LogViewer source={{ type: 'backend', logs: service.serverLogs.logs }} maxHeight="" />
-					{/if}
-				{/snippet}
-			</LogPanel>
+				panel={service.serverLogs}
+				kind="application"
+				icon={FileText}
+			/>
+			<RemoteLogPanel
+				title="MCP Activity"
+				toggleLabel="Show MCP Activity"
+				emptyMessage="No MCP activity recorded yet."
+				description="Filter recent tool calls and connection events."
+				panel={service.mcpActivity}
+				kind="mcp"
+				icon={Activity}
+			/>
 
 			<!-- Frontend Logs -->
 			<LogPanel
@@ -164,39 +130,19 @@
 				{/snippet}
 			</LogPanel>
 
-			<!-- LLM Debug Log -->
-			<LogPanel
+			<RemoteLogPanel
 				title="LLM Debug Log"
 				toggleLabel="Show LLM Debug Log"
-				description="Chat and vision interactions. INFO records summaries; DEBUG includes prompts and responses; TRACE also includes tool schemas. Image payloads are omitted."
-				isExpanded={service.showLLMDebugLog}
-				onToggle={() => service.toggleLLMDebugLog()}
-				isLoading={service.isLoading.llmDebugLog}
-				error={service.errors.llmDebugLog}
-				isEmpty={!service.llmDebugLog?.logs}
 				emptyMessage="No LLM debug log files found."
-				subtitleLeft={service.llmDebugLog?.filename ?? undefined}
-				subtitleRight={llmDebugLogsSubtitleRight}
-				fullscreenSubtitle={llmDebugLogsFullscreenSubtitle}
-				onRefresh={() => service.refreshLLMDebugLog()}
-				refreshDisabled={service.isLoading.llmDebugLog}
-				refreshLoading={service.isLoading.llmDebugLog}
-				onDownload={() => service.downloadLLMDebugLogs()}
-				downloadDisabled={!service.llmDebugLog?.filename}
-				hasFullscreen={true}
-			>
-				{#snippet icon()}
-					<Code class="size-4 text-neutral-400" size={16} strokeWidth={1.5} />
-				{/snippet}
-				{#if service.llmDebugLog}
-					<LogViewer source={{ type: 'backend', logs: service.llmDebugLog.logs }} />
-				{/if}
-				{#snippet fullscreenContent()}
-					{#if service.llmDebugLog}
-						<LogViewer source={{ type: 'backend', logs: service.llmDebugLog.logs }} maxHeight="" />
-					{/if}
-				{/snippet}
-			</LogPanel>
+				description={service.config?.log_llm_content === undefined
+					? 'Vision logging status is unknown. Files may contain private prompts and responses.'
+					: service.config.log_llm_content
+						? 'Vision text logging is on. Prompts and responses can contain private inventory data. Chat records contain metadata only.'
+						: 'Vision text logging is off. Older files may contain private prompts and responses.'}
+				panel={service.llmDebugLog}
+				kind="llm"
+				icon={Code}
+			/>
 		{/if}
 	</div>
 </section>
