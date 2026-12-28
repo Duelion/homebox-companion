@@ -418,8 +418,7 @@ def test_live_mcp_writer(tmp_path, homebox_test_account, homebox_key_factory):
         assert update["quantity_change"]["unit_delta"] == 1
         assert tag in update["tag_ids"]
         assert _call(client, "get_item", item_id=item)["item"]["manufacturer"] == "ACME"
-        # Avoid racing the older Homebox background thumbnail writer when
-        # immediately removing files. Exercise real photos in the file host test.
+        # The file host test also covers photos.
         document = BytesIO()
         Image.new("RGB", (20, 20), "green").save(document, format="PDF")
         uploaded = upstream.post(

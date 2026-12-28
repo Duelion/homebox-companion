@@ -1,5 +1,5 @@
-/** Homebox v0.26.2/v0.27.0 repo.AssetID JSON contract: strip hyphens, parse int64.
- * https://github.com/sysadminsmedia/homebox/blob/v0.27.0/backend/internal/data/repo/asset_id_type.go
+/** Homebox v0.27.1 repo.AssetID JSON contract: strip hyphens, parse int64.
+ * https://github.com/sysadminsmedia/homebox/blob/v0.27.1/backend/internal/data/repo/asset_id_type.go
  * Keep zero explicit (Homebox treats it as unassigned); blank means automatic assignment.
  */
 export const ASSET_ID_ERROR =

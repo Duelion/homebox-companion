@@ -64,10 +64,8 @@ def _configure_loguru_for_tests():
 # Test Infrastructure Constants
 # ---------------------------------------------------------------------------
 
-HOMEBOX_IMAGES = {
-    "0.27.1": "ghcr.io/sysadminsmedia/homebox@sha256:9d0b64776c694f018c0ca06faf52105a33ca376024f46bb58e6ab0e2b728bb61",
-    "0.26.2": "ghcr.io/sysadminsmedia/homebox@sha256:b1ad7e3c63f732a5f6daa466e8116be4f545b3b120383a64dcb62beb00a660cc",
-}
+HOMEBOX_VERSION = "0.27.1"
+HOMEBOX_IMAGE = "ghcr.io/sysadminsmedia/homebox@sha256:9d0b64776c694f018c0ca06faf52105a33ca376024f46bb58e6ab0e2b728bb61"
 HOMEBOX_CONTAINER_PORT = 7745
 
 # Demo user credentials (created automatically by HBOX_DEMO=true)
@@ -361,38 +359,13 @@ def mock_label_printer() -> Generator[MockLabelPrinter]:
 # ---------------------------------------------------------------------------
 
 
-def homebox_at_least(version: str, minimum: str) -> bool:
-    """Compare dotted versions numerically so newer pinned images still run gated tests."""
-    return tuple(int(part) for part in version.split(".")) >= tuple(int(part) for part in minimum.split("."))
-
-
-@pytest.fixture(scope="session")
-def homebox_version() -> str:
-    """Return the explicitly supported Homebox version selected for this run."""
-    version = os.environ.get("TEST_HOMEBOX_VERSION", "0.27.1").strip()
-    if version not in HOMEBOX_IMAGES:
-        pytest.fail(
-            f"Unsupported TEST_HOMEBOX_VERSION={version!r}; choose one of {', '.join(HOMEBOX_IMAGES)}",
-            pytrace=False,
-        )
-    return version
-
-
-@pytest.fixture(scope="session")
-def homebox_image(homebox_version: str) -> str:
-    """Resolve a version only through the reviewed digest allowlist."""
-    return HOMEBOX_IMAGES[homebox_version]
-
-
 @pytest.fixture(scope="session")
 def homebox_container(
     mock_label_printer: MockLabelPrinter,
-    homebox_version: str,
-    homebox_image: str,
 ) -> Generator[tuple[str, str]]:
     """Start a disposable Homebox Docker container for the test session.
 
-    The container runs the selected digest-pinned supported Homebox version with
+    The container runs the digest-pinned Homebox release with
     ``HBOX_DEMO=true`` which auto-populates sample data and creates the
     ``demo@example.com`` / ``demodemo`` user.  The label maker print command
     is configured to POST the label PNG to the ``mock_label_printer``
@@ -411,7 +384,7 @@ def homebox_container(
     try:
         server = HomeboxDockerServer(
             name=container_name,
-            image=homebox_image,
+            image=HOMEBOX_IMAGE,
             environment={
                 "HBOX_DEMO": "true",
                 "HBOX_DEMO_PASSWORD": DEMO_PASSWORD,
@@ -427,7 +400,7 @@ def homebox_container(
         server.start()
         _wait_for_demo_seed(server.name)
         _wait_for_homebox(server.base_url)
-        _assert_homebox_version(server.base_url, homebox_version)
+        _assert_homebox_version(server.base_url, HOMEBOX_VERSION)
         yield server.base_url, container_name
     finally:
         server.remove() if "server" in locals() else subprocess.run(
@@ -578,13 +551,13 @@ class HomeboxKey:
 
 
 @pytest.fixture(scope="session")
-def isolated_homebox_server(homebox_version: str, homebox_image: str) -> Generator[HomeboxDockerServer]:
+def isolated_homebox_server() -> Generator[HomeboxDockerServer]:
     """Run production Homebox with persistent test-only storage for upstream contracts."""
     _require_docker()
     suffix = uuid.uuid4().hex[:10]
     server = HomeboxDockerServer(
         name=f"homebox-isolated-{suffix}",
-        image=homebox_image,
+        image=HOMEBOX_IMAGE,
         volume=f"homebox-isolated-data-{suffix}",
         environment={
             "HBOX_DEMO": "false",
@@ -593,7 +566,7 @@ def isolated_homebox_server(homebox_version: str, homebox_image: str) -> Generat
             "HBOX_OPTIONS_ALLOW_LOCAL_LOGIN": "true",
             "HBOX_OPTIONS_ALLOW_ANALYTICS": "false",
             "HBOX_AUTH_API_KEY_PEPPER": "homebox-companion-isolated-test-pepper-value-at-least-32-bytes",
-            # Each test registers its own account; 0.27 otherwise throttles
+            # Each test registers its own account; Homebox otherwise throttles
             # registration to five per minute. No test exercises Homebox's limits.
             "HBOX_AUTH_RATE_LIMIT_ENABLED": "false",
         },
@@ -601,7 +574,7 @@ def isolated_homebox_server(homebox_version: str, homebox_image: str) -> Generat
     try:
         server.start()
         _wait_for_status(server)
-        _assert_homebox_version(server.base_url, homebox_version)
+        _assert_homebox_version(server.base_url, HOMEBOX_VERSION)
         yield server
     finally:
         server.remove()
@@ -991,7 +964,7 @@ async def _cleanup_entities(client: HomeboxClient, auth: HomeboxAuth, entity_ids
     for entity_id in reversed(entity_ids):
         try:
             await _wait_for_photo_thumbnail(client, auth, entity_id)
-            # Homebox 0.26 uses the same entity endpoint for items and locations.
+            # Homebox uses the same entity endpoint for items and locations.
             await client.delete_item(auth.token, entity_id)
         except HomeboxAPIError as exc:
             if exc.context.get("status_code") != 404:

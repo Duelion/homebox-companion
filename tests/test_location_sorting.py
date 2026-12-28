@@ -122,9 +122,6 @@ class _LocationClient:
     async def get_location_tree(self, token: str, *, with_items: bool = False) -> list[dict[str, Any]]:
         return self.tree
 
-    async def get_version(self, token: str) -> str:
-        return "0.27.0"
-
     async def list_items(self, token: str, *, include_archived: bool, page: int, page_size: int) -> dict[str, Any]:
         self.requested_item_pages.append(page)
         return {

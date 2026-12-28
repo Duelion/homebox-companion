@@ -1,6 +1,6 @@
-"""Homebox v0.26.2/v0.27.0 repo.AssetID JSON contract.
+"""Homebox v0.27.1 repo.AssetID JSON contract.
 
-https://github.com/sysadminsmedia/homebox/blob/v0.27.0/backend/internal/data/repo/asset_id_type.go
+https://github.com/sysadminsmedia/homebox/blob/v0.27.1/backend/internal/data/repo/asset_id_type.go
 Hyphens are removed before int64 parsing. Blank leaves automatic assignment enabled.
 """
 

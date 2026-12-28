@@ -111,7 +111,6 @@ async def create_items(
 
     for index, item_input in enumerate(request.items):
         # Explicit container takes precedence over item/request location.
-        # In 0.26, location_id and parent_id both map to the API's parentId field
         parent_id = item_input.parent_id or item_input.location_id or request.location_id
         selected_location_id = item_input.location_id or request.location_id
 

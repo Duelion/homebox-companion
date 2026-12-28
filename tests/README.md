@@ -96,10 +96,9 @@ uv run pytest -m live `
   tests/test_item_relationships_live.py
 ```
 
-The default is digest-pinned Homebox 0.27.1. CI runs this same allowlist against
-both 0.27.1 and 0.26.2. To reproduce the compatibility job locally, set
-`TEST_HOMEBOX_VERSION=0.26.2`; unsupported versions fail before Docker starts,
-and each container's reported build version must match the selected version.
+Local tests and CI use the same Homebox 0.27.1 image, pinned by digest in
+[conftest.py](conftest.py). Each container must report that version before
+tests run.
 The isolated server disables Homebox's authentication rate limits so per-test
 account registration is not throttled. As a fallback, the fixture retries only
 HTTP 429 responses, honors `Retry-After`, and makes at most four attempts within
@@ -243,7 +242,7 @@ appropriate Python suites.
 | Trigger | Checks |
 | --- | --- |
 | Push to `dev` or any pull request | Python quality checks and default pytest, plus frontend type checks, lint, formatting and unit tests |
-| Push to `main` or manual **Validate** run | Quick checks plus the frontend build, browser and visual tests, full-stack smoke test, both Homebox versions and production container storage |
+| Push to `main` or manual **Validate** run | Quick checks plus the frontend build, browser and visual tests, full-stack smoke test, Homebox live tests and production container storage |
 | Release or prerelease | Reuse or wait for full validation of the exact release commit. Run it inline if absent. |
 | Manual Docker build | Fresh full validation before building |
 
@@ -264,7 +263,7 @@ and `npm --prefix frontend audit --package-lock-only`. The [audit workflow](../.
 documents any temporary exceptions and their expiry dates.
 
 Python checks use the committed `uv.lock` and frontend checks use `npm ci`.
-The Homebox matrix uses a sentinel key and the seven-file allowlist above.
+The Homebox live job uses a sentinel key and the test files listed above.
 Paid AI tests stay opt-in.
 
 CI runs `ty check --error-on-warning` so both type errors and warnings fail the
@@ -309,8 +308,7 @@ default tag, language and instructions), compatibility with existing config-dire
 mounts, and failure before readiness on an unwritable mount,
 without changing existing user volumes. Log checks cover viewing and downloading
 unchanged historical files through both Homebox authentication modes, including
-denial after credentials are invalidated. `TEST_HOMEBOX_VERSION` selects the supported
-upstream version through the existing isolated-server fixture. CI builds the image
+denial after credentials are invalidated. CI builds the image
 once in the production-container job and runs these tests against Homebox 0.27.1.
 
 
@@ -324,9 +322,8 @@ a single worker.
 ## MCP file interoperability
 
 Set HBC_TEST_CADDY to the absolute path of a trusted Caddy 2.10.2 executable.
-Run the following test with each supported TEST_HOMEBOX_VERSION. It starts a
-loopback-only proxy with the admin API off, a real Companion server in a test
-thread and disposable Homebox. Companion File Host uploads and downloads a JPEG
+The test starts a loopback-only proxy with the admin API off, a real Companion
+server in a test thread and disposable Homebox. Companion File Host uploads and downloads a JPEG
 and a PDF, verifies the bytes and replays both upload keys. This test skips if
 HBC_TEST_CADDY is unset. It uses no external provider.
 

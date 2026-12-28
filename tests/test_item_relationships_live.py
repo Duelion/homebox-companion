@@ -8,7 +8,7 @@ from typing import Any
 
 import httpx
 import pytest
-from conftest import HomeboxAuth, HomeboxTestAccount, homebox_at_least
+from conftest import HomeboxAuth, HomeboxTestAccount
 from pydantic import SecretStr, ValidationError
 
 from homebox_companion import HomeboxClient, ItemCreate
@@ -27,9 +27,6 @@ from server.app import create_app
 from server.dependencies import get_gateway, get_verified_gateway
 
 pytestmark = pytest.mark.live
-
-# First Homebox version with explicit location overrides and a resolved ``location``.
-OVERRIDES = "0.27.0"
 
 
 @pytest.fixture
@@ -53,29 +50,14 @@ async def _fresh_item(account: HomeboxTestAccount, auth: HomeboxAuth, item_id: s
     return response.json()
 
 
-async def _nearest_location_id(account: HomeboxTestAccount, auth: HomeboxAuth, item_id: str) -> str | None:
-    """Walk typed parents to the first location, as Homebox resolves inherited locations."""
-    item = await _fresh_item(account, auth, item_id)
-    while (parent := item.get("parent")) is not None:
-        if parent["entityType"]["isLocation"]:
-            return parent["id"]
-        item = await _fresh_item(account, auth, parent["id"])
-    return None
-
-
 async def _assert_physical_location(
     account: HomeboxTestAccount,
     auth: HomeboxAuth,
-    homebox_version: str,
     item_id: str,
     expected_location_id: str,
 ) -> None:
-    """Check the resolved location in 0.27 and the nearest location ancestor in 0.26."""
-    if homebox_at_least(homebox_version, OVERRIDES):
-        item = await _fresh_item(account, auth, item_id)
-        assert item["location"]["id"] == expected_location_id
-        return
-    assert await _nearest_location_id(account, auth, item_id) == expected_location_id
+    item = await _fresh_item(account, auth, item_id)
+    assert item["location"]["id"] == expected_location_id
 
 
 @asynccontextmanager
@@ -121,7 +103,6 @@ async def _set_override(client: HomeboxClient, auth: HomeboxAuth, item: dict[str
 
 @pytest.mark.asyncio
 async def test_inherited_location_follows_container_after_mcp_and_http_edits(
-    homebox_version: str,
     homebox_test_account: HomeboxTestAccount,
     homebox_client: HomeboxClient,
     homebox_auth: HomeboxAuth,
@@ -138,26 +119,26 @@ async def test_inherited_location_follows_container_after_mcp_and_http_edits(
     before = await _fresh_item(homebox_test_account, homebox_auth, child["id"])
     assert before["parent"]["id"] == container["id"]
     assert before.get("locationId") is None
-    await _assert_physical_location(homebox_test_account, homebox_auth, homebox_version, child["id"], first["id"])
+    await _assert_physical_location(homebox_test_account, homebox_auth, child["id"], first["id"])
 
     tool = UpdateItemTool()
     await tool.execute(homebox_client, token, tool.Params(item_id=child["id"], notes="MCP ordinary edit"))
     after_mcp = await _fresh_item(homebox_test_account, homebox_auth, child["id"])
     assert after_mcp["parent"]["id"] == container["id"]
     assert after_mcp.get("locationId") is None
-    await _assert_physical_location(homebox_test_account, homebox_auth, homebox_version, child["id"], first["id"])
+    await _assert_physical_location(homebox_test_account, homebox_auth, child["id"], first["id"])
 
     await tool.execute(homebox_client, token, tool.Params(item_id=container["id"], location_id=second["id"]))
     after_container_move = await _fresh_item(homebox_test_account, homebox_auth, child["id"])
     assert after_container_move["parent"]["id"] == container["id"]
     assert after_container_move.get("locationId") is None
-    await _assert_physical_location(homebox_test_account, homebox_auth, homebox_version, child["id"], second["id"])
+    await _assert_physical_location(homebox_test_account, homebox_auth, child["id"], second["id"])
 
     await _http_edit(homebox_client, homebox_auth, child["id"])
     after_http = await _fresh_item(homebox_test_account, homebox_auth, child["id"])
     assert after_http["parent"]["id"] == container["id"]
     assert after_http.get("locationId") is None
-    await _assert_physical_location(homebox_test_account, homebox_auth, homebox_version, child["id"], second["id"])
+    await _assert_physical_location(homebox_test_account, homebox_auth, child["id"], second["id"])
 
 
 @pytest.mark.asyncio
@@ -216,7 +197,6 @@ async def test_edits_keep_every_existing_field(
 
 @pytest.mark.asyncio
 async def test_scan_create_then_asset_id_keeps_details_and_placement(
-    homebox_version: str,
     homebox_test_account: HomeboxTestAccount,
     homebox_client: HomeboxClient,
     homebox_auth: HomeboxAuth,
@@ -229,12 +209,10 @@ async def test_scan_create_then_asset_id_keeps_details_and_placement(
     basement = await homebox_client.create_location(token, "Scan basement")
     cleanup_locations.extend((garage["id"], basement["id"]))
     box = await _create_item(homebox_client, homebox_auth, cleanup_items, "Scan box", garage["id"])
-    overrides = homebox_at_least(homebox_version, OVERRIDES)
-    if overrides:
-        # The box sits on a shelf in the basement but is stored in the garage, so the
-        # garage's item picker offers it even though its parent chain leads elsewhere.
-        shelf = await _create_item(homebox_client, homebox_auth, cleanup_items, "Scan shelf", basement["id"])
-        await _set_override(homebox_client, homebox_auth, box, shelf["id"], garage["id"])
+    # The box sits on a shelf in the basement but is stored in the garage, so the
+    # garage's item picker offers it even though its parent chain leads elsewhere.
+    shelf = await _create_item(homebox_client, homebox_auth, cleanup_items, "Scan shelf", basement["id"])
+    await _set_override(homebox_client, homebox_auth, box, shelf["id"], garage["id"])
 
     async with _companion(homebox_client, homebox_auth) as client:
         created = await client.post(
@@ -264,14 +242,12 @@ async def test_scan_create_then_asset_id_keeps_details_and_placement(
     assert hammer["manufacturer"] == "Acme"
     assert hammer["serialNumber"] == "SN-SCAN"
     assert [(field["name"], field["textValue"]) for field in hammer["fields"]] == [("Weight", "1kg")]
-    await _assert_physical_location(homebox_test_account, homebox_auth, homebox_version, result["id"], garage["id"])
-    if overrides:
-        assert hammer["locationId"] == garage["id"]
+    assert hammer["location"]["id"] == garage["id"]
+    assert hammer["locationId"] == garage["id"]
 
 
 @pytest.mark.asyncio
 async def test_scan_under_box_in_selected_location_keeps_inheriting(
-    homebox_version: str,
     homebox_test_account: HomeboxTestAccount,
     homebox_client: HomeboxClient,
     homebox_auth: HomeboxAuth,
@@ -295,7 +271,7 @@ async def test_scan_under_box_in_selected_location_keeps_inheriting(
     nail = await _fresh_item(homebox_test_account, homebox_auth, result["id"])
     assert nail["parent"]["id"] == box["id"]
     assert nail.get("locationId") is None
-    await _assert_physical_location(homebox_test_account, homebox_auth, homebox_version, result["id"], garage["id"])
+    assert nail["location"]["id"] == garage["id"]
 
 
 @pytest.mark.asyncio
@@ -333,7 +309,6 @@ async def test_summary_tools_classify_parents_from_real_list_responses(
 
 @pytest.mark.asyncio
 async def test_detail_tools_report_container_and_location(
-    homebox_version: str,
     homebox_client: HomeboxClient,
     homebox_auth: HomeboxAuth,
     cleanup_items: list[str],
@@ -347,12 +322,10 @@ async def test_detail_tools_report_container_and_location(
     await homebox_client.ensure_asset_ids(token)
     by_id = GetItemTool()
     by_asset = GetItemByAssetIdTool()
-    # 0.26 details have no resolved location for items nested in another item.
-    nested_location = location["id"] if homebox_at_least(homebox_version, OVERRIDES) else None
 
     for item, expected_parent, expected_location in (
         (container, None, location["id"]),
-        (child, container["id"], nested_location),
+        (child, container["id"], location["id"]),
     ):
         asset_id = (await homebox_client.get_item(token, item["id"]))["assetId"]
         assert asset_id
@@ -368,15 +341,11 @@ async def test_detail_tools_report_container_and_location(
 
 @pytest.mark.asyncio
 async def test_location_filter_reports_overridden_nested_item_there(
-    homebox_version: str,
     homebox_client: HomeboxClient,
     homebox_auth: HomeboxAuth,
     cleanup_items: list[str],
     cleanup_locations: list[str],
 ) -> None:
-    if not homebox_at_least(homebox_version, OVERRIDES):
-        pytest.skip("Explicit location overrides require Homebox 0.27.0")
-
     token = homebox_auth.token
     first = await homebox_client.create_location(token, "Filter location A")
     second = await homebox_client.create_location(token, "Filter location B")
@@ -400,10 +369,17 @@ async def test_location_filter_reports_overridden_nested_item_there(
     assert sibling["id"] not in first_ids | second_ids
     assert child["id"] not in first_ids
 
+    # Recursive totals count the container and inheriting sibling in A, the override in B.
+    async with _companion(homebox_client, homebox_auth) as client:
+        response = await client.get("/api/locations/tree?include_item_totals=true")
+    assert response.status_code == 200
+    counts = {node["id"]: node["totalItemCount"] for node in response.json()}
+    assert counts[first["id"]] == 2
+    assert counts[second["id"]] == 1
+
 
 @pytest.mark.asyncio
 async def test_mcp_intentional_moves(
-    homebox_version: str,
     homebox_test_account: HomeboxTestAccount,
     homebox_client: HomeboxClient,
     homebox_auth: HomeboxAuth,
@@ -424,12 +400,12 @@ async def test_mcp_intentional_moves(
     await tool.execute(homebox_client, token, tool.Params(item_id=child["id"], parent_id=container["id"]))
     under_container = await _fresh_item(homebox_test_account, homebox_auth, child["id"])
     assert under_container["parent"]["id"] == container["id"]
-    await _assert_physical_location(homebox_test_account, homebox_auth, homebox_version, child["id"], first["id"])
+    await _assert_physical_location(homebox_test_account, homebox_auth, child["id"], first["id"])
 
     await tool.execute(homebox_client, token, tool.Params(item_id=child["id"], location_id=second["id"]))
     at_second = await _fresh_item(homebox_test_account, homebox_auth, child["id"])
     assert at_second["parent"]["id"] == second["id"]
-    await _assert_physical_location(homebox_test_account, homebox_auth, homebox_version, child["id"], second["id"])
+    await _assert_physical_location(homebox_test_account, homebox_auth, child["id"], second["id"])
 
     await tool.execute(homebox_client, token, tool.Params(item_id=child["id"], clear_parent=True))
     top_level = await _fresh_item(homebox_test_account, homebox_auth, child["id"])
@@ -439,16 +415,12 @@ async def test_mcp_intentional_moves(
 
 @pytest.mark.asyncio
 async def test_explicit_location_override_survives_edits_and_clears_on_parent_change(
-    homebox_version: str,
     homebox_test_account: HomeboxTestAccount,
     homebox_client: HomeboxClient,
     homebox_auth: HomeboxAuth,
     cleanup_items: list[str],
     cleanup_locations: list[str],
 ) -> None:
-    if not homebox_at_least(homebox_version, OVERRIDES):
-        pytest.skip("Explicit location overrides require Homebox 0.27.0")
-
     token = homebox_auth.token
     first = await homebox_client.create_location(token, "Override location A")
     second = await homebox_client.create_location(token, "Override location B")
@@ -553,7 +525,7 @@ async def test_detail_custom_fields_survive_unrelated_edit(
     cleanup_items: list[str],
     cleanup_locations: list[str],
 ) -> None:
-    """Both detail tools expose official fields in the version/auth fixture matrix."""
+    """Both detail tools expose official fields with either authentication mode."""
     token = homebox_auth.token
     location = await homebox_client.create_location(token, "Custom field detail location")
     cleanup_locations.append(location["id"])
@@ -595,8 +567,7 @@ async def test_detail_custom_fields_survive_unrelated_edit(
 
 
 @pytest.mark.asyncio
-async def test_explicit_override_controls_match_reported_homebox_version(
-    homebox_version: str,
+async def test_setting_and_clearing_override_preserves_parent(
     homebox_test_account: HomeboxTestAccount,
     homebox_client: HomeboxClient,
     homebox_auth: HomeboxAuth,
@@ -611,13 +582,7 @@ async def test_explicit_override_controls_match_reported_homebox_version(
     child = await _create_item(homebox_client, homebox_auth, cleanup_items, "Explicit control child", parent["id"])
     tool = UpdateItemTool()
     params = tool.Params(item_id=child["id"], location_override_id=other["id"])
-    if not homebox_at_least(homebox_version, OVERRIDES):
-        with pytest.raises(ValueError, match="recognized Homebox version"):
-            await tool.execute(homebox_client, token, params)
-        await tool.execute(homebox_client, token, tool.Params(item_id=child["id"], notes="ordinary 0.26 update"))
-        unchanged = await _fresh_item(homebox_test_account, homebox_auth, child["id"])
-        assert unchanged["parent"]["id"] == parent["id"]
-        return
+
     await tool.execute(homebox_client, token, params)
     overridden = await _fresh_item(homebox_test_account, homebox_auth, child["id"])
     assert overridden["parent"]["id"] == parent["id"]

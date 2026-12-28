@@ -3,6 +3,8 @@
 See the [Quick Start](../README.md#-quick-start) for a basic Docker deployment and
 [`.env.example`](../.env.example) for configuration variables.
 
+Upgrade Homebox to [the supported release](homebox-compatibility.md) before updating Companion.
+
 ## Compose configuration
 
 The repository Compose file reads `HBC_HOMEBOX_URL` from the environment or a
@@ -237,11 +239,11 @@ Companion does not renew Homebox API keys automatically. Check the chosen expiry
 when creating a key. To rotate it, create a replacement, update the Companion
 server environment, restart Companion and verify its connection, then revoke the
 old key in Homebox. See [Homebox compatibility](homebox-compatibility.md#api-key-expiry)
-for version-specific expiry behavior.
+for the default expiry.
 
 Homebox requires its own stable `HBOX_AUTH_API_KEY_PEPPER` of at least 32 bytes;
 changing it invalidates issued keys. Configure it on **Homebox**, never on
-Companion. See the [Homebox v0.27 configuration documentation](https://github.com/sysadminsmedia/homebox/blob/v0.27.0/docs/src/content/docs/en/quick-start/configure/index.mdx).
+Companion. See the [Homebox v0.27.1 configuration documentation](https://github.com/sysadminsmedia/homebox/blob/v0.27.1/docs/src/content/docs/en/quick-start/configure/index.mdx).
 
 ### Private MCP profiles
 
@@ -406,10 +408,6 @@ a single-use GET or PUT under the same profile. Keep transfer headers private.
 Targets expire after five minutes, on consumption or restart. After a lost upload
 reply, start a fresh call with the same metadata, digest and UUID, omitting spent
 `requestState`. A completed receipt skips transfer. Do not log bodies or headers.
-
-On Homebox 0.26.2, rapid writes immediately after deleting a newly uploaded photo
-intermittently triggered a Homebox SQLite lock in testing. Treat any resulting
-unknown outcome as requiring reconciliation, including possible file changes.
 
 **Breaking change.** The old `/api/mcp/v1` helper and Python `ToolExecutor` are
 retired. Reconnect through Streamable HTTP and rediscover with `tools/list`.

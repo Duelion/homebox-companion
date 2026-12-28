@@ -21,7 +21,7 @@ NESTED_ITEM = {
     "location": {"id": "workshop", "name": "Workshop"},
 }
 
-# GET /v1/entities summaries (0.26.2 and 0.27.0) load the parent without its
+# GET /v1/entities summaries load the parent without its
 # entity type and carry no resolved location.
 LOCATIONS = [{"id": "workshop", "name": "Workshop"}, {"id": "garage", "name": "Garage"}]
 DIRECT_SUMMARY = {"id": "saw", "name": "Saw", "parent": {"id": "workshop", "name": "Workshop", "tags": []}}
@@ -63,7 +63,7 @@ def test_direct_location_has_no_parent_item() -> None:
 
 
 def test_omitted_location_with_item_parent_has_no_location() -> None:
-    """0.27 omits ``location`` when no location ancestor exists."""
+    """Homebox omits ``location`` when no location ancestor exists."""
     result = ItemView.from_dict(
         {"id": "drill", "parent": {"id": "toolchest", "name": "Toolchest", "entityType": {"isLocation": False}}}
     )
@@ -198,7 +198,7 @@ async def test_summary_tools_classify_real_summaries_without_fetching_details(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("params", [{"location_id": "garage"}, {"location_name": "garage"}])
 async def test_location_filtered_list_reports_filtered_location_for_nested_items(params: dict[str, str]) -> None:
-    """A nested result of a 0.27 location filter is an override match, so it lives there."""
+    """A nested result of a location filter is an override match, so it lives there."""
     client = _summary_client(NESTED_SUMMARY)
     tool = ListItemsTool()
 
@@ -292,7 +292,7 @@ async def test_delete_confirmation_uses_physical_location_not_container() -> Non
 
 @pytest.mark.asyncio
 async def test_delete_confirmation_does_not_label_container_as_location() -> None:
-    """0.26 nested details, and 0.27 ones without a location ancestor, have a typed parent and no location."""
+    """A nested item without a location ancestor has a typed parent and no resolved location."""
     client = MagicMock()
     client.get_item = AsyncMock(
         return_value={

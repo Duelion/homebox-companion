@@ -1,13 +1,18 @@
 # Homebox compatibility
 
-Companion is tested with Homebox **0.26.2 and 0.27.1**. Homebox API keys require
-Homebox 0.26.0 or newer. Username/password login is also available, but does not
-add support for older inventory APIs. See the [testing guide](../tests/README.md)
-for the integration test matrix and commands.
+Companion supports **[Homebox 0.27.1](https://github.com/sysadminsmedia/homebox/releases/tag/v0.27.1)**
+for the web app, in-app chat and external MCP server. Upgrade older Homebox
+instances before updating Companion. Both API keys and password login work
+with this release.
+
+We target one stable Homebox release at a time. To advance the baseline,
+review the upstream API changes, update the version and image digest in
+[the live fixtures](../tests/conftest.py) and run the [live suite](../tests/README.md#live-homebox-tests).
+Keep one implementation of each operation.
 
 ## Parent containers and physical locations
 
-On Homebox 0.27+, AI Chat can keep an item's parent container while setting a
+AI Chat and MCP can keep an item's parent container while setting a
 separate physical location, or clear that override to follow the parent chain.
 
 For integrations using the `update_item` tool:
@@ -16,14 +21,15 @@ For integrations using the `update_item` tool:
 - `clear_location_override` clears that override so the item follows its parent.
 - `location_id` moves the item directly into a location.
 
-Explicit overrides require a recognized Homebox version of 0.27.0 or newer.
+Companion checks the server version before setting or clearing an override. It
+rejects these writes if the version is unknown or older than 0.27.1.
 
-## Typed custom field display in Homebox 0.27.0
+## Typed custom field display in Homebox 0.27.1
 
-Homebox 0.27.0 stores numeric and boolean custom fields correctly, but its item
+Homebox 0.27.1 stores numeric and boolean custom fields correctly, but its item
 detail page can display those values as blank. Companion preserves the stored
 values. The [optional Homebox frontend patch](upstream/README.md) addresses this
-display issue; it is separate from Companion.
+display issue in Homebox itself.
 
 ## API key expiry
 

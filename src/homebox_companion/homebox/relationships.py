@@ -1,8 +1,7 @@
 """Build Homebox item request bodies that preserve existing data.
 
-Homebox's item PUT is a full replace in every supported version: omitted
-scalars are zeroed, omitted dates cleared, custom fields missing from
-``fields`` deleted, and (0.27) an omitted ``locationId`` override dropped.
+Homebox replaces the entire item on PUT. Omitting scalars, dates, custom
+fields or the physical location override clears their stored values.
 """
 
 import re
@@ -23,9 +22,9 @@ def item_relationship_payload(
 ) -> dict[str, Any]:
     """Preserve an existing explicit location only while its parent is unchanged.
 
-    ``location_id`` is the legacy move operation: it names the new parent
-    location. Homebox's own ``locationId`` is a sparse override for an item
-    nested under another item, not the resolved ``location.id`` read field.
+    ``location_id`` moves the item directly into a location. Homebox uses
+    ``locationId`` for a nested item's explicit override and ``location.id``
+    for its resolved location.
     """
     current_parent = current.get("parent") or {}
     existing_parent_id = current_parent.get("id")
@@ -138,7 +137,7 @@ def validate_placement_changes(
     location_override_id: str | None = None,
     clear_location_override: bool = False,
 ) -> None:
-    """Validate legacy and explicit placement operations before any mutation."""
+    """Validate parent changes and physical overrides before any mutation."""
     if sum((parent_id is not None, location_id is not None, clear_parent)) > 1:
         raise ValueError("Pass only one of parent_id, location_id or clear_parent")
     if location_override_id is not None and clear_location_override:
@@ -195,11 +194,11 @@ async def preflight_item_placement(
         try:
             version = await get_version()
             match = re.match(r"^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$", version or "")
-            supported = bool(match and tuple(map(int, match.groups())) >= (0, 27, 0))
+            supported = bool(match and tuple(map(int, match.groups())) >= (0, 27, 1))
         except Exception:
             supported = False
         if not supported:
-            raise ValueError("Physical location override controls require a recognized Homebox version 0.27.0 or newer")
+            raise ValueError("Physical location override controls require a recognized Homebox version 0.27.1 or newer")
     effective_parent = parent_id or (current.get("parent") or {}).get("id")
     if parent_id == item_id:
         raise ValueError("An item cannot be its own parent")
@@ -252,7 +251,7 @@ class ItemPlacement(BaseModel):
         default=None,
         description=(
             "Physical location override; keeps the parent item. May combine with parent_id to set both. "
-            "Conflicts with location_id, clear_parent and clear_location_override. Requires Homebox 0.27+."
+            "Conflicts with location_id, clear_parent and clear_location_override."
         ),
     )
     clear_location_override: bool = Field(
@@ -260,7 +259,7 @@ class ItemPlacement(BaseModel):
         strict=True,
         description=(
             "Use parent-chain location; clear only the physical location override. May combine with parent_id. "
-            "Conflicts with location_id, clear_parent and location_override_id. Requires Homebox 0.27+."
+            "Conflicts with location_id, clear_parent and location_override_id."
         ),
     )
 

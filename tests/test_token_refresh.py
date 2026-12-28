@@ -1,6 +1,6 @@
 """Unit tests for token refresh response normalization.
 
-Homebox (sysadminsmedia) >= 0.24 returns the refreshed token from
+Homebox returns the refreshed token from
 ``GET /users/refresh`` in a field named ``raw`` (``UserAuthTokenDetail``),
 unlike login which returns ``token`` (``TokenResponse``). These tests pin
 the normalization so a "successful" refresh never yields an empty token.
@@ -60,8 +60,16 @@ async def _client_returning(payload: Any, status_code: int = 200) -> AsyncGenera
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("payload", [{"jwt": "unrelated"}, {"accessToken": "unrelated"}, {"token": "Bearer "}, []])
+async def test_login_requires_a_usable_token_field(payload: Any) -> None:
+    async with _client_with_response(lambda _: httpx.Response(200, json=payload)) as client:
+        with pytest.raises(HomeboxAuthError, match="usable token"):
+            await client.login("user@example.test", "test-password")
+
+
+@pytest.mark.asyncio
 async def test_refresh_token_normalizes_raw_field_to_token_and_preserves_metadata() -> None:
-    """Homebox >=0.24 refresh responses carry the token in ``raw``."""
+    """Homebox refresh responses carry the token in ``raw``."""
     async with _client_returning(
         {
             "raw": "new-token-from-homebox",
@@ -78,20 +86,11 @@ async def test_refresh_token_normalizes_raw_field_to_token_and_preserves_metadat
 
 
 @pytest.mark.asyncio
-async def test_refresh_token_prefers_valid_raw_when_legacy_token_is_empty() -> None:
-    async with _client_returning({"token": "", "raw": "Bearer fallback-token"}) as client:
+async def test_refresh_token_uses_raw_even_when_an_unrelated_token_is_present() -> None:
+    async with _client_returning({"token": "stale", "raw": "Bearer fresh-token"}) as client:
         data = await client.refresh_token("old-token")
 
-    assert data["token"] == "fallback-token"
-
-
-@pytest.mark.asyncio
-async def test_refresh_token_keeps_legacy_token_field_and_strips_bearer() -> None:
-    """Legacy refresh responses with a ``token`` field keep working."""
-    async with _client_returning({"token": "Bearer legacy-token", "expiresAt": "2026-08-25T00:00:00Z"}) as client:
-        data = await client.refresh_token("old-token")
-
-    assert data["token"] == "legacy-token"
+    assert data["token"] == "fresh-token"
 
 
 @pytest.mark.asyncio
@@ -100,7 +99,8 @@ async def test_refresh_token_keeps_legacy_token_field_and_strips_bearer() -> Non
     [
         pytest.param([], id="non-object"),
         pytest.param({}, id="missing-token"),
-        pytest.param({"token": None}, id="null-token"),
+        pytest.param({"token": "old-token"}, id="missing-raw"),
+        pytest.param({"raw": None}, id="null-token"),
         pytest.param({"raw": 123}, id="non-string-token"),
         pytest.param({"raw": ""}, id="empty-token"),
         pytest.param({"raw": "Bearer "}, id="bearer-only"),

@@ -63,8 +63,7 @@ async def test_login_with_invalid_credentials_raises_error(
 ) -> None:
     """Login with invalid credentials should raise an error."""
     async with HomeboxClient(base_url=homebox_api_url) as client:
-        # Preserve compatibility with Homebox versions that report a generic API error.
-        with pytest.raises((HomeboxAuthError, RuntimeError)):
+        with pytest.raises(HomeboxAuthError):
             await client.login("invalid@example.com", "wrongpassword")
 
 

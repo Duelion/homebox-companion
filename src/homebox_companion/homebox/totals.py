@@ -106,11 +106,7 @@ async def location_totals(
             structural[key] = key
         else:
             structural[key] = structural[parent]
-    version = await gateway.get_version()
-    legacy = (version or "").removeprefix("v").startswith("0.26.")
-    placement = (
-        parents if legacy else _placements(await gateway.get_location_tree(with_items=True), set(nodes), parents)
-    )
+    placement = _placements(await gateway.get_location_tree(with_items=True), set(nodes), parents)
     # A nested item moved between reads looks like a physical override.
     # For many overrides, check the structural snapshot again in pages instead
     # of issuing a detail request per item. Only missing rows still need details.

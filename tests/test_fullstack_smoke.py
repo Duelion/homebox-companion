@@ -15,7 +15,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from conftest import HomeboxTestAccount, _find_free_port, homebox_at_least
+from conftest import HomeboxTestAccount, _find_free_port
 
 pytestmark = pytest.mark.live
 ROOT = Path(__file__).resolve().parents[1]
@@ -286,12 +286,10 @@ def test_reviewed_photo_reaches_homebox(
 
 
 @pytest.mark.skipif(os.getenv("TEST_LIVE_CHAT") != "1", reason="Set TEST_LIVE_CHAT=1 to opt into live AI browser tests")
-def test_live_ai_chat_browser(homebox_version, openai_api_key, homebox_test_account, homebox_key_factory, tmp_path):
+def test_live_ai_chat_browser(openai_api_key, homebox_test_account, homebox_key_factory, tmp_path):
     """Use live OpenAI with synthetic data and a disposable Homebox account."""
     from homebox_companion.homebox.relationships import item_update_payload
 
-    if not homebox_at_least(homebox_version, "0.27.0"):
-        pytest.skip("Physical location overrides require Homebox 0.27")
     account = homebox_test_account
     headers = {"Authorization": f"Bearer {account.control_token}"}
     with httpx.Client(base_url=account.api_url + "/", headers=headers, trust_env=False, timeout=15) as control:

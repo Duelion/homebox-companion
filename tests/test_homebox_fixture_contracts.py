@@ -6,7 +6,7 @@ import subprocess
 
 import httpx
 import pytest
-from conftest import HOMEBOX_IMAGES, _register_with_retry, _wait_for_demo_seed
+from conftest import HOMEBOX_IMAGE, HOMEBOX_VERSION, _register_with_retry, _wait_for_demo_seed
 
 
 class _RegistrationClient:
@@ -34,11 +34,10 @@ class _FakeClock:
         self.now += delay
 
 
-def test_supported_homebox_images_are_digest_pinned() -> None:
+def test_supported_homebox_image_is_digest_pinned() -> None:
     prefix = "ghcr.io/sysadminsmedia/homebox@sha256:"
-    assert set(HOMEBOX_IMAGES) == {"0.27.1", "0.26.2"}
-    assert HOMEBOX_IMAGES["0.27.1"] == prefix + "9d0b64776c694f018c0ca06faf52105a33ca376024f46bb58e6ab0e2b728bb61"
-    assert HOMEBOX_IMAGES["0.26.2"] == prefix + "b1ad7e3c63f732a5f6daa466e8116be4f545b3b120383a64dcb62beb00a660cc"
+    assert HOMEBOX_VERSION == "0.27.1"
+    assert HOMEBOX_IMAGE == prefix + "9d0b64776c694f018c0ca06faf52105a33ca376024f46bb58e6ab0e2b728bb61"
 
 
 def test_registration_retries_only_429_with_same_payload_and_retry_after() -> None:

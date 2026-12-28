@@ -709,7 +709,6 @@ async def test_stats_snapshot_and_conflicting_tag_rows(mock_client):
     tool = GetInventoryStatisticsTool()
     with pytest.raises(ValueError):
         tool.Params(location_id=" ")
-    mock_client.get_version = AsyncMock(return_value="0.26.2")
     mock_client.list_locations.return_value = [
         {"name": "A", "id": "a"},
         {"name": "B", "id": "b", "parent": {"id": "a"}},
@@ -720,10 +719,15 @@ async def test_stats_snapshot_and_conflicting_tag_rows(mock_client):
 
     initial = {"items": [row("1", 0), dict(row("2", 1), archived=True)], "total": 2}
     mock_client.list_items.return_value = initial
+    leaves = [{"type": "item", "id": row["id"]} for row in initial["items"]]
+    child = {"type": "location", "id": "b", "children": leaves}
+    mock_client.get_location_tree = AsyncMock(return_value=[{"type": "location", "id": "a", "children": [child]}])
     for kwargs, expected in [({}, 1), ({"recursive": False}, 0), ({"archive": "all"}, 2), ({"archive": "archived"}, 1)]:
         result = await tool.execute(mock_client, "token", tool.Params.model_validate({"location_id": "a", **kwargs}))
         assert result.success and result.data["total"] == expected
     assert mock_client.list_items.await_count == 4
+    mock_client.get_location_tree.assert_awaited_with("token", with_items=True)
+    mock_client.get_version.assert_not_called()
     mock_client.list_tags.return_value = [{"id": "x", "name": "X"}, {"id": "y", "name": "Y"}]
     mock_client.list_items.side_effect = [
         initial,
@@ -859,7 +863,6 @@ async def test_unit_counts_distinguish_zero_missing_and_multiple_copies(mock_cli
 
 @pytest.mark.asyncio
 async def test_room_spend_includes_shelf_once_with_same_tag_and_unit_prices(mock_client):
-    mock_client.get_version = AsyncMock(return_value="0.26.2")
     mock_client.list_locations.return_value = [
         {"id": "room", "name": "Music Room"},
         {"id": "shelf", "name": "Walnut Shelf", "parent": {"id": "room"}},
@@ -881,6 +884,13 @@ async def test_room_spend_includes_shelf_once_with_same_tag_and_unit_prices(mock
         return {"items": batch, "total": len(batch)}
 
     mock_client.list_items.side_effect = items
+
+    def location_node(key, *items):
+        return {"type": "location", "id": key, "children": [{"type": "item", "id": item} for item in items]}
+
+    room = location_node("room", "0", "4")
+    room["children"].append(location_node("shelf", "1", "2"))
+    mock_client.get_location_tree = AsyncMock(return_value=[room, location_node("attic", "3")])
     tool = GetInventoryStatisticsTool()
     for location, recursive, total, children in [
         ("room", True, 72.5, 1),

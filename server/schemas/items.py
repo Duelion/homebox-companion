@@ -8,12 +8,10 @@ from pydantic import BaseModel, Field, StringConstraints
 class ItemInput(BaseModel):
     """Item data for creation with all Homebox fields.
 
-    Note: In Homebox 0.26+, both ``location_id`` and ``parent_id`` map to the
-    API's ``parentId`` field. ``parent_id`` (a parent item picked in the UI)
-    takes precedence over ``location_id``. The new item inherits its location
-    from that parent, except on Homebox 0.27 when the parent has its own
-    location override: Homebox does not pass that on, so the selected location
-    is sent as the new item's ``locationId``.
+    Both location_id and parent_id map to Homebox's parentId. A selected
+    parent item takes precedence. Children inherit the parent chain's location
+    but do not inherit a parent's physical override. In that case Companion
+    sends the selected location as the new item's locationId.
     """
 
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]

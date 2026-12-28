@@ -214,13 +214,11 @@ def resolve_item_relationship_views(
 ) -> tuple[LocationView | None, ParentItemView | None]:
     """Resolve an item's physical location and immediate containing item.
 
-    Homebox 0.27 detail responses include a resolved ``location`` whenever one
-    exists and omit the key otherwise; a resolved location wins. Without one
-    (0.26 details, or 0.27 items with no location ancestor), ``parent`` is
-    classified by its entity type metadata.
+    Detail responses include the resolved physical location when one exists.
+    Without a location ancestor, classify the parent by its entity type.
 
     List and search summaries carry neither ``location`` nor the parent's entity
-    type in any supported version. Pass the IDs of all known locations as
+    type. Pass the IDs of all known locations as
     ``location_ids`` to classify those parents; without it they are left
     unclassified rather than guessing whether they are items or locations.
 
@@ -364,11 +362,7 @@ def add_tree_urls(node: dict[str, Any]) -> dict[str, Any]:
     """
     base_url = settings.effective_link_base_url
 
-    # Determine type from entityType or fall back to legacy 'type' field
-    entity_type = node.get("entityType", {})
-    is_location = entity_type.get("isLocation", False) if entity_type else node.get("type") == "location"
-
-    if is_location:
+    if node["type"] == "location":
         node["url"] = f"{base_url}/location/{node.get('id')}"
     else:  # item
         node["url"] = f"{base_url}/item/{node.get('id')}"

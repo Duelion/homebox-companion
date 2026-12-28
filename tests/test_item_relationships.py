@@ -303,7 +303,7 @@ def test_location_override_only_for_parents_with_their_own_override(parent, expe
 
 @pytest.mark.asyncio
 async def test_scan_under_overridden_parent_keeps_selected_location(monkeypatch):
-    """0.27 children inherit through the parent chain, not the parent's own override."""
+    """Children inherit through the parent chain, not the parent's own override."""
     parent = {"id": "box", "entityType": ITEM_TYPE, "parent": {"id": "shelf"}, "locationId": "garage"}
     gateway = await _create(
         monkeypatch,
@@ -328,7 +328,7 @@ async def test_scan_under_overridden_parent_keeps_selected_location(monkeypatch)
             "box",
             True,
         ),
-        # 0.26 details carry no locationId.
+        # A parent without a physical override needs no locationId.
         (
             {"items": [{"name": "A", "parent_id": "box"}], "location_id": "garage"},
             {"id": "box", "entityType": ITEM_TYPE, "parent": {"id": "garage"}},
@@ -443,7 +443,7 @@ async def test_update_location_tool_handles_top_level_location():
 @pytest.mark.asyncio
 async def test_explicit_override_update_preserves_full_item(changes, parent, override):
     client = AsyncMock()
-    client.get_version.return_value = "v0.27.0"
+    client.get_version.return_value = "v0.27.1"
     client.update_item.return_value = {"name": "Item"}
     client.get_item.side_effect = lambda token, entity_id: (
         FULL_ITEM if entity_id == "item" else {"id": entity_id, "entityType": {"isLocation": entity_id == "room"}}
@@ -456,7 +456,7 @@ async def test_explicit_override_update_preserves_full_item(changes, parent, ove
     assert payload["tagIds"] == ["tag-1"]
 
 
-@pytest.mark.parametrize("version", [None, "", "unknown", "0.26.2"])
+@pytest.mark.parametrize("version", [None, "", "unknown", "0.26.2", "0.27.0"])
 @pytest.mark.asyncio
 async def test_explicit_override_requires_known_supported_version(version):
     client = AsyncMock()
@@ -499,7 +499,7 @@ def test_explicit_override_conflicts(changes):
 @pytest.mark.asyncio
 async def test_explicit_override_rejects_invalid_targets_before_put(parent, location_is_location, changes):
     client = AsyncMock()
-    client.get_version.return_value = "0.27.0"
+    client.get_version.return_value = "0.27.1"
     current = {**FULL_ITEM, "parent": parent}
     client.get_item.side_effect = lambda token, entity_id: (
         current
@@ -521,7 +521,7 @@ def test_blank_override_cancels_request_and_normalizes_ids():
 @pytest.mark.asyncio
 async def test_direct_update_uses_explicit_override_contract():
     gateway = AsyncMock()
-    gateway.get_version.return_value = "0.27.0"
+    gateway.get_version.return_value = "0.27.1"
     gateway.get_item.side_effect = lambda entity_id: (
         FULL_ITEM if entity_id == "item" else {"id": entity_id, "entityType": {"isLocation": entity_id == "room"}}
     )

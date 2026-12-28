@@ -79,18 +79,8 @@ DEFAULT_HEADERS: dict[str, str] = {
 
 
 def _normalize_token(token: str) -> str:
-    """Remove 'Bearer ' prefix from token if present.
-
-    Homebox v0.22.0+ returns tokens with 'Bearer ' prefix built-in.
-    We strip it to maintain consistent behavior when adding
-    'Bearer ' prefix in Authorization headers.
-
-    This is backward compatible - older Homebox versions that return
-    tokens without the prefix will work unchanged.
-    """
-    if token.startswith("Bearer "):
-        return token[7:]  # len("Bearer ") == 7
-    return token
+    """Store the token without the scheme supplied by login and refresh."""
+    return token.removeprefix("Bearer ")
 
 
 class HomeboxClient:
@@ -99,8 +89,7 @@ class HomeboxClient:
     This client provides connection pooling and session management
     for asynchronous interaction with a Homebox instance.
 
-    All /v1/items/* and /v1/locations/* endpoints have been replaced
-    with /v1/entities/* as of Homebox 0.26 (Entity Merge).
+    Items and locations share the /v1/entities/* endpoints.
 
     Args:
         base_url: The base URL of the Homebox API. Defaults to the configured API URL.
@@ -272,18 +261,11 @@ class HomeboxClient:
                 "This usually indicates a reverse proxy or server configuration issue."
             ) from json_err
 
-        token = data.get("token") or data.get("jwt") or data.get("accessToken")
-        if not token:
-            logger.error(f"Login: Response JSON missing token field. Keys present: {list(data.keys())}")
-            raise HomeboxAuthError("Login response did not include a token field.")
-
-        # Normalize token - Homebox v0.22.0+ returns with "Bearer " prefix
-        # Strip it for consistent handling (we add it back in request headers)
-        original_token = token
-        token = _normalize_token(token)
-        if token != original_token:
-            logger.debug("Login: Stripped 'Bearer ' prefix from token (Homebox v0.22+ format)")
-            data["token"] = token
+        token = data.get("token") if isinstance(data, dict) else None
+        token = _normalize_token(token) if isinstance(token, str) else ""
+        if not token or any(char.isspace() for char in token):
+            raise HomeboxAuthError("Login response did not include a usable token.")
+        data["token"] = token
 
         logger.debug("Login: Successfully obtained authentication token")
         return data
@@ -328,8 +310,7 @@ class HomeboxClient:
         if not isinstance(data, dict):
             raise HomeboxAPIError("Token refresh response must be an object.", user_message=invalid_response_message)
 
-        # Homebox >= 0.24 uses "raw"; older responses use "token".
-        new_token = data.get("token") or data.get("raw")
+        new_token = data.get("raw")
         if not isinstance(new_token, str):
             raise HomeboxAPIError(
                 "Token refresh response did not include a string token.", user_message=invalid_response_message
@@ -660,7 +641,7 @@ class HomeboxClient:
     async def get_location(self, token: str, location_id: str) -> dict[str, Any]:
         """Return a specific location by ID with its children.
 
-        In Homebox 0.26+, ``GET /entities/{id}`` no longer returns a nested
+        ``GET /entities/{id}`` does not return a nested
         ``children`` array.  We synthesise it by issuing a second request
         filtered to ``parentIds={id}&isLocation=true``.
 

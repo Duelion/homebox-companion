@@ -64,7 +64,7 @@ flowchart LR
 Before you start, you'll need:
 
 - **An OpenAI API key for the default setup** – Get one at [platform.openai.com](https://platform.openai.com/api-keys); other providers are experimental
-- **A compatible Homebox instance** – Tested with [Homebox](https://github.com/sysadminsmedia/homebox) 0.26.2 and 0.27.1. See [compatibility notes](docs/homebox-compatibility.md).
+- **[Homebox 0.27.1](https://github.com/sysadminsmedia/homebox/releases/tag/v0.27.1)** is the only supported release. See [compatibility notes](docs/homebox-compatibility.md).
 - **A modern browser** – Safari 16.4+, Chrome/Edge 111+, or Firefox 128+
 
 ## 🚀 Quick Start
@@ -138,7 +138,7 @@ For file locations, backups and Docker storage repair instructions, see the
 
 ### Homebox API key or legacy login
 
-Direct entry without a login screen requires Homebox 0.26.0 or newer. Create a key in **Homebox → Profile → API Keys** and copy its one-time token. Set it on the Companion server:
+To skip the login screen, create a key in **Homebox → Profile → API Keys** and copy its one-time token. Set it on the Companion server:
 
 ```dotenv
 HBC_HOMEBOX_URL=http://your-homebox-ip:7745
@@ -221,7 +221,7 @@ For a direct Cloudflare Workers AI profile using
 - Use **Place Inside a Container** to choose a child location or a parent item. The browser remembers the **All**, **Locations** or **Items** filter.
 - Scan Homebox QR codes
 - Create new locations on the fly
-- Keep parent containers and physical locations separate on Homebox 0.27+
+- Keep parent containers and physical locations separate
 
 ### Customization
 - Configure how AI formats each field (name style, description format, etc.)
@@ -282,7 +282,7 @@ The following tools are available to the chat assistant.
 
 Ask for counts, missing prices or serial numbers, or sums and averages of prices or quantities. The read-only `get_inventory_statistics` tool supports exact tags, physical locations and archive filters. Use `record_count` for entries and `unit_count` for physical copies. A missing quantity makes the unit count unknown. Enter the total purchase price in Review. Companion divides it by the quantity to save a unit price in Homebox. Changing the quantity in Review keeps the total fixed. Price totals multiply purchase price by quantity by default. These totals describe current stock. They cannot reconstruct historical spending or resale value. For mixed inventories, pass known batch-priced record IDs as `batch_item_ids` with per-unit pricing. Averages divide that total by the priced quantity. Use `price_basis=per_record` for a single price covering a batch. Homebox can return zero for a missing price, so zero and missing prices are excluded from paid averages. Each tag has its own totals. For overlapping tags, `union` counts each item ID once, including all its copies. Room totals include sublocations unless `recursive=false`. Limits affect displayed links only. Arithmetic and count queries omit unpriced links by default. Single-scope price completeness returns up to 50 unpriced links by default. Each list category has a maximum of 100 links shared across tag results and the union. Truncation flags indicate omitted rows.
 
-On two isolated local inventories of 100 records the serial completeness scan took 155 ms on 0.26.2 and 145 ms on 0.27.0. Summary prices took 9 ms and 8 ms respectively. A statistics call has a 120-second deadline. Detail reads are shared across overlapping tags within that call.
+A statistics call has a 120-second deadline. Detail reads are shared across overlapping tags within that call.
 
 ## 🤖 LLM Provider Support
 

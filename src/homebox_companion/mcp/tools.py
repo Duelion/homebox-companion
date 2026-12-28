@@ -104,8 +104,8 @@ def _build_item_views(
 ) -> list[dict[str, Any]]:
     """Convert item summaries to LLM views with classified relationships.
 
-    A location filter matches items placed directly in that location and, on
-    Homebox 0.27, items whose own location override names it; both live there,
+    A location filter matches items placed directly in that location and
+    items whose own location override names it,
     including override matches nested in a container stored elsewhere.
     """
     view_type = CompactItemView if compact else ItemView
