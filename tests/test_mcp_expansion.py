@@ -19,6 +19,7 @@ from homebox_companion.tooling.catalog import Exposure, catalog
 
 MCP = catalog(REGISTRATIONS, audience=Exposure.MCP_ONLY, writes=True, delete=True)
 NEW = {
+    "get_items",
     "get_tag",
     "list_entity_types",
     "list_custom_fields",
@@ -36,7 +37,7 @@ NEW = {
 
 
 def test_exposure_and_disjoint_contracts():
-    assert len(MCP) == 32
+    assert len(MCP) == 33
     assert set(MCP) - set(CHAT) == NEW | {"upload_attachment", "get_attachment", "delete_attachment"}
     assert set(CHAT) - set(MCP) == {"get_statistics", "ensure_asset_ids"}
     for name in set(MCP) & set(CHAT):
@@ -61,7 +62,7 @@ def test_exposure_and_disjoint_contracts():
 async def test_hidden_operations_unreachable_before_binding():
     reader = catalog(REGISTRATIONS, audience=Exposure.MCP_ONLY)
     writer = catalog(REGISTRATIONS, audience=Exposure.MCP_ONLY, writes=True)
-    assert len(reader) == 16 and len(writer) == 27
+    assert len(reader) == 17 and len(writer) == 28
     assert MCP["delete_maintenance_entry"].permission is Permission.DESTRUCTIVE
     for name in NEW:
         bind = AsyncMock()

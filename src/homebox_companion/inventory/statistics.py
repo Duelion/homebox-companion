@@ -2,33 +2,25 @@
 
 from __future__ import annotations
 
-import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Literal, cast
-from weakref import WeakValueDictionary
 
 from pydantic import Field, model_validator
 
-from ..core.exceptions import HomeboxAPIError
 from ..homebox.client import HomeboxGateway
+from ..homebox.reads import limited_read, traffic
+from ..homebox.totals import observation
 from .dispatch import Query, QueryError
-
-# Concurrent chat and MCP scans share slots, never cached inventory or credentials.
-_detail_slots: WeakValueDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = WeakValueDictionary()
+from .parallel import gather_reads
 
 
 async def _read_detail(client: HomeboxGateway, key: str) -> dict[str, Any]:
-    loop = asyncio.get_running_loop()
-    slots = _detail_slots.setdefault(loop, asyncio.Semaphore(10))
-    async with slots:
-        try:
-            return await client.get_item(key)
-        except HomeboxAPIError as exc:
-            if exc.context.get("status_code") != 429:
-                raise
-            await asyncio.sleep(1)
-            return await client.get_item(key)
+    # MCP applies this budget per HTTP read. Chat also participates.
+    if traffic.get() is not None:
+        return await client.get_item(key)
+    return await limited_read(lambda: client.get_item(key))
 
 
 @dataclass
@@ -40,12 +32,21 @@ class PhysicalScope:
     placements: dict[str, str | None]
 
 
-async def physical_scope(client: HomeboxGateway, location_id: str, recursive: bool) -> PhysicalScope:
+async def physical_scope(
+    client: HomeboxGateway,
+    location_id: str | None,
+    recursive: bool,
+    *,
+    observe_detail: Callable[[str, dict[str, Any]], None] | None = None,
+) -> PhysicalScope:
     from ..homebox.totals import location_totals
 
     class Bound:
         async def get_item(self, key: str) -> dict[str, Any]:
-            return await _read_detail(client, key)
+            row = await _read_detail(client, key)
+            if observe_detail:
+                observe_detail(key, row)
+            return row
 
         def __getattr__(self, name: str) -> Any:
             return getattr(client, name)
@@ -53,6 +54,8 @@ async def physical_scope(client: HomeboxGateway, location_id: str, recursive: bo
     placements: dict[str, str | None] = {}
     inventory: dict[str, dict[str, Any]] = {}
     stack = await location_totals(cast(HomeboxGateway, Bound()), placement_map=placements, inventory=inventory)
+    if location_id is None:
+        return PhysicalScope("", 0, inventory, set(inventory), placements)
     while stack:
         row = stack.pop()
         if row["id"] == location_id:
@@ -195,13 +198,9 @@ class InventoryStatistics:
             prior = observed.setdefault(row["id"], {})
             if len(observed) > 100000:
                 raise ValueError("Inventory too large")
-            values = {k: row[k] for k in ("name", field, "quantity", "locationId", "updatedAt") if k in row}
-            if "tags" in row:
-                values["tags"] = frozenset(tag["id"] for tag in row["tags"] or [])
-            elif "tagIds" in row:
-                values["tags"] = frozenset(row["tagIds"] or [])
-            if "parent" in row:
-                values["parent"] = (row["parent"] or {}).get("id")
+            values = observation(row)
+            if field in row:
+                values[field] = row[field]
             if summary or "archived" in row:
                 values["archived"] = bool(row.get("archived"))
             if any(k in prior and v != prior[k] for k, v in values.items()):
@@ -246,13 +245,7 @@ class InventoryStatistics:
             details = {}
             for start in range(0, len(missing), 10):
                 ids = missing[start : start + 10]
-                tasks = [asyncio.create_task(_read_detail(client, k)) for k in ids]
-                try:
-                    answers = await asyncio.gather(*tasks)
-                finally:
-                    for task in tasks:
-                        task.cancel()
-                    await asyncio.gather(*tasks, return_exceptions=True)
+                answers = await gather_reads(_read_detail(client, k) for k in ids)
                 for key, answer in zip(ids, answers, strict=True):
                     if answer["id"] != key:
                         raise ValueError

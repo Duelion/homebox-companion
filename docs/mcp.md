@@ -8,8 +8,8 @@ Start with the **reader**. On the Companion server, configure a Homebox API key,
 
 | Endpoint | Default tools when enabled | Optional access |
 | --- | ---: | --- |
-| `/mcp/read-only` | 15 queries | One file download tool |
-| `/mcp/read-write` | The same 15 queries and 10 writes | Five deletions and two file transfer tools |
+| `/mcp/read-only` | 16 queries | One file download tool |
+| `/mcp/read-write` | The same 16 queries and 10 writes | Five deletions and two file transfer tools |
 
 For a client running on the same machine, use `http://127.0.0.1:8000/mcp/read-only` and send its bearer token on every request. Keep the Homebox API key on the server. Both endpoints are off by default. **Leaving a profile token blank grants access to everyone who can reach that endpoint.** A reader token offers no protection for the regular web app or API.
 
@@ -22,7 +22,8 @@ Use `tools/list` to see the actual schemas and capabilities. A disabled endpoint
 | Tools | When to use them |
 | --- | --- |
 | `list_items`, `get_item` | Search, then retrieve an item by `item_id` or `asset_id` for its revision, field IDs, serial number, warranty, purchase and sale details. |
-| `list_locations`, `get_location` | Resolve names to IDs and inspect paths through nested locations. |
+| `get_items` | Read selected values or presence flags for up to 50 explicit item IDs. |
+| `list_locations`, `get_location` | Resolve names to IDs and inspect paths through nested locations. Use `root_only=true` for first-level locations. Omit `parent_id` and `recursive` in that mode. |
 | `get_inventory_tree` | Reconstruct the hierarchy from paginated `parent_id` edges. Includes archived records and items without locations. `physical_location_id` shows where an item is stored. |
 | `list_tags`, `get_tag` | Resolve duplicate names using paths. Read a tag's icon, parent and revision. |
 | `list_entity_types` | Look up IDs. Use types with `isLocation=false` for item operations. |
@@ -49,10 +50,41 @@ Homebox 0.27.1 can lose typed defaults when saving templates. For templates cont
 
 ### Optional tools
 
-- `HBC_MCP_READ_WRITE_ALLOW_DELETE=true` enables `delete_item`, `delete_location`, `delete_tag`, `delete_attachment` and `delete_maintenance_entry` on the writer. Review dependencies first. Deleting a container can detach children. Deleting a tag can remove assignments.
+- `HBC_MCP_READ_WRITE_ALLOW_DELETE=true` enables `delete_item`, `delete_location`, `delete_tag`, `delete_attachment` and `delete_maintenance_entry` on the writer. Review dependencies first. Item deletion checks attachments, maintenance history and structural children, including archived children stored elsewhere. Deleting an item can remove its maintenance entries and detach its children. Detached children can retain an explicit physical location. Deleting a tag can remove assignments.
 - `get_attachment` and `upload_attachment` require a host that advertises the appropriate [experimental file capability](deployment.md#experimental-files). Transfers support JPEG, PNG and PDF up to 8 MiB. Only the writer can upload.
 
 ## Example workflows
+
+### Read a timeline or inspect a few items
+
+Use `list_items` for inventory rows and [statistics](inventory-statistics.md#combined-checks-and-calendar-counts) for counts by day, month or year. For the most recently created items, request just the columns you need.
+
+```json
+{
+  "select": ["name", "createdAt", "updatedAt", "insured"],
+  "order_by": "createdAt",
+  "direction": "desc",
+  "page_size": 100
+}
+```
+
+The default compact response stays the same. With `select`, every row includes `id` and the requested summary fields. Descriptions are abbreviated. Timestamps preserve Homebox offsets and precision. A missing summary location can mean that placement comes from a container. Use `get_inventory_tree` to resolve physical placement.
+
+Pages default to 25 rows and allow up to 100. Repeat the same arguments, including `select`, with the returned `continuation` and omit `page`. A byte limit can split a page. If its ordered IDs or total change before the next call, restart. Separate pages read live inventory. Concurrent edits or tied sort keys can shift records across pages. Check IDs and totals before drawing conclusions.
+
+For specific records, pass IDs from the search to `get_items`. This example checks whether notes and serial numbers exist without returning their contents.
+
+```json
+{
+  "item_ids": ["4b8eae73-21f4-46f9-a79d-dc6591348ddd", "db46547d-ec00-4d12-a88d-2990b9039a1c"],
+  "select": ["name", "manufacturer"],
+  "presence": ["notes", "serialNumber"]
+}
+```
+
+Supply 1–50 IDs. Duplicates keep their first position. The default selection is `name`, `quantity` and `assetId`. Use `select: []` to omit values. Successful rows include the ID and revision. Choose either a value or a presence flag per property. Paths require `include_path=true` and an extra request per item.
+
+Check each page. A continuation, unavailable field or failed row makes `complete` false. Repeat the original arguments with the continuation until it is null. Inspect `unavailable_fields` before treating any value as empty. A null `locationId` means there is no explicit override. Use `location` for resolved placement. Row statuses include `ok`, `unavailable`, `upstream_timeout` and `too_large`. Retry oversized rows with fewer fields. Access failures and persistent throttling can end the entire call. [Deployment guidance](deployment.md#private-mcp-profiles) covers backoff.
 
 ### Find unphotographed items and their value
 
@@ -101,5 +133,9 @@ Generate **one fresh UUID per intended write**. The UUID above only illustrates 
 - `rejected` means preflight stopped the operation. Refresh stale IDs or revisions before submitting a corrected change.
 - `created_incomplete` means an item already exists. Inspect the returned ID and finish with an update.
 - `outcome_unknown` or `partial` requires checking Homebox before further changes. Never repeat an uncertain creation with a new key.
+
+Supply `expected_revision` from a recent item read when deleting an item. Companion checks the target again after the dependency scan. An external Homebox client can still edit it between that final read and deletion.
+
+A deletion can return `outcome_unknown` even when Homebox removed the target. If the message asks you to verify dependent effects, inspect the surviving children, maintenance entries, attachments or assignments. Replaying the original key returns the same outcome.
 
 Finalized receipts expire after seven days. See [operator recovery](deployment.md#enabling-writes-and-recovering-a-lost-reply) for storage, reconciliation and key conflicts.

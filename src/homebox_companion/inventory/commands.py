@@ -16,6 +16,7 @@ from ..homebox.relationships import (
     preflight_item_placement,
     validate_entity,
 )
+from ..homebox.totals import inventory_pages, verify_observations
 from .dispatch import Query, QueryError
 from .explore import FilterID, verify_item_types
 from .mutations import Mutation
@@ -512,6 +513,9 @@ async def delete(ctx: Mutation, p: ItemTarget | LocationTarget | TagTarget) -> O
         await ctx.gateway.delete_attachment(key, p.attachment_id)
         return Outcome(status="completed", id=key, attachment_id=p.attachment_id)
     evidence = await dependencies(ctx.gateway, row, p)
+    # Other Homebox writers do not participate in the Companion lock.
+    if isinstance(p, ItemTarget) and revision(await current(ctx.gateway, p)) != revision(row):
+        raise QueryError("Record changed during dependency checks. Refresh it before deleting.")
     ctx.checkpoint(id=key, **evidence)
     ctx.begin()
     if isinstance(p, ItemTarget):
@@ -549,9 +553,9 @@ async def dependencies(g: HomeboxGateway, row: Row, p: Revision) -> Row:
         record("assignments", {x["id"] for x in page["items"]}, page["total"])
     else:
         record("attachments", {a["id"] for a in row.get("attachments") or []})
-        page = await g.list_items(location_id=key, include_archived=True, page=1, page_size=100)
         children = {x["id"] for x in row.get("children") or []}
         if isinstance(p, LocationTarget):
+            page = await g.list_items(location_id=key, include_archived=True, page=1, page_size=100)
             locations = await g.list_locations(include_archived=True)
             children.update(
                 x["id"] for x in locations if (x.get("parentId") or (x.get("parent") or {}).get("id")) == key
@@ -584,8 +588,24 @@ async def dependencies(g: HomeboxGateway, row: Row, p: Revision) -> Row:
             if any(x["total"] > min(100, len(x["items"])) for x in (page, page_all)):
                 facts.update(overrides_truncated=True, children_truncated=True, check_dependents=True)
         else:
-            children.update(x["id"] for x in page["items"])
+            # Homebox parentIds filters by effective placement, excluding children
+            # with an override elsewhere. Only the structural edges are authoritative.
+            try:
+                found = False
+                async for summaries in inventory_pages(g):
+                    for summary in summaries:
+                        if summary["id"] == key:
+                            verify_observations(row, summary)
+                            found = True
+                    children.update(
+                        x["id"] for x in summaries if (x.get("parentId") or (x.get("parent") or {}).get("id")) == key
+                    )
+            except ValueError:
+                raise QueryError("Cannot verify dependent items. Retry after inventory changes settle.") from None
+            if not found:
+                raise QueryError("Target missing from inventory during dependency check.")
+            record("maintenance", {entry["id"] for entry in await g.list_maintenance() if entry["itemID"] == key})
         if isinstance(p, ItemTarget) and row.get("locationId"):
             facts.update(location_override=row["locationId"], check_dependents=True)
-        record("children", children, page["total"] if isinstance(p, ItemTarget) else None)
+        record("children", children)
     return facts

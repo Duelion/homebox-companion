@@ -104,28 +104,39 @@ async def dispatch_write(
     if replay is not None:
         return replay
     try:
-        async with collection_lock(gateway):
-            try:
-                async with asyncio.timeout(operation.timeout):
+        try:
+            async with asyncio.timeout(operation.timeout):
+                async with collection_lock(gateway):
                     result = Outcome.model_validate(await operation.handler(ctx, params))
-            except (InvalidMove, QueryError) as exc:
-                result = uncertain(ctx.facts) if ctx.started else Outcome(status="rejected", message=str(exc))
-            except Exception:
-                result = (
-                    uncertain(ctx.facts)
-                    if ctx.started
-                    else Outcome(
-                        status="rejected", message="Preflight failed. Verify access, identifiers and current state."
-                    )
+        except (InvalidMove, QueryError) as exc:
+            result = uncertain(ctx.facts) if ctx.started else Outcome(status="rejected", message=str(exc))
+        except TimeoutError:
+            result = (
+                uncertain(ctx.facts)
+                if ctx.started
+                else Outcome(status="rejected", message="Timed out before the change started.")
+            )
+        except Exception:
+            result = (
+                uncertain(ctx.facts)
+                if ctx.started
+                else Outcome(
+                    status="rejected", message="Preflight failed. Verify access, identifiers and current state."
                 )
-            try:
-                receipts.finish(ctx.key, result)
-            except StoreUnavailable:
-                return uncertain(ctx.facts)
-            return result
+            )
+        try:
+            receipts.finish(ctx.key, result)
+        except StoreUnavailable:
+            return uncertain(ctx.facts)
+        return result
     except BaseException:
         try:
-            receipts.finish(ctx.key, uncertain(ctx.facts))
+            receipts.finish(
+                ctx.key,
+                uncertain(ctx.facts)
+                if ctx.started
+                else Outcome(status="rejected", message="Cancelled before the change started."),
+            )
         except StoreUnavailable:
             pass
         raise

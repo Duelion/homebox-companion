@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 from collections.abc import Iterable
 from typing import Annotated, Any, Self
 
@@ -36,7 +37,7 @@ class Paged(Query):
             raise ValueError("Choose page or continuation")
         return self
 
-    def position(self, gateway: HomeboxGateway) -> Cursor:
+    def position(self, gateway: HomeboxGateway, *, verify_page: bool = False) -> Cursor:
         filters = self.model_dump(exclude={"page", "continuation"})
         binding = [
             type(self).__name__,
@@ -47,7 +48,12 @@ class Paged(Query):
         ]
         scope = hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()
         if self.continuation:
-            if self.continuation.scope != scope or self.continuation.offset >= self.page_size:
+            if self.continuation.offset >= self.page_size:
+                raise QueryError("Invalid continuation offset.")
+            if verify_page and self.continuation.offset:
+                # The page digest also binds the original query. Check it after fetching the page.
+                return self.continuation.model_copy(update={"scope": scope})
+            if self.continuation.scope != scope:
                 raise QueryError("Continuation does not match this collection and query. Restart on page one.")
             return self.continuation
         return Cursor(page=self.page, offset=0, scope=scope)
@@ -161,6 +167,8 @@ class Attachments(Paged):
 
 def _ref(row: Row, kind: str | None = None) -> dict[str, str]:
     ref = {"id": row["id"], "name": row.get("name") or ""}
+    if not isinstance(ref["id"], str) or not isinstance(ref["name"], str):
+        raise ValueError("Invalid inventory reference")
     if kind:
         path = "items?tags=" if kind == "tag" else f"{kind}/"
         ref["url"] = f"{settings.effective_link_base_url}/{path}{row['id']}"
@@ -265,9 +273,27 @@ async def item_page(
     *,
     direct: bool = False,
     placements: dict[str, str | None] | None = None,
+    select: list[str] | None = None,
 ) -> Page:
     rows = response["items"]
-    index = {loc["id"]: loc for loc in await gateway.list_locations(include_archived=True)} if rows else {}
+    ids = [row.get("id") for row in rows]
+    if not all(ids) or len(set(ids)) != len(ids):
+        raise QueryError("Missing or duplicate inventory IDs. Restart on page one.")
+    anchor = None
+    if not direct:
+        # An upstream page can be fetched again after a byte split. Refuse changed order,
+        # even for tied sort keys. Separate pages remain rolling reads.
+        anchor = hashlib.sha256(
+            json.dumps([position.scope, position.page, response["total"], ids]).encode()
+        ).hexdigest()
+        if position.offset and params.continuation and params.continuation.scope != anchor:
+            raise QueryError("Inventory page or filters changed. Restart on page one.")
+    relationships = not select or bool({"parent", "location"}.intersection(select))
+    index = (
+        {loc["id"]: loc for loc in await gateway.list_locations(include_archived=True)}
+        if rows and relationships
+        else {}
+    )
     summaries = []
     for row in rows:
         view = CompactItemView.from_dict(row, location_ids=index)
@@ -277,16 +303,36 @@ async def item_page(
         if placements:
             target = placements.get(row["id"])
         if not direct:
+            price = row.get("purchasePrice")
+            kind = row.get("entityType")
+            if kind is not None and not isinstance(kind, dict):
+                raise QueryError("Invalid inventory type.")
+            type_id = kind.get("id") if kind else None
+            if type_id is not None and not isinstance(type_id, str):
+                raise QueryError("Invalid inventory type.")
+            if price is not None and (type(price) not in (int, float) or not math.isfinite(price)):
+                raise QueryError("Invalid inventory price.")
             summary.update(
                 archived=bool(row.get("archived")),
-                purchasePrice=row.get("purchasePrice"),
-                entityTypeId=(row.get("entityType") or {}).get("id"),
+                purchasePrice=price,
+                entityTypeId=type_id,
                 hasPrimaryPhoto=bool(row.get("imageId")),
             )
         if target in index and not summary["location"]:
             summary["location"] = _ref(index[target], "location")
+        if select:
+            for k in ("createdAt", "updatedAt", "insured", "soldDate"):
+                if k in select:
+                    value = row.get(k)
+                    if value is not None and not isinstance(value, bool if k == "insured" else str):
+                        raise QueryError("Invalid inventory summary field.")
+                    summary[k] = value
+            summary = {"id": row["id"], **{k: summary[k] for k in select}}
         summaries.append(summary)
-    return page_result(params, position, summaries, response["total"])
+    result = page_result(params, position, summaries, response["total"])
+    if anchor and result.continuation and result.continuation.offset:
+        result.continuation.scope = anchor
+    return result
 
 
 async def _item(gateway: HomeboxGateway, item_id: str) -> Row:

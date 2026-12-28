@@ -7,7 +7,7 @@ from contextlib import AsyncExitStack, asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
 from loguru import logger
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ..api.auth import RateLimiter
@@ -87,7 +87,24 @@ class MCPRoutes:
         try:
             self.limiters[path].check(request, limit=120)
         except HTTPException as exc:
-            await Response(status_code=exc.status_code, headers=exc.headers)(scope, receive, send)
+            delay = int((exc.headers or {})["Retry-After"])
+            logger.warning(
+                "MCP {} request={} source=transport result=rate_limited retry_after_seconds={}",
+                path,
+                scope.get("state", {}).get("request_id"),
+                delay,
+            )
+            await JSONResponse(
+                {
+                    "code": "rate_limited",
+                    "source": "homebox_companion",
+                    "retryable": True,
+                    "retry_after_seconds": delay,
+                    "message": exc.detail,
+                },
+                status_code=exc.status_code,
+                headers=exc.headers,
+            )(scope, receive, send)
             return
         token = profile.token
         if token is not None:

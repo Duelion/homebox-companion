@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from contextvars import ContextVar
 
@@ -119,7 +120,8 @@ class RequestIDMiddleware:
 
         # Extract request ID from headers or generate new one
         headers = dict(scope.get("headers", []))
-        request_id = headers.get(b"x-request-id", b"").decode() or uuid.uuid4().hex[:12]
+        raw_id = headers.get(b"x-request-id", b"")
+        request_id = raw_id.decode("ascii") if re.fullmatch(rb"[A-Za-z0-9._-]{1,64}", raw_id) else uuid.uuid4().hex[:12]
 
         # Set ContextVar for access throughout the request
         token = request_id_var.set(request_id)

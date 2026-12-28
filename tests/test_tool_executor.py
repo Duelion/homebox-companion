@@ -28,6 +28,7 @@ def tools(tmp_path):
     g.list_items = AsyncMock(return_value={"items": [], "total": 0})
     g.create_tag = AsyncMock(return_value={"id": "tag"})
     g.delete_item = AsyncMock()
+    g.list_maintenance = AsyncMock(return_value=[])
     g.update_item = AsyncMock()
     receipts = Receipts(tmp_path / "test.db")
     yield ChatTools(g, ChatSession(), receipts)
@@ -79,6 +80,7 @@ async def test_generic_preview_has_no_mutation_or_edit_fields(tools):
 
 @pytest.mark.asyncio
 async def test_deletion_needs_confirmation_even_if_rendered_as_ordinary_card(tools):
+    tools.gateway.list_items.return_value = {"items": [{"id": "i"}], "total": 1}
     approval = await propose(tools, "delete_item", {"item_id": "i"})
     assert approval.baseline
     approval.display_info.destructive = False
@@ -440,6 +442,12 @@ async def test_dependent_delete_remains_unresolved_with_bounded_evidence(tools, 
     )
     g.list_items.return_value = {"items": [], "total": 0}
     g.list_locations = AsyncMock(return_value=[])
+    if name == "item":
+        g.get_item.return_value["children"] = []
+        g.list_items.return_value = {
+            "items": [{"id": "i"}, *[{**c, "parent": {"id": "i"}} for c in children]],
+            "total": 106,
+        }
     if name == "location":
         g.list_items.return_value = {"items": [{"id": "other", "parent": {"id": "container"}}], "total": 1}
         g.get_item.side_effect = lambda key: (
@@ -617,3 +625,16 @@ async def test_description_edits_require_current_unabridged_evidence(tools, list
     g.update_item.assert_not_awaited()
     assert (await tools.execute("get_item", {"item_id": "i"})).success
     assert (await propose(tools, "update_item", args)).baseline
+
+
+@pytest.mark.asyncio
+async def test_cancelled_waiting_write_replays_as_unstarted(tools):
+    key = uuid4()
+    async with collection_lock(tools.gateway):
+        task = asyncio.create_task(write(tools, key))
+        await asyncio.sleep(0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert (await write(tools, key)).status == "rejected"
+    tools.gateway.create_tag.assert_not_awaited()

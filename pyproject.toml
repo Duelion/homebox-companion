@@ -36,6 +36,7 @@ dependencies = [
     "throttled-py>=1.3.0",
     "sse-starlette>=2.0.0",
     "pyyaml>=6.0",
+    "tzdata>=2026.6",
 ]
 
 [project.urls]
@@ -167,7 +168,8 @@ ignore_names = [
 known_first_party = ["homebox_companion"]
 # DEP002: python-multipart is implicitly required by FastAPI for file uploads
 # DEP003: pydantic via pydantic-settings; starlette via fastapi
-per_rule_ignores = { "DEP002" = ["python-multipart"], "DEP003" = ["pydantic", "starlette"] }
+# zoneinfo loads tzdata dynamically on hosts without an IANA database.
+per_rule_ignores = { "DEP002" = ["python-multipart", "tzdata"], "DEP003" = ["pydantic", "starlette"] }
 
 
 

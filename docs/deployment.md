@@ -253,7 +253,7 @@ mode, when disabled or without a Homebox key.
 
 | Exact path | Enable independently | Optional bearer secret | Inventory access |
 | --- | --- | --- | --- |
-| `/mcp/read-only` | `HBC_MCP_READ_ONLY_ENABLED` | `HBC_MCP_READ_ONLY_TOKEN` | 15 queries, plus downloads with file support |
+| `/mcp/read-only` | `HBC_MCP_READ_ONLY_ENABLED` | `HBC_MCP_READ_ONLY_TOKEN` | 16 queries, plus downloads with file support |
 | `/mcp/read-write` | `HBC_MCP_READ_WRITE_ENABLED` | `HBC_MCP_READ_WRITE_TOKEN` | All reader operations plus 10 creates and updates, uploads with file support and optional deletion |
 
 All switches default to false. **A blank token opens that profile to everyone who can
@@ -323,10 +323,35 @@ tool_timeout_sec = 330
 ```
 
 Compare discovery with the [MCP tool reference](mcp.md#tool-reference).
-Ordinary queries have 60 seconds and statistics have 300 seconds. Each profile
-admits up to two concurrent inventory scans. Allow extra time in client and proxy timeouts. The
-server accepts per profile up to 120 requests per minute per source address and limits
-JSON request bodies to 64 KiB.
+Queries have 60 seconds, except statistics which have 300 seconds. Allow extra
+time in client and proxy timeouts. JSON requests are limited to 64 KiB. Inventory
+query results have a 192 KiB budget including both structured and text copies.
+
+#### Read limits and recovery
+
+| Signal | What happened | How to recover |
+| --- | --- | --- |
+| HTTP 429, `rate_limited` | Companion admits 120 requests per rolling minute per profile and source address, including discovery and unauthorized requests. | Wait for `Retry-After`. The JSON body also gives `retry_after_seconds`. |
+| Tool error `busy` | Two scans are already running on this profile. Statistics, batch reads, tree, custom field discovery and physical location searches count as scans. | Wait for `retry_after_seconds` and reduce parallel scans. Ordinary lookups have separate capacity. |
+| Tool error `upstream_rate_limited` | Homebox throttled a request. Safe inventory reads share a cooldown and can retry once for delays up to five seconds. | Respect the reported delay. Never automatically issue a new write after a lost reply. |
+| `upstream_timeout` or `timeout` | Homebox timed out or the tool exhausted its budget. | Narrow the selection. Follow the write recovery steps below for changes. |
+
+The limits are local to the server process. Behind a proxy, set Uvicorn's
+`FORWARDED_ALLOW_IPS` to the exact trusted proxy address as seen by the app.
+Compose passes this variable through with a default of `127.0.0.1`. Export it in
+the process environment for native deployments. Have the proxy replace incoming
+`X-Forwarded-For` with the actual client address. Never trust `*`. If the proxy
+is untrusted, callers behind it share its budget. Keep direct access blocked,
+especially when a Docker gateway and proxy may share a source address.
+
+Scans share up to ten concurrent upstream read operations per event loop.
+Each page and file download checks the shared cooldown. A retry repeats only
+the affected GET. Tool logs include elapsed time, upstream request counts by
+route, downloaded bytes including streamed bodies, retries and cumulative
+waiting time across workers. Waiting times can overlap. `upstream_429` counts
+responses from Homebox and `cooldown_denials` counts reads stopped locally.
+Batch logs distinguish `continued` pages from `partial` pages with failed rows
+or unavailable fields. The `batch_rows` counts omit item IDs and field values.
 
 #### Enabling writes and recovering a lost reply
 

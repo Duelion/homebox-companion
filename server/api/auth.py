@@ -1,5 +1,6 @@
 """Authentication API routes."""
 
+import math
 import time
 from collections import defaultdict
 from typing import Annotated
@@ -35,7 +36,7 @@ class RateLimiter:
         self.window_seconds = window_seconds
         # Key: IP address, Value: list of timestamps
         self._attempts: dict[str, list[float]] = defaultdict(list)
-        self._last_cleanup = time.time()
+        self._last_cleanup = time.monotonic()
         self._cleanup_interval = 600.0  # Cleanup every 10 minutes
 
     def check(self, request: Request, limit: int, context: str = "requests") -> None:
@@ -52,7 +53,7 @@ class RateLimiter:
         if limit <= 0:
             return
 
-        now = time.time()
+        now = time.monotonic()
         client_ip = self._get_client_ip(request)
 
         # Lazy cleanup to prevent memory leaks
@@ -65,11 +66,12 @@ class RateLimiter:
         self._attempts[client_ip] = valid_attempts
 
         if len(valid_attempts) >= limit:
-            logger.warning(f"Rate limit exceeded for IP: {client_ip}")
+            delay = max(1, math.ceil(valid_attempts[0] + self.window_seconds - now))
+            logger.warning("Rate limit exceeded for IP: {} retry_after_seconds={}", client_ip, delay)
             raise HTTPException(
                 status_code=429,
-                detail=f"Too many {context}. Try again in {int(self.window_seconds)} seconds.",
-                headers={"Retry-After": str(int(self.window_seconds))},
+                detail=f"Too many {context}. Try again in {delay} seconds.",
+                headers={"Retry-After": str(delay)},
             )
 
         self._attempts[client_ip].append(now)

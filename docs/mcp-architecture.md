@@ -167,6 +167,7 @@ Generate input schemas from the same Pydantic model with unknown fields forbidde
 | `BOTH` | `WRITE` | `create_item`, `update_item`, `create_location`, `update_location`, `create_tag`, `update_tag` | Mutate one entity and return its saved identity, safe changes and any warnings. Preserve all omitted fields on full replacements, including tag parents and icons. |
 | `BOTH` | `READ` | `list_attachments` | List attachment metadata for one item. |
 | `MCP_ONLY` | `READ` | `get_tag`, `list_entity_types`, `list_custom_fields`, `list_custom_field_values`, `get_inventory_tree` | Resolve IDs, filter values and containment. |
+| `MCP_ONLY` | `READ` | `get_items` | Read explicit IDs with projected detail values, presence flags and optional paths. |
 | `MCP_ONLY` | `READ` | `list_maintenance_entries`, `list_templates`, `get_template` | Inspect work history, costs and defaults. |
 | `MCP_ONLY` | `WRITE` | `create_maintenance_entry`, `update_maintenance_entry`, `create_from_template`, `update_attachment` | Execute a single journaled change. |
 | `MCP_ONLY` | `DESTRUCTIVE` | `delete_maintenance_entry` | Verify entry and item membership before deletion. |
@@ -181,12 +182,14 @@ The endpoint sets the maximum permissions. The release and the requesting host d
 
 | Usable file transfer on this request | Read-only | Read-write | Read-write with deletion |
 | --- | ---: | ---: | ---: |
-| Neither | 15 | 25 | 30 |
-| Download only | 16 | 26 | 31 |
-| Upload only | 15 | 26 | 31 |
-| Download and upload | 16 | 27 | 32 |
+| Neither | 16 | 26 | 31 |
+| Download only | 17 | 27 | 32 |
+| Upload only | 16 | 27 | 32 |
+| Download and upload | 17 | 28 | 33 |
 
-The base catalog has 15 queries, 10 create/update commands and five optional deletes. Download adds one query to either profile. Upload adds one command to the writer. These choices use the same five MCP settings.
+The base catalog has 16 queries, 10 create/update commands and five optional deletes. Download adds one query to either profile. Upload adds one command to the writer. These choices use the same five MCP settings.
+
+The external variants of `list_items`, `list_locations` and `get_inventory_statistics` add field selection, root locations and combined statistics respectively. Chat keeps its own input models. The registry marks scans for admission before binding the Homebox account. Location-filtered item searches also consume a scan slot. A shared Homebox read budget limits concurrent scan work across profiles. Each scan retains its own placement and detail observations until the request ends.
 
 ### Existing tool review
 
@@ -572,7 +575,7 @@ sequenceDiagram
 | Stage | Deliverable | Release gate |
 | --- | --- | --- |
 | 1. Extract shared contracts and queries | Review all 25 existing tools. Extract placement validation from `UpdateItemTool.Params` for [browser updates](../server/api/items.py). Add the typed registry and shared queries. Keep the legacy chat executor and REST helper working until stage 3. | Boot the app and exercise existing routes. Build fixtures from [tool](../tests/test_mcp_tools.py), [relationship](../tests/test_item_relationships.py) and [chat concurrency tests](../tests/test_chat_concurrency.py). Cover ambiguous locations, overlapping tags, missing prices and partial creation. |
-| 2. Ship private reads | Add exact SDK routing, reader credentials, Compose and proxy isolation. Leave the new writer unavailable. This release can ship independently of the chat rewrite. | Discover 15 queries with chat disabled and no LLM key. Verify search and a long scan through the proxy with a named host. Test the built frontend, privacy, startup and shutdown. Keep existing chat working. |
+| 2. Ship private reads | Add exact SDK routing, reader credentials, Compose and proxy isolation. Leave the new writer unavailable. This release can ship independently of the chat rewrite. | Discover 16 queries with chat disabled and no LLM key. Verify search and a long scan through the proxy with a named host. Test the built frontend, privacy, startup and shutdown. Keep existing chat working. |
 | 3. Migrate chat and protect writes | Add collection locks across Companion, durable receipts, operator reconciliation and recovery instructions. Migrate prompts, cards, execution, history and deadlines. Retire the legacy REST routes and placeholder-token executor together with a breaking-change note. | Boot without legacy imports. Exercise browser edits and scan cleanup. Pass visibility, adapter isolation, stale proposal, approval recovery, concurrency and durable retry tests before releasing chat writes. |
 | 4. Enable opt-in MCP writes | Expose 10 create/update commands and five optional deletes. Verify attachment membership and dependent effects. | Verify every mutation in disposable inventory, both writer configurations with and without a reader, real client retries and zero MCP chat state. Test rollback and credential rotation. |
 | 5. Offer file transfer as a reviewed upgrade | Pin a compatible host, extension revision and SDK. Review existing access before shipping MCP-only binary tools. Filter each request by direction. | Round-trip a photo and PDF through the named host and proxy on Homebox 0.27.1. Verify capability filtering, storage cleanup, privacy, redirect refusal and retries. Otherwise keep binary tools unregistered. |

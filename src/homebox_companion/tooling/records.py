@@ -9,7 +9,7 @@ from ..inventory.receipts import Outcome
 from .catalog import Exposure, inventory_tool
 
 
-@inventory_tool(permission=Permission.READ, exposure=Exposure.MCP_ONLY)
+@inventory_tool(permission=Permission.READ, exposure=Exposure.MCP_ONLY, scan=True)
 async def list_maintenance_entries(gateway: HomeboxGateway, params: maintenance.Entries) -> maintenance.Ledger:
     """List scheduled, completed or overdue work across the collection or for an item. Inclusive date filters.
     Any completion date counts as done. Overdue uses UTC. total_cost sums all matches before paging."""

@@ -31,6 +31,7 @@ NAMES = [
     "list_custom_fields",
     "list_custom_field_values",
     "get_inventory_tree",
+    "get_items",
     "list_maintenance_entries",
     "list_templates",
     "get_template",
@@ -469,7 +470,7 @@ def test_profiles(tmp_path, reader, writer, delete):
                 assert result.status_code == 404
                 continue
             tools = result.json()["result"]["tools"]
-            assert len(tools) == (15 if path == READER else 25 + 5 * delete)
+            assert len(tools) == (16 if path == READER else 26 + 5 * delete)
             deletion = next((t for t in tools if t["name"] == "delete_maintenance_entry"), None)
             if path == WRITER and delete:
                 assert deletion and deletion["annotations"]["destructiveHint"]
@@ -998,3 +999,314 @@ def test_live_mcp_blocks_sync_side_effect(tmp_path, homebox_test_account, homebo
         assert result["isError"] and result["structuredContent"]["status"] == "rejected"
         assert upstream.get(path).raise_for_status().json()["name"] == "Box"
         assert upstream.get(f"entities/{child}").raise_for_status().json()["locationId"] == second
+
+
+@pytest.mark.live
+def test_live_projected_batched_and_aggregate_reads(tmp_path, homebox_test_account, homebox_key_factory):
+    """Exercise the pinned upstream representations, including a parent with an overridden child."""
+    key = homebox_key_factory()
+    app = _writer(
+        tmp_path,
+        homebox_url=homebox_test_account.server.base_url,
+        homebox_api_key=key.token,
+        mcp_read_write_allow_delete=True,
+    )
+    with TestClient(app, base_url="http://localhost") as client:
+        a = _write(client, "create_location", name="Workshop")["id"]
+        b = _write(client, "create_location", name="Store")["id"]
+        shelf = _write(client, "create_location", name="Shelf", parent_id=a)["id"]
+        roots = _call(client, "list_locations", root_only=True)
+        top_ids = {row["id"] for row in roots["rows"]}
+        assert {a, b} <= top_ids and shelf not in top_ids
+        box = _write(client, "create_item", name="Box", location_id=a)["id"]
+        tag = _write(client, "create_tag", name="Power")["id"]
+        child_tag = _write(client, "create_tag", name="Tools", parent_id=tag)["id"]
+        device = _write(
+            client,
+            "create_item",
+            name="Drill",
+            location_id=a,
+            tag_ids=[child_tag],
+            manufacturer="Acme",
+            notes="private-note",
+            serial_number="private-number",
+            quantity=1.5,
+            insured=True,
+        )["id"]
+        _write(client, "update_item", item_id=device, parent_id=box, location_override_id=b)
+        overrides = _call(client, "get_items", item_ids=[box, device], select=["locationId"])
+        assert overrides["complete"] and [r["item"]["locationId"] for r in overrides["rows"]] == [None, b]
+        detail = _call(client, "get_item", item_id=device)
+        fields = ["createdAt", "updatedAt", "insured"]
+        for args in ({"query": "Drill"}, {"location_id": b}):
+            selected = _call(client, "list_items", select=fields, **args)
+            assert selected["rows"] == [{"id": device, **{k: detail["item"][k] for k in fields}}]
+        batch = _call(
+            client, "get_items", item_ids=[device, box, device, a], select=["name"], presence=["notes", "serialNumber"]
+        )
+        assert [r["id"] for r in batch["rows"]] == [device, box, a]
+        assert batch["rows"][0]["revision"] == detail["revision"]
+        assert batch["rows"][0]["presence"] == {"notes": True, "serialNumber": True}
+        assert batch["rows"][2]["status"] == "unavailable" and not batch["complete"]
+        assert "private-" not in json.dumps(batch)
+        stats = _call(
+            client,
+            "get_inventory_statistics",
+            tag_names=["Power", "Tools"],
+            metrics=[
+                "location",
+                "manufacturer",
+                "modelNumber",
+                "serialNumber",
+                "notes",
+                "purchaseDate",
+                "warrantyExpires",
+                "soldDate",
+            ],
+            group_by="createdAt",
+            interval="month",
+        )
+        assert stats["union"]["record_count"] == stats["shared_by_all_tags"]["record_count"] == 1
+        assert stats["union"]["metrics"]["location"]["present"] == 1
+        assert stats["union"]["metrics"]["purchaseDate"]["missing"] == 1
+        assert stats["union"]["metrics"]["manufacturer"]["present"] == 1
+        assert "private-" not in json.dumps(stats)
+        assert stats["union"]["buckets"] == {detail["item"]["createdAt"][:7]: 1}
+        assert (
+            _call(client, "get_inventory_statistics", location_id=b, metrics=["location", "notes"])["record_count"] == 1
+        )
+        # The physical filter on the box cannot see this structural child.
+        args = {"item_id": box, "idempotency_key": str(uuid4())}
+
+        def delete():
+            result = _rpc(
+                client, "tools/call", {"name": "delete_item", "arguments": args}, headers=WRITE_AUTH, path=WRITER
+            )
+            return result.json()["result"]["structuredContent"]
+
+        first = delete()
+        assert first["status"] == "outcome_unknown" and first == delete()
+        survivor = _call(client, "get_item", item_id=device)["item"]
+        assert survivor["id"] == device and survivor["parent"] is None and survivor["locationId"] == b
+        tree = _call(client, "get_inventory_tree")
+        edge = next(r for r in tree["rows"] if r["id"] == device)
+        assert edge["parent_id"] is None and edge["physical_location_id"] == b
+        assert _call(client, "list_items", location_id=b, select=["id"])["rows"] == [{"id": device}]
+        after = _call(client, "get_inventory_statistics", location_id=b, metrics=["location", "notes"])
+        assert after["record_count"] == after["metrics"]["location"]["present"] == 1
+
+
+def test_transport_quota_expires_at_oldest_request_and_isolates_profiles(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from server.api import auth
+
+    now = 1000.0
+    monkeypatch.setattr(auth, "time", SimpleNamespace(monotonic=lambda: now))
+    with TestClient(_writer(tmp_path), base_url="http://localhost") as client:
+        for i in range(120):
+            r = _rpc(client, "tools/list", headers={"X-Forwarded-For": f"192.0.2.{i}"})
+            assert r.status_code == 401
+        now += 59.3
+        r = _rpc(client, "tools/list")
+        assert r.status_code == 429 and r.headers["retry-after"] == "1"
+        assert r.json()["retry_after_seconds"] == 1 and r.json()["source"] == "homebox_companion"
+        assert _rpc(client, "tools/list", headers=WRITE_AUTH, path=WRITER).status_code == 200
+        now = 1060.0
+        assert _rpc(client, "tools/list").status_code == 200
+
+
+def test_asgi_client_trust_is_limited_to_configured_proxy():
+    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+    for peer, expected in [("192.0.2.10", 401), ("192.0.2.11", 429)]:
+        wrapped: Any = ProxyHeadersMiddleware(_app(), trusted_hosts="192.0.2.10")
+        with TestClient(wrapped, base_url="http://localhost", client=(peer, 1234)) as client:
+            for i in range(121):
+                response = _rpc(client, "tools/list", headers={"X-Forwarded-For": f"198.51.100.{i}"})
+            assert response.status_code == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["429", "timeout", "schema"])
+async def test_mcp_upstream_error_contract(failure):
+    def upstream(request):
+        if request.url.path.endswith("/users/self"):
+            return httpx.Response(200, json={"id": "user", "defaultGroupId": "g", "groupIds": ["g"]})
+        if failure == "429":
+            return httpx.Response(429, headers={"Retry-After": "31"}, text="secret-upstream")
+        if failure == "timeout":
+            raise httpx.ReadTimeout("secret-upstream")
+        return httpx.Response(200, json={"items": [{"id": "a", "name": {"broken": True}, "quantity": 1}], "total": 1})
+
+    app = _app()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as homebox:
+        with TestClient(app, base_url="http://localhost") as client:
+            app.state.profiles[READER].client = HomeboxClient(base_url="http://homebox.test/api/v1", client=homebox)
+            r = _rpc(client, "tools/call", {"name": "list_items", "arguments": {"select": ["name"]}})
+            assert "secret-upstream" not in r.text
+            error = json.loads(r.json()["result"]["content"][0]["text"])
+            assert (
+                error["code"]
+                == {"429": "upstream_rate_limited", "timeout": "upstream_timeout", "schema": "query_failed"}[failure]
+            )
+            if failure == "429":
+                assert error["source"] == "homebox" and error["retry_after_seconds"] == 31
+
+
+def test_get_items_obeys_scan_admission_and_ordinary_lookup_is_independent():
+    app = _app()
+    with TestClient(app, base_url="http://localhost") as client:
+        slots = app.state.profiles[READER].scans
+        assert client.portal is not None
+        for _ in range(2):
+            client.portal.call(slots.acquire)
+        for name in ["get_items", "get_inventory_statistics", "get_inventory_tree"]:
+            result = _rpc(client, "tools/call", {"name": name, "arguments": {}}).json()["result"]
+            err = json.loads(result["content"][0]["text"])
+            assert err["code"] == "busy" and err["retry_after_seconds"] > 0
+        err = _rpc(client, "tools/call", {"name": "get_item", "arguments": {}}).json()["result"]
+        assert json.loads(err["content"][0]["text"])["code"] == "invalid_arguments"
+
+
+@pytest.mark.asyncio
+async def test_mcp_detail_results_never_include_unselected_private_values():
+    calls = []
+
+    def upstream(request):
+        calls.append(request.url.path)
+        if request.url.path.endswith("/users/self"):
+            return httpx.Response(200, json={"id": "user", "defaultGroupId": "g", "groupIds": ["g"]})
+        if request.url.path.endswith("/entities"):
+            return httpx.Response(200, json={"items": [{"id": "x", "name": "name", "quantity": 1}], "total": 1})
+        return httpx.Response(
+            200,
+            json={
+                "id": "x",
+                "name": "name",
+                "entityType": {"isLocation": False},
+                "notes": "PRIVATE-NOTE",
+                "serialNumber": "PRIVATE-ID",
+            },
+        )
+
+    app = _app()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as homebox:
+        with TestClient(app, base_url="http://localhost") as client:
+            app.state.profiles[READER].client = HomeboxClient(base_url="http://homebox.test/api/v1", client=homebox)
+            for name, args in [
+                ("get_items", {"item_ids": ["x", "x"], "select": [], "presence": ["notes", "serialNumber"]}),
+                ("get_inventory_statistics", {"metrics": ["notes", "serialNumber"]}),
+            ]:
+                resp = _rpc(client, "tools/call", {"name": name, "arguments": args})
+                assert resp.status_code == 200 and "PRIVATE-" not in resp.text
+                result = resp.json()["result"]
+                assert not result.get("isError")
+                assert json.loads(result["content"][0]["text"]) == result["structuredContent"]
+            assert calls.count("/api/v1/entities/x") == 2 and calls.count("/api/v1/users/self") == 2
+
+
+def test_partial_batch_preserves_siblings_and_reports_row_outcomes():
+    from loguru import logger
+
+    def upstream(request):
+        path = request.url.path
+        if path.endswith("/users/self"):
+            return httpx.Response(200, json={"id": "u", "defaultGroupId": "g", "groupIds": ["g"]})
+        if path.endswith(("/lost", "/path-lost/path")):
+            raise httpx.RemoteProtocolError("sensitive disconnect")
+        if path.endswith("/slow"):
+            raise httpx.ReadTimeout("sensitive timeout")
+        if path.endswith("/path"):
+            return httpx.Response(200, json=[])
+        key = path.split("/")[-1]
+        return httpx.Response(200, json={"id": key, "name": "sensitive name", "entityType": {"isLocation": False}})
+
+    app = _app()
+    with TestClient(app, base_url="http://localhost") as client:
+        assert client.portal is not None
+        api = HomeboxClient(base_url="http://homebox.test/api/v1", transport=httpx.MockTransport(upstream))
+        app.state.profiles[READER].client = api
+        logs = []
+        sink = logger.add(logs.append, format="{message}", filter="server.mcp.server")
+        try:
+            page = _call(
+                client, "get_items", item_ids=["lost", "ok", "slow", "path-lost"], select=[], include_path=True
+            )
+            assert not page["complete"] and "sensitive" not in json.dumps(page)
+            assert [r["status"] for r in page["rows"]] == ["unavailable", "ok", "upstream_timeout", "unavailable"]
+            assert page["rows"][1]["path"] == []
+            line = next(s for s in logs if "tool=get_items" in s)
+            assert "result=partial" in line and "'unavailable': 2" in line and "'upstream_timeout': 1" in line
+            assert "sensitive" not in line
+            schema = next(t for t in _rpc(client, "tools/list").json()["result"]["tools"] if t["name"] == "get_items")[
+                "outputSchema"
+            ]
+            assert "unavailable_fields" in json.dumps(schema) and "upstream_timeout" in json.dumps(schema)
+        finally:
+            logger.remove(sink)
+            client.portal.call(api.aclose)
+
+
+@pytest.mark.asyncio
+async def test_profile_scans_share_actual_io_capacity_and_release_after_cancellation(tmp_path):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    import mcp_types as types
+
+    from homebox_companion.homebox.reads import PARALLEL
+    from server.mcp.server import Profile
+
+    full = asyncio.Event()
+    release = asyncio.Event()
+    active = peak = 0
+
+    async def upstream(request):
+        nonlocal active, peak
+        path = request.url.path
+        if path.endswith("/users/self"):
+            return httpx.Response(200, json={"id": "u", "defaultGroupId": "g", "groupIds": ["g"]})
+        if path.endswith("/path"):
+            return httpx.Response(200, json=[])
+        key = path.split("/")[-1]
+        if key.startswith("scan") and key not in ("scan0", "scan1"):
+            active += 1
+            peak = max(peak, active)
+            try:
+                if active == PARALLEL:
+                    full.set()
+                await release.wait()
+            finally:
+                active -= 1
+        return httpx.Response(200, json={"id": key, "name": "test", "entityType": {"isLocation": False}})
+
+    app = _writer(tmp_path)
+    async with HomeboxClient(base_url="http://test/api/v1", transport=httpx.MockTransport(upstream)) as api:
+        app.state.homebox_client = api
+        reader, writer = Profile(app, READER, None), Profile(app, WRITER, None)
+        ctx = AsyncMock()
+
+        async def call(profile, name, **args):
+            return await profile.call_tool(ctx, types.CallToolRequestParams(name=name, arguments=args))
+
+        async def scan(profile):
+            return await call(profile, "get_items", item_ids=[f"scan{i}" for i in range(20)], select=[])
+
+        tasks = [asyncio.create_task(scan(p)) for p in (reader, writer, reader)]
+        try:
+            async with asyncio.timeout(5):
+                await full.wait()
+                assert (await scan(reader)).is_error
+                lookup = await call(reader, "get_item", item_id="interactive")
+                assert lookup.structured_content["item"]["id"] == "interactive"
+                assert active == peak == PARALLEL
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            release.set()
+            reader.close()
+            writer.close()
+        assert active == 0
+        assert not reader.scans.locked() and not writer.scans.locked()

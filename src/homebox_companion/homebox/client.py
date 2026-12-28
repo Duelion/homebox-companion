@@ -29,6 +29,7 @@ from ..core.exceptions import (
 )
 from .auth import HomeboxAccess
 from .models import Attachment, Group, Item, ItemCreate, Location, Tag
+from .reads import count_request, read_request, retry_seconds, traffic
 from .relationships import InvalidMove, check_move, item_update_payload
 
 
@@ -122,7 +123,7 @@ class HomeboxClient:
             headers=DEFAULT_HEADERS,
             timeout=DEFAULT_TIMEOUT,
             follow_redirects=True,
-            event_hooks={"request": [] if allow_cookies else [strip_cookie_header]},
+            event_hooks={"request": [count_request] if allow_cookies else [strip_cookie_header, count_request]},
             transport=transport,
         )
         self._entity_types_cache: dict[tuple[str, str | None], list[dict[str, Any]]] = {}
@@ -382,10 +383,19 @@ class HomeboxClient:
             logger.warning("Token validation failed: cannot reach Homebox server")
             return False
 
+    async def _get(self, url: str, **kwargs: Any) -> httpx.Response:
+        async def fetch() -> httpx.Response:
+            response = await self.client.get(url, **kwargs)
+            if response.status_code == 429:
+                self._ensure_success(response, "Read inventory")
+            return response
+
+        return await read_request(fetch)
+
     async def get_current_user(self, token: str) -> dict[str, Any]:
         """Return the authenticated Homebox user without tenant scoping."""
         try:
-            response = await self.client.get(
+            response = await self._get(
                 f"{self.base_url}/users/self",
                 headers={"Accept": "application/json", "Authorization": f"Bearer {_normalize_token(token)}"},
             )
@@ -492,7 +502,7 @@ class HomeboxClient:
         Returns:
             List of group dictionaries with id, name, currency, etc.
         """
-        response = await self.client.get(
+        response = await self._get(
             f"{self.base_url}/groups/all",
             headers=self._auth_headers(token),
         )
@@ -520,7 +530,7 @@ class HomeboxClient:
         Returns:
             List of entity type dicts (each has id, name, isLocation).
         """
-        response = await self.client.get(
+        response = await self._get(
             f"{self.base_url}/entity-types",
             headers=self._auth_headers(token),
         )
@@ -597,7 +607,7 @@ class HomeboxClient:
         seen: set[str] = set()
         total = None
         for page in range(1, 1001):
-            response = await self.client.get(
+            response = await self._get(
                 f"{self.base_url}/entities",
                 headers=self._auth_headers(token),
                 params={**filters, "page": str(page), "pageSize": "1000"},
@@ -655,7 +665,7 @@ class HomeboxClient:
         """
         headers = self._auth_headers(token)
 
-        response = await self.client.get(
+        response = await self._get(
             f"{self.base_url}/entities/{location_id}",
             headers=headers,
         )
@@ -700,7 +710,7 @@ class HomeboxClient:
         if with_items:
             params["withItems"] = "true"
 
-        response = await self.client.get(
+        response = await self._get(
             f"{self.base_url}/entities/tree",
             headers=self._auth_headers(token),
             params=params or None,
@@ -820,7 +830,7 @@ class HomeboxClient:
         Returns:
             List of tag dictionaries (raw API response).
         """
-        response = await self.client.get(
+        response = await self._get(
             f"{self.base_url}/tags",
             headers=self._auth_headers(token),
         )
@@ -849,7 +859,7 @@ class HomeboxClient:
         Returns:
             Tag dictionary (raw API response).
         """
-        response = await self.client.get(
+        response = await self._get(
             f"{self.base_url}/tags/{tag_id}",
             headers=self._auth_headers(token),
         )
@@ -1083,7 +1093,7 @@ class HomeboxClient:
         if page_size is not None:
             params["pageSize"] = page_size
 
-        response = await self.client.get(
+        response = await self._get(
             f"{self.base_url}/entities",
             headers=self._auth_headers(token),
             params=params or None,
@@ -1119,17 +1129,35 @@ class HomeboxClient:
         )
         return response.get("items", [])
 
+    async def _bounded_get(self, path: str, limit: int, *, attachment: bool = False, **kwargs: Any) -> bytes:
+        async def fetch() -> bytes:
+            async with self.client.stream("GET", f"{self.base_url}/{path}", **kwargs) as response:
+                try:
+                    if attachment and response.status_code not in (200, 429):
+                        raise ValueError("Attachment unavailable.")
+                    self._ensure_success(
+                        response, "Read attachment" if attachment else "Read inventory collection", streamed=True
+                    )
+                    if attachment:
+                        if response.headers.get("content-encoding", "identity") != "identity":
+                            raise ValueError("Attachment unavailable.")
+                        if int(response.headers.get("content-length", "0")) > limit:
+                            raise ValueError("Attachment too large.")
+                    body = bytearray()
+                    async for block in response.aiter_bytes(65536):
+                        if len(body) + len(block) > limit:
+                            raise ValueError("Attachment too large." if attachment else "Collection too large")
+                        body.extend(block)
+                    return bytes(body)
+                finally:
+                    if (stats := traffic.get()) is not None:
+                        stats.received += response.num_bytes_downloaded
+
+        return await read_request(fetch)
+
     async def _inventory_collection(self, token: str, path: str, **params: str) -> list[Any]:
         """Cap unpaginated discovery endpoints before deserializing their bodies."""
-        async with self.client.stream(
-            "GET", f"{self.base_url}/{path}", headers=self._auth_headers(token), params=params
-        ) as response:
-            self._ensure_success(response, "Read inventory collection")
-            body = bytearray()
-            async for block in response.aiter_bytes(65536):
-                body.extend(block)
-                if len(body) > 8 * 1024 * 1024:
-                    raise ValueError("Collection too large")
+        body = await self._bounded_get(path, 8 * 1024 * 1024, headers=self._auth_headers(token), params=params)
         rows = json.loads(body)
         if rows is None:
             return []
@@ -1147,7 +1175,7 @@ class HomeboxClient:
         return await self._inventory_collection(token, "templates")
 
     async def get_template(self, token: str, key: str) -> dict[str, Any]:
-        response = await self.client.get(f"{self.base_url}/templates/{key}", headers=self._auth_headers(token))
+        response = await self._get(f"{self.base_url}/templates/{key}", headers=self._auth_headers(token))
         self._ensure_success(response, "Get template")
         return response.json()
 
@@ -1190,7 +1218,7 @@ class HomeboxClient:
 
     async def get_version(self, token: str) -> str | None:
         """Read Homebox's reported build version for explicit placement support."""
-        response = await self.client.get(
+        response = await self._get(
             f"{self.base_url}/status",
             headers=self._auth_headers(token),
         )
@@ -1208,7 +1236,7 @@ class HomeboxClient:
         Returns:
             The item dictionary with all details (raw API response).
         """
-        response = await self.client.get(
+        response = await self._get(
             f"{self.base_url}/entities/{item_id}",
             headers=self._auth_headers(token),
         )
@@ -1229,7 +1257,7 @@ class HomeboxClient:
         Returns:
             List of path elements (each with id, name, type).
         """
-        response = await self.client.get(
+        response = await self._get(
             f"{self.base_url}/entities/{item_id}/path",
             headers=self._auth_headers(token),
         )
@@ -1251,7 +1279,7 @@ class HomeboxClient:
             - totalWithWarranty: Count of items with warranty
             - totalUsers: Count of users
         """
-        response = await self.client.get(
+        response = await self._get(
             f"{self.base_url}/groups/statistics",
             headers=self._auth_headers(token),
         )
@@ -1267,7 +1295,7 @@ class HomeboxClient:
         Returns:
             List of dicts with id, name, and total (item count) for each location.
         """
-        response = await self.client.get(
+        response = await self._get(
             f"{self.base_url}/groups/statistics/locations",
             headers=self._auth_headers(token),
         )
@@ -1283,7 +1311,7 @@ class HomeboxClient:
         Returns:
             List of dicts with id, name, and total (item count) for each tag.
         """
-        response = await self.client.get(
+        response = await self._get(
             f"{self.base_url}/groups/statistics/tags",
             headers=self._auth_headers(token),
         )
@@ -1304,7 +1332,7 @@ class HomeboxClient:
         Raises:
             Exception if no item found with the given asset ID.
         """
-        response = await self.client.get(
+        response = await self._get(
             f"{self.base_url}/assets/{asset_id}",
             headers=self._auth_headers(token),
         )
@@ -1357,22 +1385,13 @@ class HomeboxClient:
     @_rate_limited
     async def download_attachment(self, token: str, item_id: str, attachment_id: str, limit: int) -> bytes:
         """Read a bounded, unencoded file from this Homebox instance only."""
-        async with self.client.stream(
-            "GET",
-            f"{self.base_url}/entities/{item_id}/attachments/{attachment_id}",
+        return await self._bounded_get(
+            f"entities/{item_id}/attachments/{attachment_id}",
+            limit,
+            attachment=True,
             headers={**self._raw_auth_headers(token), "Accept-Encoding": "identity"},
             follow_redirects=False,
-        ) as response:
-            if response.status_code != 200 or response.headers.get("content-encoding", "identity") != "identity":
-                raise ValueError("Attachment unavailable.")
-            if int(response.headers.get("content-length", "0")) > limit:
-                raise ValueError("Attachment too large.")
-            data = bytearray()
-            async for chunk in response.aiter_bytes(65536):
-                if len(data) + len(chunk) > limit:
-                    raise ValueError("Attachment too large.")
-                data.extend(chunk)
-            return bytes(data)
+        )
 
     @_rate_limited
     async def get_attachment(
@@ -1396,7 +1415,7 @@ class HomeboxClient:
             FileNotFoundError: If the attachment is not found (404).
             RuntimeError: If other API errors occur.
         """
-        response = await self.client.get(
+        response = await self._get(
             f"{self.base_url}/entities/{item_id}/attachments/{attachment_id}",
             headers=self._raw_auth_headers(token),
         )
@@ -1521,8 +1540,18 @@ class HomeboxClient:
         return result.get("completed", 0)
 
     @staticmethod
-    def _ensure_success(response: httpx.Response, context: str) -> None:
+    def _ensure_success(response: httpx.Response, context: str, *, streamed: bool = False) -> None:
         """Raise an error if the response indicates failure."""
+        if (stats := traffic.get()) is not None:
+            if not streamed:
+                stats.received += response.num_bytes_downloaded
+            if response.status_code == 429:
+                stats.throttled += 1
+        if response.status_code == 429:
+            raise HomeboxAPIError(
+                "Homebox rate limit reached",
+                context={"status_code": 429, "retry_after_seconds": retry_seconds(response.headers.get("Retry-After"))},
+            )
         # Safely get request info using public API
         request_info = ""
         try:
@@ -1621,7 +1650,7 @@ class HomeboxGateway:
                     "Homebox request timed out",
                     user_message="Homebox connection timed out. Please retry.",
                 ) from exc
-            except httpx.NetworkError as exc:
+            except httpx.RequestError as exc:
                 raise HomeboxConnectionError(
                     "Homebox network request failed",
                     user_message="Homebox is unavailable. Please retry.",

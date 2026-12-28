@@ -45,7 +45,8 @@ async def update_tag(ctx: Mutation, params: c.TagEdit) -> Outcome:
 
 @inventory_tool(permission=Permission.DESTRUCTIVE, exposure=Exposure.BOTH)
 async def delete_item(ctx: Mutation, params: c.ItemTarget) -> Outcome:
-    """Permanently delete an item. Attachments may be removed and children detached, even on partial failure."""
+    """Permanently delete an item. Attachments and maintenance history may be removed and children detached,
+    even on partial failure."""
     return await c.delete(ctx, params)
 
 

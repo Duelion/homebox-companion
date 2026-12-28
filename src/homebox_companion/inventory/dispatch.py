@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from ..homebox.client import HomeboxGateway
 
@@ -38,6 +38,7 @@ class Operation:
     result: type[BaseModel]
     handler: Callable[[Any, Any], Awaitable[BaseModel]]
     timeout: int = 60
+    scan: bool = False
 
 
 # Allow room for both the structured object and a JSON-escaped text copy.
@@ -64,7 +65,10 @@ async def dispatch_read(
     params = operation.params.model_validate(arguments)
     async with asyncio.timeout(operation.timeout):
         gateway = await bind()
-        result = operation.result.model_validate(await operation.handler(gateway, params))
+        try:
+            result = operation.result.model_validate(await operation.handler(gateway, params))
+        except ValidationError:
+            raise QueryError("Invalid or incomplete inventory response.") from None
         data = result.model_dump(mode="json", by_alias=True)
         if encoded_size(data) + 1024 > RESULT_BYTES:
             raise QueryError("Result exceeds the size limit. Narrow the filters or request fewer evidence rows.")

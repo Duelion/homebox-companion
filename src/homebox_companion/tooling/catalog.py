@@ -31,11 +31,13 @@ class Registration:
         if self.exposure is not Exposure.BOTH or self.mcp is not None:
             raise ValueError("Expected a shared registration")
         op = self.operation
-        wire = inventory_tool(permission=op.permission, exposure=Exposure.MCP_ONLY, timeout=op.timeout)(handler)
+        wire = inventory_tool(permission=op.permission, exposure=Exposure.MCP_ONLY, timeout=op.timeout, scan=op.scan)(
+            handler
+        )
         return replace(self, mcp=replace(wire.operation, name=op.name))
 
 
-def inventory_tool(*, permission: Permission, exposure: Exposure, timeout: int = 60):
+def inventory_tool(*, permission: Permission, exposure: Exposure, timeout: int = 60, scan: bool = False):
     def register(handler: Callable[[Any, Any], Awaitable[BaseModel]]) -> Registration:
         if not isfunction(handler) or not iscoroutinefunction(handler):
             raise ValueError("Expected an async inventory handler")
@@ -54,7 +56,7 @@ def inventory_tool(*, permission: Permission, exposure: Exposure, timeout: int =
             or not issubclass(result, BaseModel)
         ):
             raise ValueError(f"Invalid inventory tool contract for {name}")
-        return Registration(Operation(name, description, permission, params, result, handler, timeout), exposure)
+        return Registration(Operation(name, description, permission, params, result, handler, timeout, scan), exposure)
 
     return register
 

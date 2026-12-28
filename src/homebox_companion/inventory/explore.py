@@ -5,11 +5,12 @@ from typing import Annotated, Literal, Self
 from pydantic import BaseModel, Field, model_validator
 
 from ..homebox.client import HomeboxGateway
-from ..homebox.totals import inventory_rows, location_totals
+from ..homebox.totals import inventory_rows, location_totals, verify_observations
 from ..homebox.views import ItemFieldView, ItemView, ItemViewBase
 from . import queries as q
+from .analytics import Analysis
 from .dispatch import Query, QueryError
-from .statistics import StatisticsParams, physical_scope
+from .statistics import physical_scope
 
 # Malformed filter IDs are silently discarded by Homebox, broadening results.
 FilterID = Annotated[str, Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")]
@@ -79,14 +80,61 @@ async def verify_item_types(gateway: HomeboxGateway, ids: list[str]) -> None:
         raise QueryError("Expected item entity types. Check list_entity_types.")
 
 
+SummaryField = Literal[
+    "id",
+    "name",
+    "description",
+    "assetId",
+    "quantity",
+    "parent",
+    "location",
+    "tags",
+    "url",
+    "archived",
+    "purchasePrice",
+    "entityTypeId",
+    "hasPrimaryPhoto",
+    "createdAt",
+    "updatedAt",
+    "insured",
+    "soldDate",
+]
+
+
 class Search(Filters, q.Items):
+    select: list[SummaryField] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=17,
+        exclude_if=lambda v: v is None,
+        description="Only these summary fields plus id. Timestamps are opt-in. Description is abbreviated.",
+    )
     order_by: Literal[
         "name", "assetId", "createdAt", "updatedAt", "quantity", "insured", "archived", "purchasePrice", "location"
     ] = "name"
     direction: Literal["asc", "desc"] = "asc"
 
 
-class Totals(Filters, StatisticsParams):
+class LocationSearch(q.Locations):
+    root_only: bool = False
+
+    @model_validator(mode="after")
+    def roots(self) -> Self:
+        if self.root_only and (self.parent_id or self.recursive):
+            raise ValueError("Choose roots or descendants")
+        return self
+
+
+async def locations(g: HomeboxGateway, p: LocationSearch) -> q.Page:
+    if not p.root_only:
+        # Preserve the existing cursor and filter contract for ordinary requests.
+        return await q.locations(g, q.Locations.model_validate(p.model_dump(exclude={"root_only"}, exclude_unset=True)))
+    pos = p.position(g)
+    rows = await g.list_locations(filter_children=True, include_archived=p.include_archived)
+    return q._hierarchy((r for r in rows if q._parent(r) is None), p, pos)
+
+
+class Totals(Filters, Analysis):
     @model_validator(mode="after")
     def tag_selection(self) -> Self:
         if self.tag_ids and (self.tag_names or self.tag_name is not None):
@@ -95,14 +143,14 @@ class Totals(Filters, StatisticsParams):
 
 
 async def search(g: HomeboxGateway, p: Search) -> q.Page:
-    pos = p.position(g)
+    pos = p.position(g, verify_page=True)
     filters = await p.predicates(g)
     filters.update(orderBy=p.order_by, orderDirection=p.direction)
     if not p.location_id:
         page = await g.list_items(
             filters=filters, include_archived=p.include_archived, page=pos.page, page_size=p.page_size
         )
-        return await q.item_page(g, p, pos, page)
+        return await q.item_page(g, p, pos, page, select=list(p.select) if p.select else None)
     scope = await physical_scope(g, p.location_id, p.recursive)
     rows = await inventory_rows(g, filters=filters, include_archived=p.include_archived)
     matches = []
@@ -110,11 +158,20 @@ async def search(g: HomeboxGateway, p: Search) -> q.Page:
         original = scope.inventory.get(row["id"])
         if not original or original.get("updatedAt") != row.get("updatedAt"):
             raise QueryError("Inventory changed during search. Retry the query.")
+        try:
+            verify_observations(original, row)
+        except ValueError:
+            raise QueryError("Inventory changed during search. Retry the query.") from None
         if row["id"] in scope.selected:
             matches.append(row)
     start = (pos.page - 1) * p.page_size
     return await q.item_page(
-        g, p, pos, {"items": matches[start : start + p.page_size], "total": len(matches)}, placements=scope.placements
+        g,
+        p,
+        pos,
+        {"items": matches[start : start + p.page_size], "total": len(matches)},
+        placements=scope.placements,
+        select=list(p.select) if p.select else None,
     )
 
 
