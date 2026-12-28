@@ -350,9 +350,8 @@ async def create(ctx: Mutation, params: NewLocation | NewTag | NewItem | Extende
     return saved(row, changed(params))
 
 
-async def _write_item(ctx: Mutation, p: ItemEdit | ExtendedEdit) -> tuple[Row, Row]:
-    g = ctx.gateway
-    row = await current(g, p)
+async def prepare_item_update(g: HomeboxGateway, row: Row, item_id: str, p: ItemPlacement) -> Row:
+    """Validate destinations once and preserve the full Homebox record for PUT."""
     placement = p.model_dump(include=set(ItemPlacement.model_fields))
     cache = {}
 
@@ -366,8 +365,14 @@ async def _write_item(ctx: Mutation, p: ItemEdit | ExtendedEdit) -> tuple[Row, R
             parent = await read(target)
             if parent.get("id") != target or (parent.get("entityType") or {}).get("isLocation") is not location:
                 raise QueryError("Destination type mismatch. Check the parent and location IDs.")
-    await preflight_item_placement(row, item_id=p.item_id, get_entity=read, get_version=g.get_version, **placement)
-    payload = item_update_payload(row, **placement)
+    await preflight_item_placement(row, item_id=item_id, get_entity=read, get_version=g.get_version, **placement)
+    return item_update_payload(row, **placement)
+
+
+async def _write_item(ctx: Mutation, p: ItemEdit | ExtendedEdit) -> tuple[Row, Row]:
+    g = ctx.gateway
+    row = await current(g, p)
+    payload = await prepare_item_update(g, row, p.item_id, p)
     if isinstance(p, ExtendedEdit):
         if p.entity_type_id:
             await verify_item_types(g, [p.entity_type_id])
@@ -390,7 +395,7 @@ async def _write_item(ctx: Mutation, p: ItemEdit | ExtendedEdit) -> tuple[Row, R
         "serial_number": "serialNumber",
     }
     for k, v in p.model_dump(exclude_none=True, exclude_unset=True).items():
-        if k not in placement and k not in {
+        if k not in ItemPlacement.model_fields and k not in {
             "item_id",
             "expected_revision",
             "add_tag_ids",

@@ -1,5 +1,6 @@
 """Keep known Homebox creations visible when later operations fail."""
 
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import httpx
@@ -9,7 +10,7 @@ from homebox_companion import HomeboxAuthError, HomeboxClient
 from homebox_companion.core.config import Settings
 from server.api import items as items_api
 from server.app import create_app
-from server.dependencies import get_mutation_gateway
+from server.dependencies import get_mutation_gateway, get_verified_gateway
 
 pytestmark = pytest.mark.unit
 
@@ -26,6 +27,8 @@ def gateway(monkeypatch):
     )
     gateway.update_item.return_value = item
     gateway.ensure_asset_ids.return_value = 0
+    gateway.access = SimpleNamespace(group_id="test")
+    gateway.base_url = "test"
     monkeypatch.setattr(items_api, "get_valid_tag_ids", AsyncMock(return_value=set()))
     return gateway
 
@@ -170,6 +173,7 @@ async def test_browser_mutations_reject_swapped_entity_types(gateway, method, ur
 
     app = create_app(Settings(disable_update_check=True))
     app.dependency_overrides[get_mutation_gateway] = lambda: gateway
+    app.dependency_overrides[get_verified_gateway] = lambda: gateway
     files = None
     if url.endswith("attachments"):
         image = BytesIO()
@@ -190,3 +194,31 @@ async def test_browser_mutations_reject_swapped_entity_types(gateway, method, ur
         "upload_attachment",
     ):
         getattr(gateway, name).assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_attachment_preparation_precedes_collection_lock(gateway, monkeypatch):
+    from homebox_companion.inventory.mutations import collection_lock
+
+    lock = collection_lock(gateway)
+
+    async def compress(*args):
+        assert not lock.locked()
+        return b"photo", "image/jpeg"
+
+    async def upload(**kwargs):
+        assert lock.locked()
+        return {"id": "photo"}
+
+    monkeypatch.setattr(items_api, "run_image_processing", compress)
+    gateway.upload_attachment.side_effect = upload
+    app = create_app(Settings(disable_update_check=True))
+    app.dependency_overrides[get_verified_gateway] = lambda: gateway
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+        result = await client.post(
+            "/api/items/created-id/attachments",
+            headers={"Authorization": "Bearer test"},
+            files={"file": ("image.jpg", b"photo", "image/jpeg")},
+        )
+    assert result.status_code == 200
+    gateway.upload_attachment.assert_awaited_once()

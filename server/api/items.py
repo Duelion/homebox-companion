@@ -7,25 +7,30 @@ from fastapi.responses import JSONResponse, Response
 from loguru import logger
 
 from homebox_companion import (
-    DetectedItem,
-    HomeboxAuthError,
     HomeboxCompanionError,
     HomeboxGateway,
 )
 from homebox_companion.ai.images import compress_image_for_upload
 from homebox_companion.core import HomeboxAPIError
-from homebox_companion.homebox import ItemCreate
 from homebox_companion.homebox.asset_id import normalize_asset_id
 from homebox_companion.homebox.relationships import (
     ItemPlacement,
-    item_update_payload,
-    location_override_for_parent,
-    preflight_item_placement,
 )
+from homebox_companion.inventory.commands import prepare_item_update
+from homebox_companion.inventory.dispatch import QueryError
+from homebox_companion.inventory.mutations import collection_lock
 
-from ..dependencies import get_gateway, get_mutation_gateway, get_valid_tag_ids, require_entity, validate_file_size
+from ..dependencies import (
+    get_gateway,
+    get_mutation_gateway,
+    get_valid_tag_ids,
+    get_verified_gateway,
+    require_entity,
+    validate_file_size,
+)
 from ..schemas.items import BatchCreateRequest
 from ..services.image_processing import run_image_processing
+from ..services.scan import create_scan_items
 
 router = APIRouter()
 
@@ -92,140 +97,7 @@ async def create_items(
     """
     logger.info(f"Creating {len(request.items)} items")
 
-    created: list[dict[str, Any]] = []
-    errors: list[str] = []
-
-    # Fetch valid tag IDs once for the batch to validate against
-    valid_tag_ids = await get_valid_tag_ids(gateway)
-    parents: dict[str, dict[str, Any]] = {}
-    locations: set[str] = set()
-    # Validate the entire batch before its first POST.
-    for entry in request.items:
-        selected = entry.location_id or request.location_id
-        if selected and selected not in locations:
-            await require_entity(gateway, selected, location=True)
-            locations.add(selected)
-        if entry.parent_id and entry.parent_id not in parents:
-            parents[entry.parent_id] = await require_entity(gateway, entry.parent_id, location=False)
-
-    for index, item_input in enumerate(request.items):
-        # Explicit container takes precedence over item/request location.
-        parent_id = item_input.parent_id or item_input.location_id or request.location_id
-        selected_location_id = item_input.location_id or request.location_id
-
-        # Validate tag_ids against Homebox to filter out invalid/stale IDs
-        validated_tag_ids: list[str] | None = None
-        if item_input.tag_ids:
-            validated_tag_ids = [tid for tid in item_input.tag_ids if tid in valid_tag_ids]
-            filtered_count = len(item_input.tag_ids) - len(validated_tag_ids)
-            if filtered_count > 0:
-                logger.warning(f"Filtered out {filtered_count} invalid tag ID(s)")
-
-        try:
-            detected_item = DetectedItem(
-                name=item_input.name,
-                quantity=item_input.quantity,
-                description=item_input.description,
-                parent_id=parent_id,
-                tag_ids=validated_tag_ids if validated_tag_ids else None,
-                manufacturer=item_input.manufacturer,
-                model_number=item_input.model_number,
-                serial_number=item_input.serial_number,
-                purchase_price=item_input.purchase_price,
-                purchase_from=item_input.purchase_from,
-                notes=item_input.notes,
-            )
-
-            # Step 1: Create item with basic fields
-            item_create = ItemCreate(
-                name=detected_item.name,
-                quantity=detected_item.quantity,
-                description=detected_item.description or "",
-                parent_id=detected_item.parent_id,
-                tag_ids=detected_item.tag_ids,
-            )
-            if item_input.parent_id and selected_location_id and selected_location_id != item_input.parent_id:
-                location_override = location_override_for_parent(parents[item_input.parent_id], selected_location_id)
-                if location_override:
-                    item_create.location_id = location_override
-            result = await gateway.create_item(item_create)
-            item_id = result.get("id")
-            logger.info("Created item")
-
-            # Step 2: If there are extended fields or custom fields, update the item
-            has_custom = bool(item_input.custom_fields)
-            if item_id and (detected_item.has_extended_fields() or has_custom):
-                extended_payload = detected_item.get_extended_fields_payload() or {}
-                if extended_payload or has_custom:
-                    try:
-                        # Get the full item to merge with extended fields
-                        full_item = await require_entity(gateway, item_id, location=False)
-                        # Merge extended fields into the full item data
-                        update_data = {**item_update_payload(full_item, parent_id=parent_id), **extended_payload}
-                        # Include custom fields as typed Homebox ItemField objects
-                        if item_input.custom_fields:
-                            from homebox_companion.tools.vision.models import HomeboxItemField
-
-                            update_data["fields"] = [
-                                HomeboxItemField(name=name, textValue=value).model_dump(by_alias=True)
-                                for name, value in item_input.custom_fields.items()
-                                if value  # skip empty/null values
-                            ]
-                        result = await gateway.update_item(item_id, update_data)
-                        logger.info("  Updated item with extended fields")
-                    except HomeboxAuthError, HTTPException:
-                        # The initial POST succeeded. Return its identity even though
-                        # enrichment failed so callers cannot mistake it for an item
-                        # that is safe to create again.
-                        created.append(result)
-                        raise
-                    except Exception as update_err:
-                        # Non-auth update failures - clean up the partially created item
-                        logger.warning(
-                            "Extended fields update failed ({}), cleaning up partial item", type(update_err).__name__
-                        )
-                        try:
-                            await gateway.delete_item(item_id)
-                            logger.info("Cleaned up partial item")
-                        except Exception as delete_err:
-                            logger.error("Failed to clean up partial item ({})", type(delete_err).__name__)
-                            # Deletion was not confirmed; treat the known ID as an
-                            # incomplete creation rather than inviting another POST.
-                            created.append(result)
-                        raise update_err
-
-            created.append(result)
-        except HomeboxAuthError:
-            # Auth failure means all subsequent items will also fail - abort early
-            logger.error("Authentication failed during item creation")
-            errors.append(f"Authentication failed for '{item_input.name}'")
-            # Add remaining items as not attempted
-            remaining = len(request.items) - index - 1
-            if remaining > 0:
-                errors.append(f"{remaining} more item(s) not attempted due to auth failure")
-            break
-        except Exception as e:
-            # Log full error details and include error type in response
-            logger.exception("Item creation failed")
-            error_type = type(e).__name__
-            error_msg = str(e) if str(e) else "Unknown error"
-            # Truncate long error messages for the response
-            if len(error_msg) > 200:
-                error_msg = error_msg[:200] + "..."
-            errors.append(f"Failed to create '{item_input.name}': [{error_type}] {error_msg}")
-
-    logger.info(f"Item creation complete: {len(created)} created, {len(errors)} failed")
-
-    # After all items created, ensure asset IDs are assigned
-    if created:
-        try:
-            assigned = await gateway.ensure_asset_ids()
-            if assigned > 0:
-                logger.info(f"Assigned asset IDs to {assigned} item(s)")
-        except Exception as e:
-            # Non-fatal - log but don't fail the request
-            logger.warning(f"Failed to ensure asset IDs: {type(e).__name__}")
-
+    created, errors = await create_scan_items(gateway, request, await get_valid_tag_ids(gateway))
     return JSONResponse(
         content={
             "created": created,
@@ -241,7 +113,7 @@ async def upload_item_attachment(
     request: Request,
     item_id: str,
     file: Annotated[UploadFile, File(description="Image file to upload")],
-    gateway: Annotated[HomeboxGateway, Depends(get_mutation_gateway)],
+    gateway: Annotated[HomeboxGateway, Depends(get_verified_gateway)],
 ) -> dict[str, Any]:
     """Upload an attachment (image) to an existing item."""
     logger.info(f"Uploading attachment to item: {item_id}")
@@ -265,14 +137,15 @@ async def upload_item_attachment(
         compress_image_for_upload, file_bytes, max_dimension, jpeg_quality
     )
 
-    await require_entity(gateway, item_id, location=False)
-    result = await gateway.upload_attachment(
-        item_id=item_id,
-        file_bytes=file_bytes,
-        filename=filename,
-        mime_type=mime_type,
-        attachment_type="photo",
-    )
+    async with collection_lock(gateway):
+        await require_entity(gateway, item_id, location=False)
+        result = await gateway.upload_attachment(
+            item_id=item_id,
+            file_bytes=file_bytes,
+            filename=filename,
+            mime_type=mime_type,
+            attachment_type="photo",
+        )
     logger.info(f"Successfully uploaded attachment to item {item_id}")
     return result
 
@@ -326,38 +199,8 @@ async def update_item(
         placement = ItemPlacement.model_validate(
             {key: value for key, value in request.items() if key in ItemPlacement.model_fields}
         )
-        validated = {}
-        for target, location in [
-            (placement.location_id, True),
-            (placement.parent_id, False),
-            (placement.location_override_id, True),
-        ]:
-            if target:
-                validated[target] = await require_entity(gateway, target, location=location)
-
-        async def read(key: str):
-            return validated[key] if key in validated else await gateway.get_item(key)
-
-        await preflight_item_placement(
-            full_item,
-            item_id=item_id,
-            get_entity=read,
-            get_version=lambda: gateway.get_version(),
-            parent_id=placement.parent_id,
-            location_id=placement.location_id,
-            clear_parent=placement.clear_parent,
-            location_override_id=placement.location_override_id,
-            clear_location_override=placement.clear_location_override,
-        )
-        update_data = item_update_payload(
-            full_item,
-            parent_id=placement.parent_id,
-            location_id=placement.location_id,
-            clear_parent=placement.clear_parent,
-            location_override_id=placement.location_override_id,
-            clear_location_override=placement.clear_location_override,
-        )
-    except ValueError as exc:
+        update_data = await prepare_item_update(gateway, full_item, item_id, placement)
+    except (ValueError, QueryError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     # Apply requested updates (convert snake_case to camelCase for Homebox API)
