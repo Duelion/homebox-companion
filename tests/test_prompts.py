@@ -61,11 +61,11 @@ class TestBuildItemSchema:
 
         result = build_item_schema(customizations)
 
-        # Custom name
-        assert "CUSTOM: Name instruction" in result
-        # Default quantity and description fallbacks
-        assert ">= 1" in result or "count" in result.lower()
-        assert "max 1000" in result or "condition" in result.lower()
+        fields = {line.split(":")[0]: line for line in result.splitlines() if line.startswith("- ")}
+        assert "CUSTOM: Name instruction" in fields["- name"]
+        assert "Title Case" not in result
+        assert ">= 1" in fields["- quantity"]
+        assert "max 1000" in fields["- description"]
 
 
 class TestBuildNamingExamples:

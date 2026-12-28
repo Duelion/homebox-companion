@@ -1,30 +1,16 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import ts from 'typescript';
+import { loadModule } from './load-module.js';
 
-let moduleId = 0;
 async function guards(status, authenticated = true) {
-	const source = await readFile(
-		new URL('../../src/lib/utils/routeGuard.ts', import.meta.url),
-		'utf8'
-	);
 	const calls = [];
 	const state = { status, locationId: 'loc-1', activeReviewDraft: { name: 'Keep edits' } };
-	const id = `routeGuardTest${moduleId++}`;
-	globalThis[id] = {
+	const module = await loadModule('utils/routeGuard.ts', {
 		goto: (...args) => calls.push(args),
 		authStore: { isAuthenticated: authenticated, phase: 'signed_out' },
 		scanWorkflow: { state },
 		resolve: (path) => `/companion${path}`,
-	};
-	const compiled = ts.transpile(source.replace(/^import[\s\S]*?;\s*$/gm, ''), {
-		module: ts.ModuleKind.ES2022,
 	});
-	const module = await import(
-		`data:text/javascript,${encodeURIComponent(`const { goto, authStore, scanWorkflow, resolve } = globalThis.${id};\n${compiled}`)}`
-	);
-	delete globalThis[id];
 	return { ...module, calls, state };
 }
 

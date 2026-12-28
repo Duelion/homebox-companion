@@ -679,7 +679,7 @@ async def test_large_batches_bound_total_reads_across_byte_splits():
 
 
 @pytest.mark.asyncio
-async def test_paginated_read_only_retries_throttled_page():
+async def test_paginated_read_only_retries_throttled_page(retry_waits):
     import httpx
 
     from homebox_companion.homebox.client import HomeboxClient
@@ -699,6 +699,7 @@ async def test_paginated_read_only_retries_throttled_page():
     try:
         async with HomeboxClient(base_url="http://test/api/v1", transport=httpx.MockTransport(upstream)) as api:
             assert await api.list_locations("token") == [{"id": "1"}, {"id": "2"}]
+        assert len(retry_waits) == 1 and 1 <= retry_waits[0] <= 1.1
         assert pages == [1, 2, 2] and stats.requests == {"locations": 3}
         assert stats.throttled == stats.retries == 1 and stats.cooldown_denials == 0
     finally:

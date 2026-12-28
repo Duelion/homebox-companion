@@ -17,6 +17,7 @@ from collections.abc import AsyncGenerator, Generator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Literal, Protocol
 
 import httpx
@@ -824,6 +825,15 @@ async def homebox_client(homebox_api_url: str, homebox_auth: HomeboxAuth) -> Asy
             yield client
 
 
+@pytest_asyncio.fixture
+async def known_tag(homebox_client: HomeboxClient, homebox_auth: HomeboxAuth) -> AsyncGenerator[dict]:
+    tag = await homebox_client.create_tag(homebox_auth.token, f"Test tag {uuid.uuid4().hex[:10]}")
+    try:
+        yield tag
+    finally:
+        await homebox_client.delete_tag(homebox_auth.token, tag["id"])
+
+
 # ---------------------------------------------------------------------------
 # Settings Override Fixtures
 # ---------------------------------------------------------------------------
@@ -1008,3 +1018,27 @@ def isolate_receipts(reset_settings, tmp_path, monkeypatch):
     module = sys.modules.get("server.app")
     if module and hasattr(module, "app"):
         monkeypatch.setitem(module.app.state._state, "receipts", Receipts())
+
+
+@pytest.fixture
+def retry_waits(monkeypatch):
+    """Advance only the read limiter's clock, leaving the running event loop untouched."""
+    from homebox_companion.homebox import reads
+
+    now = 0.0
+    waits = []
+
+    async def advance(seconds):
+        nonlocal now
+        waits.append(seconds)
+        now += seconds
+
+    class Clock:
+        def time(self):
+            return now
+
+    clock = Clock()
+    monkeypatch.setattr(
+        reads, "asyncio", SimpleNamespace(get_running_loop=lambda: clock, sleep=advance, Semaphore=asyncio.Semaphore)
+    )
+    return waits

@@ -7,12 +7,13 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from chat_helpers import chat_tools
 
-from homebox_companion.chat.orchestrator import ChatOrchestrator
+from homebox_companion.chat.orchestrator import ChatOrchestrator, ToolCallAccumulator
 from homebox_companion.chat.session import ChatSession, PendingApproval, create_approval_id
 from homebox_companion.chat.store import MemorySessionStore
 from homebox_companion.chat.stream import ChatEvent, ChatEventType
@@ -26,13 +27,6 @@ from homebox_companion.chat.types import ChatMessage, ToolCall
 
 class TestChatMessage:
     """Tests for ChatMessage dataclass."""
-
-    def test_user_message_to_llm_format(self):
-        """User message should convert to basic format."""
-        msg = ChatMessage(role="user", content="Hello")
-        result = msg.to_llm_format()
-
-        assert result == {"role": "user", "content": "Hello"}
 
     def test_assistant_message_with_tool_calls(self):
         """Assistant message with tool calls should include them."""
@@ -82,27 +76,6 @@ class TestPendingApproval:
         assert approval.expires_at is not None
         assert approval.expires_at > approval.created_at
 
-    def test_is_expired_false_when_valid(self):
-        """Approval should not be expired when created."""
-        approval = PendingApproval(
-            id="ap1",
-            tool_name="create_item",
-            parameters={},
-        )
-
-        assert not approval.is_expired
-
-    def test_is_expired_true_when_past_expiry(self):
-        """Approval should be expired after expiry time."""
-        approval = PendingApproval(
-            id="ap1",
-            tool_name="create_item",
-            parameters={},
-            expires_at=datetime.now(UTC) - timedelta(seconds=1),
-        )
-
-        assert approval.is_expired
-
     def test_to_dict_includes_all_fields(self):
         """to_dict should include all relevant fields."""
         approval = PendingApproval(
@@ -141,12 +114,13 @@ class TestChatSession:
     def test_get_history_returns_llm_format(self):
         """get_history should return messages in LLM format."""
         session = ChatSession()
-        session.add_message(ChatMessage(role="user", content="Hello"))
-
+        message = ChatMessage(role="user", content="Hello")
+        expected = {"role": "user", "content": "Hello"}
+        assert message.to_llm_format() == expected
+        session.add_message(message)
         history = session.get_history()
 
-        assert len(history) == 1
-        assert history[0] == {"role": "user", "content": "Hello"}
+        assert history == [expected]
 
     def test_get_history_respects_limit(self):
         """get_history should respect max_messages limit."""
@@ -161,21 +135,14 @@ class TestChatSession:
         assert history[0]["content"] == "Message 7"
         assert history[2]["content"] == "Message 9"
 
-    def test_add_pending_approval(self):
-        """Approvals should be added to pending dict."""
-        session = ChatSession()
-        approval = PendingApproval(id="ap1", tool_name="test", parameters={})
-
-        session.add_pending_approval(approval)
-
-        assert "ap1" in session.pending_approvals
-        assert session.pending_approvals["ap1"] == approval
-
     def test_get_pending_approval_returns_valid(self):
         """get_pending_approval should return valid approvals."""
         session = ChatSession()
         approval = PendingApproval(id="ap1", tool_name="test", parameters={})
+        assert not approval.is_expired
         session.add_pending_approval(approval)
+        assert "ap1" in session.pending_approvals
+        assert session.pending_approvals["ap1"] == approval
 
         result = session.get_pending_approval("ap1")
 
@@ -190,6 +157,7 @@ class TestChatSession:
             parameters={},
             expires_at=datetime.now(UTC) - timedelta(seconds=1),
         )
+        assert approval.is_expired
         session.pending_approvals["ap1"] = approval
 
         result = session.get_pending_approval("ap1")
@@ -279,27 +247,51 @@ class TestSessionManagement:
 
         assert session1 is session2
 
-    def test_session_store_delete_removes_session(self):
-        """MemorySessionStore.delete should remove the session."""
-        store = MemorySessionStore()
-        store.get("test-token-789")  # Create session
-        result = store.delete("test-token-789")
+    @staticmethod
+    def _populated(store, scope):
+        session = store.get(scope)
+        session.add_message(ChatMessage(role="user", content="Private"))
+        session.add_pending_approval(PendingApproval(id="pending", tool_name="create_item", parameters={}))
+        return session
 
-        assert result is True
-        # Getting it again should create a new session
-        new_session = store.get("test-token-789")
-        assert isinstance(new_session, ChatSession)
+    @staticmethod
+    def _assert_fresh(session, previous):
+        assert isinstance(session, ChatSession)
+        assert session is not previous
+        assert session.messages == []
+        assert session.pending_approvals == {}
+
+    def test_session_store_delete_removes_session(self):
+        store = MemorySessionStore()
+        old = self._populated(store, "first")
+        sibling = self._populated(store, "second")
+        assert store.delete("first") is True
+        assert store.delete("first") is False
+        self._assert_fresh(store.get("first"), old)
+        assert store.get("second") is sibling
+        assert sibling.messages[0].content == "Private"
+        assert sibling.get_pending_approval("pending") is not None
 
     def test_session_store_clear_all(self):
-        """MemorySessionStore.clear_all should remove all sessions."""
         store = MemorySessionStore()
-        store.get("token-1")
-        store.get("token-2")
-        store.get("token-3")
+        sessions = {key: self._populated(store, key) for key in ("one", "two", "three")}
+        assert store.clear_all() == 3
+        assert store.clear_all() == 0
+        for key, previous in sessions.items():
+            self._assert_fresh(store.get(key), previous)
 
-        count = store.clear_all()
-
-        assert count == 3
+    def test_session_expiry_tracks_each_scopes_last_access(self, monkeypatch):
+        now = 1000
+        monkeypatch.setattr("homebox_companion.chat.store.time", SimpleNamespace(time=lambda: now))
+        store = MemorySessionStore(session_ttl=10)
+        idle = self._populated(store, "idle")
+        active = self._populated(store, "active")
+        now += 7
+        assert store.get("active") is active
+        now += 5
+        self._assert_fresh(store.get("idle"), idle)
+        assert store.get("active") is active
+        assert active.messages[0].content == "Private"
 
     def test_create_approval_id_is_unique(self):
         """create_approval_id should generate unique IDs."""
@@ -334,108 +326,67 @@ class TestChatEvent:
 # =============================================================================
 
 
+def tool_delta(index, call_id, name, arguments):
+    return SimpleNamespace(index=index, id=call_id, function=SimpleNamespace(name=name, arguments=arguments))
+
+
 class TestToolCallAccumulator:
-    """Tests for ToolCallAccumulator class, including deduplication."""
-
-    def test_deduplication_removes_exact_duplicates(self):
-        """Duplicate tool calls with same name and arguments should be removed."""
-        from homebox_companion.chat.orchestrator import ToolCallAccumulator
-
+    @pytest.mark.parametrize(
+        ("second_name", "second_id", "keep_second"),
+        [
+            pytest.param("delete_item", "abc-123", False, id="duplicate"),
+            pytest.param("delete_item", "def-456", True, id="different-arguments"),
+            pytest.param("get_item", "abc-123", True, id="different-tools"),
+        ],
+    )
+    def test_complete_calls(self, second_name, second_id, keep_second):
         accumulator = ToolCallAccumulator()
+        accumulator.add_complete(0, tool_delta(0, "first", "delete_item", '{"item_id":"abc-123"}'))
+        accumulator.add_complete(1, tool_delta(1, "second", second_name, json.dumps({"item_id": second_id})))
+        expected = [ToolCall(id="first", name="delete_item", arguments={"item_id": "abc-123"})]
+        if keep_second:
+            expected.append(ToolCall(id="second", name=second_name, arguments={"item_id": second_id}))
+        assert accumulator.build() == (expected, [])
 
-        # Add two identical tool calls (same name, same args)
-        accumulator._chunks[0] = {
-            "id": "call_1",
-            "name": "delete_item",
-            "arguments": '{"item_id": "abc-123"}',
-        }
-        accumulator._chunks[1] = {
-            "id": "call_2",
-            "name": "delete_item",
-            "arguments": '{"item_id": "abc-123"}',
-        }
-
-        tool_calls, incomplete = accumulator.build()
-
-        # Should only have 1 call after deduplication
-        assert len(tool_calls) == 1
-        assert tool_calls[0].id == "call_1"
-        assert tool_calls[0].arguments == {"item_id": "abc-123"}
-        assert len(incomplete) == 0
-
-    def test_deduplication_preserves_different_args(self):
-        """Tool calls with different arguments should NOT be deduplicated."""
-        from homebox_companion.chat.orchestrator import ToolCallAccumulator
-
+    def test_reordered_nested_keys_keep_first_call(self):
         accumulator = ToolCallAccumulator()
+        accumulator.add_complete(0, tool_delta(0, "first", "update_item", '{"id":"x","fields":{"a":1,"b":2}}'))
+        accumulator.add_complete(1, tool_delta(1, "second", "update_item", '{"fields":{"b":2,"a":1},"id":"x"}'))
+        assert accumulator.build() == (
+            [ToolCall(id="first", name="update_item", arguments={"id": "x", "fields": {"a": 1, "b": 2}})],
+            [],
+        )
 
-        # Add two calls with same name but different item IDs
-        accumulator._chunks[0] = {
-            "id": "call_1",
-            "name": "delete_item",
-            "arguments": '{"item_id": "abc-123"}',
-        }
-        accumulator._chunks[1] = {
-            "id": "call_2",
-            "name": "delete_item",
-            "arguments": '{"item_id": "def-456"}',
-        }
-
-        tool_calls, incomplete = accumulator.build()
-
-        # Both calls should be preserved
-        assert len(tool_calls) == 2
-        assert len(incomplete) == 0
-
-    def test_deduplication_preserves_different_tools(self):
-        """Different tools with same arguments should NOT be deduplicated."""
-        from homebox_companion.chat.orchestrator import ToolCallAccumulator
-
+    def test_interleaved_fragments_preserve_index_and_arguments(self):
         accumulator = ToolCallAccumulator()
+        accumulator.add_chunk(tool_delta(1, "second", "get_item", '{"item_id":"'))
+        accumulator.add_chunk(tool_delta(0, "first", "get_location", '{"location_id":"'))
+        accumulator.add_chunk(tool_delta(1, None, None, 'lamp"}'))
+        accumulator.add_chunk(tool_delta(0, None, None, 'room"}'))
+        assert accumulator.build() == (
+            [
+                ToolCall(id="first", name="get_location", arguments={"location_id": "room"}),
+                ToolCall(id="second", name="get_item", arguments={"item_id": "lamp"}),
+            ],
+            [],
+        )
 
-        # Add two calls with different tools but same args
-        accumulator._chunks[0] = {
-            "id": "call_1",
-            "name": "get_item",
-            "arguments": '{"item_id": "abc-123"}',
-        }
-        accumulator._chunks[1] = {
-            "id": "call_2",
-            "name": "delete_item",
-            "arguments": '{"item_id": "abc-123"}',
-        }
-
-        tool_calls, incomplete = accumulator.build()
-
-        # Both calls should be preserved
-        assert len(tool_calls) == 2
-        assert len(incomplete) == 0
+    def test_malformed_arguments_do_not_discard_valid_sibling(self):
+        accumulator = ToolCallAccumulator()
+        accumulator.add_chunk(tool_delta(0, "bad", "delete_item", '{"item_id":'))
+        accumulator.add_chunk(tool_delta(1, "good", "list_items", "{}"))
+        calls, incomplete = accumulator.build()
+        assert calls == [ToolCall(id="good", name="list_items", arguments={})]
+        (failure,) = incomplete
+        assert failure[0] == "bad" and "parse" in failure[1]
 
     def test_deduplication_handles_empty_list(self):
-        """Empty tool call list should work without error."""
-        from homebox_companion.chat.orchestrator import ToolCallAccumulator
-
-        accumulator = ToolCallAccumulator()
-        tool_calls, incomplete = accumulator.build()
-
-        assert len(tool_calls) == 0
-        assert len(incomplete) == 0
+        assert ToolCallAccumulator().build() == ([], [])
 
     def test_deduplication_handles_single_call(self):
-        """Single tool call should work without deduplication issue."""
-        from homebox_companion.chat.orchestrator import ToolCallAccumulator
-
         accumulator = ToolCallAccumulator()
-        accumulator._chunks[0] = {
-            "id": "call_1",
-            "name": "list_items",
-            "arguments": "{}",
-        }
-
-        tool_calls, incomplete = accumulator.build()
-
-        assert len(tool_calls) == 1
-        assert len(incomplete) == 0
+        accumulator.add_complete(0, tool_delta(0, "call_1", "list_items", "{}"))
+        assert accumulator.build() == ([ToolCall(id="call_1", name="list_items", arguments={})], [])
 
 
 # =============================================================================
@@ -470,108 +421,36 @@ class TestChatOrchestrator:
         """Create orchestrator with mocked dependencies."""
         return ChatOrchestrator(session=session, executor=executor)
 
+    @staticmethod
+    async def _text_events(orchestrator, prompt, *parts):
+        async def stream():
+            for content in parts:
+                delta = SimpleNamespace(content=content, tool_calls=None)
+                yield SimpleNamespace(choices=[SimpleNamespace(delta=delta, message=None)], usage=None)
+            usage = SimpleNamespace(prompt_tokens=10, completion_tokens=5, total_tokens=15)
+            yield SimpleNamespace(choices=[], usage=usage)
+
+        with patch("homebox_companion.chat.llm_client.get_router") as router:
+            router.return_value.acompletion = AsyncMock(return_value=stream())
+            return [event async for event in orchestrator.process_message(prompt)]
+
     @pytest.mark.asyncio
     async def test_process_message_adds_user_message(self, orchestrator: ChatOrchestrator, session: ChatSession):
-        """process_message should add user message to session."""
-        # Mock LLM response with no tool calls
-        mock_response = MagicMock()
-        mock_response.choices = [MagicMock()]
-        mock_response.choices[0].message.content = "Hello!"
-        mock_response.choices[0].message.tool_calls = None
-
-        # Mock the Router returned by get_router()
-        mock_router = MagicMock()
-        mock_router.acompletion = AsyncMock(return_value=mock_response)
-
-        with patch(
-            "homebox_companion.chat.llm_client.get_router",
-            return_value=mock_router,
-        ):
-            events = []
-            async for event in orchestrator.process_message("Hi"):
-                events.append(event)
-
-        assert len(session.messages) >= 1
-        assert session.messages[0].role == "user"
-        assert session.messages[0].content == "Hi"
+        events = await self._text_events(orchestrator, "Hi", "Hello!")
+        assert all(event.type != ChatEventType.ERROR for event in events)
+        assert events[-1].type == ChatEventType.DONE
+        assert [(msg.role, msg.content) for msg in session.messages] == [("user", "Hi"), ("assistant", "Hello!")]
 
     @pytest.mark.asyncio
     async def test_process_message_yields_text_event(self, orchestrator: ChatOrchestrator):
-        """process_message should yield text event for LLM response."""
-
-        # Mock streaming response with chunks
-        async def mock_streaming_response():
-            # Chunk 1: content
-            chunk1 = MagicMock()
-            chunk1.choices = [MagicMock()]
-            chunk1.choices[0].delta.content = "I can help "
-            chunk1.choices[0].delta.tool_calls = None
-            chunk1.choices[0].message = None  # No message field
-            chunk1.usage = None
-            yield chunk1
-
-            # Chunk 2: more content
-            chunk2 = MagicMock()
-            chunk2.choices = [MagicMock()]
-            chunk2.choices[0].delta.content = "with that!"
-            chunk2.choices[0].delta.tool_calls = None
-            chunk2.choices[0].message = None  # No message field
-            chunk2.usage = None
-            yield chunk2
-
-            # Final chunk with usage
-            chunk3 = MagicMock()
-            chunk3.choices = [MagicMock()]
-            chunk3.choices[0].delta.content = None
-            chunk3.choices[0].delta.tool_calls = None
-            chunk3.choices[0].message = None  # No message field
-            chunk3.usage = MagicMock(prompt_tokens=10, completion_tokens=5, total_tokens=15)
-            yield chunk3
-
-        # Mock the Router
-        mock_router = MagicMock()
-        mock_router.acompletion = AsyncMock(return_value=mock_streaming_response())
-
-        with patch(
-            "homebox_companion.chat.llm_client.get_router",
-            return_value=mock_router,
-        ):
-            events = []
-            async for event in orchestrator.process_message("Help me"):
-                events.append(event)
-
-        text_events = [e for e in events if e.type == ChatEventType.TEXT]
-        assert len(text_events) == 2  # Two text chunks
-        assert text_events[0].data["content"] == "I can help "
-        assert text_events[1].data["content"] == "with that!"
+        events = await self._text_events(orchestrator, "Help me", "I can help ", "with that!")
+        assert [e.data["content"] for e in events if e.type == ChatEventType.TEXT] == ["I can help ", "with that!"]
 
     @pytest.mark.asyncio
     async def test_process_message_yields_done_event(self, orchestrator: ChatOrchestrator):
-        """process_message should always yield done event at the end."""
-
-        # Mock streaming response
-        async def mock_streaming_response():
-            chunk = MagicMock()
-            chunk.choices = [MagicMock()]
-            chunk.choices[0].delta.content = "Done"
-            chunk.choices[0].delta.tool_calls = None
-            chunk.choices[0].message = None  # No message field
-            chunk.usage = None
-            yield chunk
-
-        # Mock the Router
-        mock_router = MagicMock()
-        mock_router.acompletion = AsyncMock(return_value=mock_streaming_response())
-
-        with patch(
-            "homebox_companion.chat.llm_client.get_router",
-            return_value=mock_router,
-        ):
-            events = []
-            async for event in orchestrator.process_message("Test"):
-                events.append(event)
-
+        events = await self._text_events(orchestrator, "Test", "Done")
         assert events[-1].type == ChatEventType.DONE
+        assert sum(e.type == ChatEventType.DONE for e in events) == 1
 
     @pytest.mark.asyncio
     async def test_process_message_yields_error_on_exception(self, orchestrator: ChatOrchestrator):

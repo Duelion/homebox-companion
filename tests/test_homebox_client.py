@@ -13,6 +13,7 @@ from conftest import HomeboxAuth
 
 from homebox_companion import HomeboxAuthError, HomeboxClient, ItemCreate
 from homebox_companion.core.exceptions import HomeboxAPIError
+from homebox_companion.homebox.models import Location, Tag
 
 # All tests in this module hit the disposable Homebox Docker server.
 pytestmark = pytest.mark.live
@@ -87,15 +88,24 @@ async def test_list_locations_returns_non_empty_list(homebox_client: HomeboxClie
 
 
 @pytest.mark.asyncio
-async def test_list_locations_with_filter_children(homebox_client: HomeboxClient, homebox_auth: HomeboxAuth) -> None:
+async def test_list_locations_with_filter_children(
+    homebox_client: HomeboxClient, homebox_auth: HomeboxAuth, cleanup_locations: list[str]
+) -> None:
     """List locations with filter_children should only return top-level locations."""
     client = homebox_client
     token = homebox_auth.token
 
+    parent = await client.create_location(token, "Filter root")
+    cleanup_locations.append(parent["id"])
+    child = await client.create_location(token, "Filter child", parent_id=parent["id"])
+    cleanup_locations.append(child["id"])
     all_locations = await client.list_locations(token)
     filtered_locations = await client.list_locations(token, filter_children=True)
 
-    # Filtered list should be <= all locations
+    assert {parent["id"], child["id"]} <= {row["id"] for row in all_locations}
+    roots = {row["id"] for row in filtered_locations}
+    assert parent["id"] in roots
+    assert child["id"] not in roots
     assert len(filtered_locations) <= len(all_locations)
     # All filtered locations should have expected structure
     for location in filtered_locations:
@@ -235,20 +245,17 @@ async def test_get_item_returns_full_details(
 
 
 @pytest.mark.asyncio
-async def test_list_tags_returns_tags_list(homebox_client: HomeboxClient, homebox_auth: HomeboxAuth) -> None:
+async def test_list_tags_returns_tags_list(
+    homebox_client: HomeboxClient, homebox_auth: HomeboxAuth, known_tag: dict
+) -> None:
     """List tags should return available tags."""
     client = homebox_client
     token = homebox_auth.token
     tags = await client.list_tags(token)
 
-    # The test server might or might not have tags.
     assert isinstance(tags, list)
-
-    # If tags exist, check structure
-    if tags:
-        first_tag = tags[0]
-        assert "id" in first_tag
-        assert "name" in first_tag
+    assert all("id" in tag and "name" in tag for tag in tags)
+    assert (known_tag["id"], known_tag["name"]) in [(tag["id"], tag["name"]) for tag in tags]
 
 
 @pytest.mark.asyncio
@@ -275,24 +282,19 @@ async def test_create_location_returns_created_location(
 
 
 @pytest.mark.asyncio
-async def test_typed_methods_return_correct_types(homebox_client: HomeboxClient, homebox_auth: HomeboxAuth) -> None:
-    """Typed methods should return proper model instances."""
-    client = homebox_client
+async def test_typed_methods_return_correct_types(
+    homebox_client: HomeboxClient, homebox_auth: HomeboxAuth, known_tag: dict, cleanup_locations: list[str]
+) -> None:
     token = homebox_auth.token
+    room = await homebox_client.create_location(token, "Typed location")
+    cleanup_locations.append(room["id"])
+    locations = await homebox_client.list_locations_typed(token)
+    assert locations and all(isinstance(row, Location) for row in locations)
+    assert (room["id"], room["name"]) in [(row.id, row.name) for row in locations]
 
-    # Test list_locations_typed
-    locations = await client.list_locations_typed(token)
-    assert locations
-    # Check it has Location attributes
-    assert hasattr(locations[0], "id")
-    assert hasattr(locations[0], "name")
-
-    # Test list_tags_typed
-    tags = await client.list_tags_typed(token)
-    assert isinstance(tags, list)
-
-    # After context exit, client should be closed
-    # (no direct way to test this, but it shouldn't raise errors)
+    tags = await homebox_client.list_tags_typed(token)
+    assert isinstance(tags, list) and all(isinstance(tag, Tag) for tag in tags)
+    assert (known_tag["id"], known_tag["name"]) in [(tag.id, tag.name) for tag in tags]
 
 
 @pytest.mark.asyncio
@@ -354,5 +356,5 @@ async def test_logout_invalidates_token(homebox_api_url: str, homebox_credential
         await client.logout(token)
 
         # Token should now be invalidated — using it should fail
-        with pytest.raises((HomeboxAuthError, HomeboxAPIError)):
+        with pytest.raises(HomeboxAuthError):
             await client.list_locations(token)

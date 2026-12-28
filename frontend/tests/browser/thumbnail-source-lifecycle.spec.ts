@@ -9,6 +9,7 @@ declare global {
 			holdNext: boolean;
 			release?: () => void;
 			fail?: () => void;
+			staleLoad?: () => void;
 		};
 	}
 }
@@ -62,6 +63,9 @@ test('thumbnail source loading blocks Save, supports retry, and exports the sele
 						return;
 					}
 					gate.holdNext = false;
+					const onload = this.onload;
+					if (!onload) throw new Error('Expected a pending thumbnail load');
+					gate.staleLoad = () => onload.call(this, new Event('load'));
 					gate.release = () => {
 						super.src = value;
 					};
@@ -81,6 +85,12 @@ test('thumbnail source loading blocks Save, supports retry, and exports the sele
 	await expect(dialog.getByRole('status')).toHaveText('Loading image...');
 	await expect(save).toBeDisabled();
 	await expect(dialog.getByRole('button', { name: 'Rotate 90° right' })).toBeDisabled();
+	// Save the actual callback to simulate a load already queued when its source is superseded.
+	const staleLoad = await page.evaluateHandle(() => {
+		const load = window.thumbnailImageGate.staleLoad;
+		if (!load) throw new Error('Image gate did not intercept a load');
+		return load;
+	});
 	await page.evaluate(() => window.thumbnailImageGate.fail?.());
 	await expect(dialog.getByRole('alert')).toContainText('Unable to load this image');
 	await expect(save).toBeDisabled();
@@ -88,6 +98,9 @@ test('thumbnail source loading blocks Save, supports retry, and exports the sele
 		window.thumbnailImageGate.holdNext = true;
 	});
 	await dialog.getByRole('button', { name: 'Retry image', exact: true }).click();
+	await expect(dialog.getByRole('status')).toHaveText('Loading image...');
+	await staleLoad.evaluate((load) => load());
+	await expect(save).toBeDisabled();
 	await expect(dialog.getByRole('status')).toHaveText('Loading image...');
 	await page.evaluate(() => window.thumbnailImageGate.release?.());
 	await expect(save).toBeEnabled();

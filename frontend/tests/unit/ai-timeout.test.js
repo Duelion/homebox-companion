@@ -1,22 +1,9 @@
 // Exercise the real vision and transport modules with a deterministic timer clock.
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import ts from 'typescript';
+import { setImmediate } from 'node:timers/promises';
+import { loadModule } from './load-module.js';
 
-let moduleId = 0;
-async function loadModule(path, bindings = {}) {
-	const source = await readFile(new URL(`../../src/lib/${path}`, import.meta.url), 'utf8');
-	const id = `aiTimeoutTest${moduleId++}`;
-	globalThis[id] = bindings;
-	const compiled = ts.transpile(source.replace(/^import[\s\S]*?;\s*$/gm, ''), {
-		target: ts.ScriptTarget.ES2022,
-		module: ts.ModuleKind.ES2022,
-	});
-	return import(
-		`data:text/javascript,${encodeURIComponent(`const { ${Object.keys(bindings).join(', ')} } = globalThis.${id};\n${compiled}`)}`
-	);
-}
 const log = { debug() {}, info() {}, warn() {}, error() {} };
 const image = new File(['photo'], 'photo.jpg', { type: 'image/jpeg' });
 const operations = {
@@ -65,27 +52,29 @@ function delayedReply(signal, milliseconds, body = { name: 'Camera' }) {
 		}, milliseconds);
 	});
 }
-async function flush() {
-	for (let count = 0; count < 10; count++) await Promise.resolve();
-}
+// Drain request continuations without advancing the fake timeout clock.
 for (const [name, invoke] of Object.entries(operations)) {
 	test(`${name} survives 60 seconds and propagates its configured deadline and caller cancellation`, async (t) => {
 		const api = await setup(t);
-		t.mock.method(globalThis, 'fetch', async (url, options) => {
+		const first = t.mock.method(globalThis, 'fetch', async (url, options) => {
 			assert.equal(url, `/api/tools/vision/${name}`);
 			assert.equal(options.body instanceof FormData, name !== 'merge');
 			return delayedReply(options.signal, 61_000);
 		});
 		const success = invoke(api.vision);
-		await flush();
+		await setImmediate();
+		assert.equal(first.mock.callCount(), 1);
 		t.mock.timers.tick(61_000);
 		assert.deepEqual(await success, { name: 'Camera' });
 
 		api.setAiRequestTimeoutSeconds(75);
-		t.mock.method(globalThis, 'fetch', (url, options) => delayedReply(options.signal, 100_000));
+		const slow = t.mock.method(globalThis, 'fetch', (url, options) =>
+			delayedReply(options.signal, 100_000)
+		);
 		const expiry = invoke(api.vision);
 		const expired = assert.rejects(expiry, { name: 'NetworkError', isTimeout: true });
-		await flush();
+		await setImmediate();
+		assert.equal(slow.mock.callCount(), 1);
 		// Keep this response pending beyond its configured deadline.
 		t.mock.timers.tick(75_000);
 		await expired;
@@ -93,7 +82,8 @@ for (const [name, invoke] of Object.entries(operations)) {
 		const controller = new AbortController();
 		const cancelled = invoke(api.vision, controller.signal);
 		const cancellation = assert.rejects(cancelled, { name: 'AbortError' });
-		await flush();
+		await setImmediate();
+		assert.equal(slow.mock.callCount(), 2);
 		controller.abort();
 		await cancellation;
 	});
@@ -114,9 +104,10 @@ test('ordinary requests retain 60 seconds while vision retries receive a fresh c
 		);
 	});
 	const retried = api.vision.merge([{ name: 'Camera' }]);
-	await flush();
+	await setImmediate();
+	assert.equal(attempts, 1);
 	t.mock.timers.tick(70_000);
-	await flush();
+	await setImmediate();
 	assert.equal(attempts, 2);
 	t.mock.timers.tick(80_000);
 	assert.deepEqual(await retried, { name: 'Camera' });
@@ -124,14 +115,18 @@ test('ordinary requests retain 60 seconds while vision retries receive a fresh c
 
 test('vision deadline remains active while the response body is being read', async (t) => {
 	const api = await setup(t);
+	const reading = Promise.withResolvers();
 	t.mock.method(globalThis, 'fetch', async (url, options) => ({
 		ok: true,
 		status: 200,
 		headers: new Headers({ 'content-type': 'application/json' }),
-		json: () => delayedReply(options.signal, 100_000),
+		json: () => {
+			reading.resolve();
+			return delayedReply(options.signal, 100_000);
+		},
 	}));
 	const pending = assert.rejects(api.vision.merge([{ name: 'Camera' }]), { name: 'TimeoutError' });
-	await flush();
+	await reading.promise;
 	t.mock.timers.tick(90_000);
 	await pending;
 });

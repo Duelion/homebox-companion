@@ -39,6 +39,12 @@ def test_rejects_unsupported_homebox_asset_ids(value):
         normalize_asset_id(value)
 
 
+def test_very_long_asset_ids_validate_significant_digits_before_integer_conversion():
+    assert normalize_asset_id("0" * 5000 + "1") == "000-001"
+    with pytest.raises(ValueError, match="numeric Homebox asset ID"):
+        normalize_asset_id("9" * 5000)
+
+
 @pytest.mark.asyncio
 async def test_invalid_update_never_reads_or_mutates_homebox():
     gateway = AsyncMock()

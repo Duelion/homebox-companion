@@ -1,6 +1,14 @@
+import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures/test';
 import { json } from './fixtures/api';
 import { config } from './fixtures/data';
+
+function logPanel(page: Page, title: string) {
+	// Panels have their own disclosure button but no named region.
+	return page.locator('div:has(> button[aria-expanded])').filter({
+		has: page.getByRole('heading', { name: title, exact: true }),
+	});
+}
 
 function diagnostic(path: string, content: string) {
 	return content && path.endsWith('/llm-debug')
@@ -35,7 +43,7 @@ for (const logs of [
 		});
 		await page.goto('/settings');
 		await page.getByRole('button', { name: 'View Logs', exact: true }).click();
-		const panel = page.getByRole('heading', { name: logs.title, exact: true }).locator('../..');
+		const panel = logPanel(page, logs.title);
 		await panel.getByRole('button', { name: logs.toggle, exact: true }).click();
 		await expect(panel.getByRole('alert')).toContainText('Log service unavailable');
 		fail = false;
@@ -72,7 +80,7 @@ for (const logs of [
 		);
 		await page.goto('/settings');
 		await page.getByRole('button', { name: 'View Logs', exact: true }).click();
-		const panel = page.getByRole('heading', { name: logs.title, exact: true }).locator('../..');
+		const panel = logPanel(page, logs.title);
 		await panel.getByRole('button', { name: logs.toggle, exact: true }).click();
 		await expect(
 			panel.getByText(/^No (server logs available|LLM debug log files found)\.$/)
@@ -188,7 +196,7 @@ test('MCP Activity filters, expands, refreshes and downloads the complete log @c
 	);
 	await page.goto('/settings');
 	await page.getByRole('button', { name: 'View Logs', exact: true }).click();
-	const panel = page.getByRole('heading', { name: 'MCP Activity', exact: true }).locator('../..');
+	const panel = logPanel(page, 'MCP Activity');
 	const toggle = panel.getByRole('button', { name: /MCP Activity/ });
 	await toggle.focus();
 	await toggle.press('Enter');
@@ -270,7 +278,7 @@ test('LLM activity renders metadata first, filters locally and detects rotation 
 	});
 	await page.goto('/settings');
 	await page.getByRole('button', { name: 'View Logs', exact: true }).click();
-	const panel = page.getByRole('heading', { name: 'LLM Debug Log', exact: true }).locator('../..');
+	const panel = logPanel(page, 'LLM Debug Log');
 	await panel.getByRole('button', { name: 'Show LLM Debug Log' }).click();
 	await expect(panel.locator('summary').first()).toContainText('TimeoutError');
 	await expect(panel.getByText('PRIVATE_PROMPT', { exact: false })).toHaveCount(0);

@@ -1,26 +1,8 @@
 // Exercise the real store and navigator; only runes and external services are substituted.
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import ts from 'typescript';
+import { loadModule } from './load-module.js';
 
-let moduleId = 0;
-async function loadModule(path, bindings) {
-	const source = await readFile(new URL(`../../src/lib/${path}`, import.meta.url), 'utf8');
-	const id = `locationRefreshTest${moduleId++}`;
-	globalThis[id] = bindings;
-	const compiled = ts.transpile(source.replace(/^import[\s\S]*?;\s*$/gm, ''), {
-		target: ts.ScriptTarget.ES2022,
-		module: ts.ModuleKind.ES2022,
-	});
-	try {
-		return await import(
-			`data:text/javascript,${encodeURIComponent(`const { ${Object.keys(bindings).join(', ')} } = globalThis.${id};\n${compiled}`)}`
-		);
-	} finally {
-		delete globalThis[id];
-	}
-}
 const location = (id, children = [], totalItemQuantity = 0) => ({
 	id,
 	name: id,

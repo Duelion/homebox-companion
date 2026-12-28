@@ -1,14 +1,22 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { runInNewContext } from 'node:vm';
+import { createContext, runInContext } from 'node:vm';
+import { parse } from 'svelte/compiler';
 import ts from 'typescript';
 
+// Keep the image and frame callbacks controllable. Playwright checks the mounted editor and pixels.
+const component = readFileSync(
+	new URL('../../src/lib/components/ThumbnailEditor.svelte', import.meta.url),
+	'utf8'
+);
+const { start, end } = parse(component, { modern: true }).instance.content;
+const script = ts.transpile(component.slice(start, end), {
+	target: ts.ScriptTarget.ES2022,
+	module: ts.ModuleKind.CommonJS,
+});
+
 function editor() {
-	const source = readFileSync(
-		new URL('../../src/lib/components/ThumbnailEditor.svelte', import.meta.url),
-		'utf8'
-	).match(/<script lang="ts">([\s\S]*?)<\/script>/)[1];
 	const images = [];
 	const saved = [];
 	const drawn = [];
@@ -19,24 +27,24 @@ function editor() {
 		{},
 		{ get: (_target, key) => (key === 'drawImage' ? (image) => drawn.push(image.src) : () => {}) }
 	);
-	const script = ts.transpile(
-		source.replace(/^\s*import[\s\S]*?;\s*$/gm, '') +
-			'\nexports.editor = { loadImage, saveCrop, rotateRight90, state: () => ({ selectedImageIndex, loadedImage, isImageLoading, imageError }), mount: () => { canvas = { getContext: () => context }; return mount(); } };',
-		{ target: ts.ScriptTarget.ES2022 }
-	);
-	const exports = {};
-	runInNewContext(script, {
-		exports,
+	const sandbox = createContext({
+		exports: {},
+		require(name) {
+			if (name === 'svelte')
+				return {
+					onMount: (callback) => {
+						mount = callback;
+					},
+				};
+			if (name === '#lib/utils/canvas-colors') return { CANVAS_COLORS: {} };
+			throw new Error(`Unexpected thumbnail dependency: ${name}`);
+		},
 		$state: (value) => value,
 		$derived: (value) => value,
 		$props: () => ({
 			images: [{ dataUrl: 'first' }, { dataUrl: 'second' }],
 			onSave: (...args) => saved.push(args),
 		}),
-		onMount: (callback) => {
-			mount = callback;
-		},
-		mount: () => mount(),
 		window: { innerWidth: 400 },
 		context,
 		requestAnimationFrame: (callback) => {
@@ -57,9 +65,23 @@ function editor() {
 				toDataURL: () => 'data:image/jpeg;saved',
 			}),
 		},
-		CANVAS_COLORS: {},
 	});
-	return { ...exports.editor, images, saved, drawn, frames };
+	runInContext(script, sandbox);
+	return {
+		images,
+		saved,
+		drawn,
+		frames,
+		loadImage: sandbox.loadImage,
+		rotateRight90: sandbox.rotateRight90,
+		saveCrop: sandbox.saveCrop,
+		state: () =>
+			runInContext('({ selectedImageIndex, loadedImage, isImageLoading, imageError })', sandbox),
+		mount() {
+			runInContext('canvas = { getContext: () => context }', sandbox);
+			return mount();
+		},
+	};
 }
 
 test('a pending source switch cannot save old pixels under the new source index', () => {
@@ -77,6 +99,7 @@ test('a pending source switch cannot save old pixels under the new source index'
 	assert.equal(h.drawn.at(-1), 'second');
 	assert.equal(h.saved[0][1], 1);
 	assert.equal(h.saved[0][2].rotation, 90);
+	assert.equal(h.saved[0][0], 'data:image/jpeg;saved');
 });
 
 test('failed and superseded source loads cannot restore old pixels and the selected image can retry', () => {
@@ -85,6 +108,8 @@ test('failed and superseded source loads cannot restore old pixels and the selec
 	const staleLoad = h.images[0].onload;
 	h.loadImage(1);
 	staleLoad();
+	h.saveCrop();
+	assert.equal(h.saved.length, 0);
 	assert.equal(h.state().loadedImage, null);
 	h.images[1].onerror();
 	assert.equal(h.state().isImageLoading, false);
@@ -108,6 +133,7 @@ test('the initial canvas frame does not replace a source chosen before that fram
 	assert.equal(h.images.length, 1);
 	assert.equal(h.state().selectedImageIndex, 1);
 	h.saveCrop();
+	assert.equal(h.saved[0][1], 1);
 	assert.equal(h.drawn.at(-1), 'second');
 });
 
@@ -118,6 +144,8 @@ test('teardown cancels frames and invalidates pending image callbacks', () => {
 	const staleLoad = h.images[0].onload;
 	const staleError = h.images[0].onerror;
 	cleanup();
+	assert.equal(h.images[0].onload, null);
+	assert.equal(h.images[0].onerror, null);
 	staleLoad();
 	staleError();
 	h.saveCrop();

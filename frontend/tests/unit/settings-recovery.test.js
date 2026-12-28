@@ -2,13 +2,9 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import ts from 'typescript';
+import { loadModule } from './load-module.js';
 
-let moduleId = 0;
 async function service(overrides = {}) {
-	const source = await readFile(
-		new URL('../../src/lib/workflows/settings.svelte.ts', import.meta.url),
-		'utf8'
-	);
 	const state = (value) => value;
 	state.snapshot = structuredClone;
 	const bindings = {
@@ -27,16 +23,7 @@ async function service(overrides = {}) {
 		window: { setTimeout: () => 1, clearTimeout() {} },
 		...overrides,
 	};
-	const id = `settingsTest${moduleId++}`;
-	globalThis[id] = bindings;
-	const compiled = ts.transpile(source.replace(/^import[\s\S]*?;\s*$/gm, ''), {
-		target: ts.ScriptTarget.ES2022,
-		module: ts.ModuleKind.ES2022,
-	});
-	const module = await import(
-		`data:text/javascript,${encodeURIComponent(`const { ${Object.keys(bindings).join(', ')} } = globalThis.${id};\n${compiled}`)}`
-	);
-	delete globalThis[id];
+	const module = await loadModule('workflows/settings.svelte.ts', bindings);
 	return module.settingsService;
 }
 

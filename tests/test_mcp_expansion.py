@@ -7,12 +7,14 @@ import pytest
 from pydantic import ValidationError
 
 from homebox_companion.chat.tools import CHAT
+from homebox_companion.core.exceptions import HomeboxAPIError
 from homebox_companion.inventory import commands as c
 from homebox_companion.inventory import maintenance as m
 from homebox_companion.inventory import templates
 from homebox_companion.inventory.dispatch import Permission, QueryError, dispatch_read
 from homebox_companion.inventory.explore import Search, Totals
 from homebox_companion.inventory.mutations import Mutation, dispatch_write, receipt_binding
+from homebox_companion.inventory.queries import revision
 from homebox_companion.inventory.receipts import Conflict, Outcome, Receipts, fingerprint
 from homebox_companion.tooling import REGISTRATIONS
 from homebox_companion.tooling.catalog import Exposure, catalog
@@ -338,5 +340,89 @@ async def test_create_receipt_never_echoes_unconfirmed_tags(tmp_path, saved):
             assert result.tag_ids == ([t["id"] for t in saved["tags"]] if "tags" in saved else None)
             assert "requested" not in result.model_dump_json()
         g.create_item.assert_awaited_once()
+    finally:
+        store.close()
+
+
+@pytest.fixture
+def maintenance_gateway():
+    gateway = MagicMock()
+    gateway.get_item = AsyncMock(return_value={"id": "lamp", "entityType": {"isLocation": False}})
+    gateway.list_maintenance = AsyncMock(
+        return_value=[
+            {
+                "id": "service",
+                "itemID": "lamp",
+                "name": "Bulb",
+                "description": "Warm white",
+                "scheduledDate": "2025-03-01",
+                "completedDate": "2025-03-02",
+                "cost": "12.50",
+            }
+        ]
+    )
+    gateway.update_maintenance = AsyncMock(return_value={"id": "service"})
+    gateway.delete_maintenance = AsyncMock()
+    return gateway
+
+
+@pytest.mark.asyncio
+async def test_stale_maintenance_entry_blocks_edit_and_delete(maintenance_gateway):
+    gateway = maintenance_gateway
+    ctx = Mutation(gateway, MagicMock(), "key")
+    old = {**gateway.list_maintenance.return_value[0], "cost": "10.00"}
+    target = m.EntryTarget(item_id="lamp", entry_id="service", expected_revision=revision(old))
+    with pytest.raises(QueryError, match="entry changed"):
+        await m.save_entry(ctx, m.EntryEdit(**target.model_dump(), name="Replacement"))
+    with pytest.raises(QueryError, match="entry changed"):
+        await m.remove_entry(ctx, target)
+    assert not ctx.started
+    gateway.update_maintenance.assert_not_called()
+    gateway.delete_maintenance.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_maintenance_rename_preserves_dates_cost_and_description(maintenance_gateway):
+    ctx = Mutation(maintenance_gateway, MagicMock(), "key")
+    result = await m.save_entry(ctx, m.EntryEdit(item_id="lamp", entry_id="service", name="Replacement"))
+    maintenance_gateway.update_maintenance.assert_awaited_once_with(
+        "service",
+        {
+            "name": "Replacement",
+            "description": "Warm white",
+            "scheduledDate": "2025-03-01",
+            "completedDate": "2025-03-02",
+            "cost": "12.50",
+        },
+    )
+    assert result.status == "completed" and result.id == "service"
+    assert result.changed_fields == ["name"]
+
+
+@pytest.mark.asyncio
+async def test_rejected_enrichment_replays_created_id_without_duplicate(tmp_path):
+    g = MagicMock()
+    g.base_url = "http://test"
+    g.access.identity_scope, g.access.group_id = "user", "group"
+    g.get_item = AsyncMock(
+        side_effect=[
+            {"id": "room", "entityType": {"isLocation": True}},
+            {"id": "lamp", "name": "Lamp", "entityType": {"isLocation": False}, "parent": {"id": "room"}},
+        ]
+    )
+    g.create_item = AsyncMock(return_value={"id": "lamp"})
+    g.update_item = AsyncMock(side_effect=HomeboxAPIError("Rejected", context={"status_code": 422}))
+    args = {"name": "Lamp", "location_id": "room", "manufacturer": "Acme"}
+    key = uuid4()
+    store = Receipts(tmp_path / "db")
+    try:
+        for _ in range(2):
+            outcome = await dispatch_write(MCP, "create_item", args, g, store, key, "external-writer")
+            assert outcome.status == "created_incomplete" and outcome.id == "lamp"
+        g.create_item.assert_awaited_once()
+        g.update_item.assert_awaited_once()
+        assert g.update_item.await_args is not None
+        item_id, payload = g.update_item.await_args.args
+        assert item_id == "lamp" and payload["manufacturer"] == "Acme"
     finally:
         store.close()

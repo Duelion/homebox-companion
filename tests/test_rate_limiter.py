@@ -50,6 +50,10 @@ class TestEstimateTokens:
         # Should be reasonable
         assert tokens < 2000
 
+        # Keep the same photo, but make the accompanying text large enough to matter.
+        messages[1]["content"][0]["text"] = "x" * 4000
+        assert estimate_tokens(messages) >= tokens + 900
+
     def test_estimate_tokens_multiple_images(self):
         """Test token estimation for multiple images."""
         messages = [

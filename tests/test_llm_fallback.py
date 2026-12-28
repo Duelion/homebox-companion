@@ -19,8 +19,13 @@ from homebox_companion.core.llm_router import (
     get_router,
     invalidate_router,
 )
+from homebox_companion.core.llm_utils import LLMCredentials
 
 pytestmark = pytest.mark.unit
+
+
+def credentials(profile="test"):
+    return LLMCredentials(model="gpt-5.6-luna", api_key=f"{profile}-key", api_base=None, profile_name=profile)
 
 
 @pytest.fixture(autouse=True)
@@ -36,18 +41,17 @@ class TestRouterConstruction:
 
     def test_get_primary_model_name_returns_primary(self) -> None:
         """The model_name for primary deployments should be 'primary'."""
-        assert get_primary_model_name() == "primary"
+        with (
+            patch("homebox_companion.core.llm_utils.resolve_llm_credentials", return_value=credentials()),
+            patch("homebox_companion.core.llm_router.get_fallback_profile", return_value=None),
+        ):
+            deployments = get_router().registry().deployments()
+            assert deployments and get_primary_model_name() == deployments[0]["model_name"] == "primary"
 
     def test_router_built_from_primary_profile(self) -> None:
         """Router should be built with primary profile credentials."""
-        from homebox_companion.core.llm_utils import LLMCredentials
 
-        mock_creds = LLMCredentials(
-            model="gpt-5.6-luna",
-            api_key="primary-key",
-            api_base=None,
-            profile_name="primary",
-        )
+        mock_creds = credentials("primary")
 
         with (
             patch(
@@ -69,14 +73,8 @@ class TestRouterConstruction:
 
     def test_router_includes_fallback_deployment(self) -> None:
         """Router should include fallback deployment when configured."""
-        from homebox_companion.core.llm_utils import LLMCredentials
 
-        mock_creds = LLMCredentials(
-            model="gpt-5.6-luna",
-            api_key="primary-key",
-            api_base=None,
-            profile_name="primary",
-        )
+        mock_creds = credentials("primary")
 
         # Create mock fallback profile
         mock_fallback = MagicMock()
@@ -105,14 +103,8 @@ class TestRouterConstruction:
 
     def test_router_fallback_inherits_api_key(self) -> None:
         """Fallback should inherit primary's API key if not specified."""
-        from homebox_companion.core.llm_utils import LLMCredentials
 
-        mock_creds = LLMCredentials(
-            model="gpt-5.6-luna",
-            api_key="primary-key",
-            api_base=None,
-            profile_name="primary",
-        )
+        mock_creds = credentials("primary")
 
         # Fallback without api_key
         mock_fallback = MagicMock()
@@ -142,14 +134,8 @@ class TestRouterSingleton:
 
     def test_get_router_returns_same_instance(self) -> None:
         """get_router should return the same instance on repeated calls."""
-        from homebox_companion.core.llm_utils import LLMCredentials
 
-        mock_creds = LLMCredentials(
-            model="gpt-5.6-luna",
-            api_key="test-key",
-            api_base=None,
-            profile_name="test",
-        )
+        mock_creds = credentials()
 
         with (
             patch(
@@ -168,14 +154,8 @@ class TestRouterSingleton:
 
     def test_invalidate_router_clears_singleton(self) -> None:
         """invalidate_router should force new Router on next access."""
-        from homebox_companion.core.llm_utils import LLMCredentials
 
-        mock_creds = LLMCredentials(
-            model="gpt-5.6-luna",
-            api_key="test-key",
-            api_base=None,
-            profile_name="test",
-        )
+        mock_creds = credentials()
 
         with (
             patch(
@@ -201,14 +181,8 @@ class TestRouterFallbackBehavior:
     @pytest.mark.asyncio
     async def test_router_fallback_chain_configured(self) -> None:
         """Router should be configured with fallback chain when fallback exists."""
-        from homebox_companion.core.llm_utils import LLMCredentials
 
-        mock_creds = LLMCredentials(
-            model="gpt-5.6-luna",
-            api_key="primary-key",
-            api_base=None,
-            profile_name="primary",
-        )
+        mock_creds = credentials("primary")
 
         # Create mock fallback profile
         mock_fallback = MagicMock()
@@ -241,14 +215,8 @@ class TestLLMClientWithRouter:
     async def test_llm_client_uses_router(self) -> None:
         """LLMClient.complete should use Router for completion."""
         from homebox_companion.chat.llm_client import LLMClient
-        from homebox_companion.core.llm_utils import LLMCredentials
 
-        mock_creds = LLMCredentials(
-            model="gpt-5.6-luna",
-            api_key="test-key",
-            api_base=None,
-            profile_name="test",
-        )
+        mock_creds = credentials()
 
         # Mock response
         mock_response = MagicMock()
@@ -285,19 +253,17 @@ class TestLLMClientWithRouter:
 
                 assert result.content == "Test response"
                 mock_completion.assert_called_once()
+                mock_completion.assert_awaited_once()
+                assert mock_completion.await_args is not None
+                assert mock_completion.await_args.kwargs["model"] == "primary"
+                assert mock_completion.await_args.kwargs["stream"] is False
 
     @pytest.mark.asyncio
     async def test_llm_client_streaming_uses_router(self) -> None:
         """LLMClient.complete_stream should use Router for streaming completion."""
         from homebox_companion.chat.llm_client import LLMClient
-        from homebox_companion.core.llm_utils import LLMCredentials
 
-        mock_creds = LLMCredentials(
-            model="gpt-5.6-luna",
-            api_key="test-key",
-            api_base=None,
-            profile_name="test",
-        )
+        mock_creds = credentials()
 
         # Mock streaming response
         async def mock_stream():
@@ -328,8 +294,12 @@ class TestLLMClientWithRouter:
                 async for chunk in client.complete_stream(messages=[{"role": "user", "content": "test"}]):
                     chunks.append(chunk)
 
-                assert len(chunks) == 2
+                assert [chunk.choices[0].delta.content for chunk in chunks] == ["chunk1", "chunk2"]
                 mock_completion.assert_called_once()
+                mock_completion.assert_awaited_once()
+                assert mock_completion.await_args is not None
+                assert mock_completion.await_args.kwargs["model"] == "primary"
+                assert mock_completion.await_args.kwargs["stream"] is True
 
 
 class TestJsonCompletionWithRouter:
@@ -339,14 +309,8 @@ class TestJsonCompletionWithRouter:
     async def test_json_completion_uses_router(self) -> None:
         """json_completion should route through Router."""
         from homebox_companion.ai.json_completion import json_completion
-        from homebox_companion.core.llm_utils import LLMCredentials
 
-        mock_creds = LLMCredentials(
-            model="gpt-5.6-luna",
-            api_key="test-key",
-            api_base=None,
-            profile_name="test",
-        )
+        mock_creds = credentials()
 
         # Mock response with valid JSON
         mock_response = MagicMock()
@@ -390,14 +354,8 @@ class TestJsonCompletionWithRouter:
     async def test_json_completion_triggers_repair_on_invalid_json(self) -> None:
         """json_completion should attempt repair when JSON is invalid."""
         from homebox_companion.ai.json_completion import json_completion
-        from homebox_companion.core.llm_utils import LLMCredentials
 
-        mock_creds = LLMCredentials(
-            model="gpt-5.6-luna",
-            api_key="test-key",
-            api_base=None,
-            profile_name="test",
-        )
+        mock_creds = credentials()
 
         # First response is invalid JSON, second is repaired
         invalid_response = MagicMock()
@@ -446,7 +404,6 @@ class TestSettingsInvalidation:
 
     def test_save_settings_invalidates_router(self) -> None:
         """Saving settings should invalidate the Router singleton."""
-        from homebox_companion.core.llm_utils import LLMCredentials
         from homebox_companion.core.persistent_settings import (
             ModelProfile,
             PersistentSettings,
@@ -454,12 +411,7 @@ class TestSettingsInvalidation:
             save_settings,
         )
 
-        mock_creds = LLMCredentials(
-            model="gpt-5.6-luna",
-            api_key="test-key",
-            api_base=None,
-            profile_name="test",
-        )
+        mock_creds = credentials()
 
         with (
             patch(

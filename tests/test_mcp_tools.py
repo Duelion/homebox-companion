@@ -117,40 +117,50 @@ class TestToolResult:
 class TestToolDiscovery:
     """Tests for tool discovery and metadata."""
 
-    def test_get_tools_returns_all_tools(self):
-        """Discovery should return all defined tools."""
-        tools = get_tools()
-        tool_names = {t.name for t in tools}
+    READ = {
+        "list_locations",
+        "get_location",
+        "list_tags",
+        "list_items",
+        "get_item",
+        "search_items",
+        "get_statistics",
+        "get_item_by_asset_id",
+        "get_location_tree",
+        "get_statistics_by_location",
+        "get_statistics_by_tag",
+        "get_inventory_statistics",
+        "get_item_path",
+        "get_attachment",
+    }
+    WRITE = {
+        "create_item",
+        "update_item",
+        "create_location",
+        "create_tag",
+        "update_location",
+        "update_tag",
+        "upload_attachment",
+        "ensure_asset_ids",
+    }
+    DESTRUCTIVE = {"delete_item", "delete_tag", "delete_location"}
 
-        expected_tools = [
-            "list_locations",
-            "get_location",
-            "list_tags",
-            "list_items",
-            "get_item",
-            "create_item",
-            "update_item",
-            "delete_item",
-        ]
-        assert all(tool in tool_names for tool in expected_tools)
+    def test_get_tools_returns_all_tools(self):
+        names = [tool.name for tool in get_tools()]
+        assert self.READ | self.WRITE | self.DESTRUCTIVE <= set(names)
+        assert len(names) == len(set(names))
 
     def test_all_read_tools_have_read_permission(self):
-        """READ tools should have READ permission."""
-        tools = get_tools()
-        read_tools = ["list_locations", "get_location", "list_tags", "list_items", "get_item"]
-        tools_by_name = {t.name: t for t in tools}
-
-        for name in read_tools:
-            assert tools_by_name[name].permission == ToolPermission.READ, f"{name} should be READ permission"
+        tools = {tool.name: tool for tool in get_tools()}
+        for name in self.READ:
+            assert tools[name].permission == ToolPermission.READ, name
 
     def test_write_tools_have_correct_permissions(self):
-        """Write tools should have WRITE or DESTRUCTIVE permissions."""
-        tools = get_tools()
-        tools_by_name = {t.name: t for t in tools}
-
-        assert tools_by_name["create_item"].permission == ToolPermission.WRITE
-        assert tools_by_name["update_item"].permission == ToolPermission.WRITE
-        assert tools_by_name["delete_item"].permission == ToolPermission.DESTRUCTIVE
+        tools = {tool.name: tool for tool in get_tools()}
+        for name in self.WRITE:
+            assert tools[name].permission == ToolPermission.WRITE, name
+        for name in self.DESTRUCTIVE:
+            assert tools[name].permission == ToolPermission.DESTRUCTIVE, name
 
     def test_tools_have_params_class(self):
         """Each tool should have a Params class for schema generation."""
@@ -160,7 +170,17 @@ class TestToolDiscovery:
             assert hasattr(tool, "Params"), f"{tool.name} missing Params class"
             # Verify it can generate JSON schema
             schema = tool.Params.model_json_schema()
-            assert "type" in schema or "properties" in schema, f"{tool.name} Params has invalid schema"
+            assert schema["type"] == "object" and "properties" in schema, tool.name
+
+        params = {tool.name: tool.Params for tool in tools}
+        assert params["get_item"].model_validate({"item_id": "item"}).item_id == "item"
+        with pytest.raises(ValidationError):
+            params["get_item"].model_validate({})
+        create = params["create_item"]
+        assert {"name", "location_id"} <= set(create.model_json_schema()["required"])
+        assert create.model_validate({"name": "Lamp", "location_id": "room"}).quantity == 1
+        with pytest.raises(ValidationError):
+            create.model_validate({"name": "Lamp", "location_id": "room", "quantity": 0})
 
 
 # =============================================================================
@@ -504,7 +524,9 @@ class TestMCPToolsLive:
         assert len(result.data) > 0
 
     @pytest.mark.asyncio
-    async def test_list_tags_live(self, homebox_client: HomeboxClient, homebox_auth: HomeboxAuth) -> None:
+    async def test_list_tags_live(
+        self, homebox_client: HomeboxClient, homebox_auth: HomeboxAuth, known_tag: dict
+    ) -> None:
         """List tags should return data from the Docker test server."""
         tool = ListTagsTool()
         params = tool.Params()
@@ -512,6 +534,7 @@ class TestMCPToolsLive:
 
         assert result.success is True
         assert isinstance(result.data, list)
+        assert (known_tag["id"], known_tag["name"]) in [(tag["id"], tag["name"]) for tag in result.data]
 
     @pytest.mark.asyncio
     async def test_update_item_location_persists_after_fresh_upstream_read(
@@ -778,12 +801,19 @@ async def test_conflicting_detail_does_not_overwrite_scope(mock_client):
 
 
 @pytest.mark.asyncio
-async def test_stats_rate_limit(mock_client):
+async def test_stats_rate_limit(mock_client, retry_waits):
     from homebox_companion.core.exceptions import HomeboxAPIError
-    from homebox_companion.inventory.statistics import _read_detail
 
-    mock_client.get_item.side_effect = [HomeboxAPIError("busy", context={"status_code": 429}), {"id": "a"}]
-    assert await _read_detail(mock_client, "a") == {"id": "a"}
+    mock_client.list_items.return_value = {"items": [{"id": "a", "name": "Lamp"}], "total": 1}
+    mock_client.get_item.side_effect = [
+        HomeboxAPIError("busy", context={"status_code": 429}),
+        {"id": "a", "name": "Lamp", "quantity": 1, "purchasePrice": 15},
+    ]
+    tool = GetInventoryStatisticsTool()
+    result = await tool.execute(mock_client, "token", tool.Params(operation="sum"))
+    assert result.success and result.data["value"] == 15
+    assert [attempt.args for attempt in mock_client.get_item.await_args_list] == [("token", "a"), ("token", "a")]
+    assert len(retry_waits) == 1 and 1 <= retry_waits[0] <= 1.1
 
 
 @pytest.mark.asyncio
