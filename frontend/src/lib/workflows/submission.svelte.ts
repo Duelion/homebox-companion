@@ -64,6 +64,7 @@ export class SubmissionService {
 
 	/** Error messages from the last submission attempt */
 	lastErrors = $state<string[]>([]);
+	private rowWarnings: Record<number, string> = {};
 
 	/** Tracks created item IDs (by submission index) for parent picker */
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- Private non-reactive map, cleared each submission
@@ -273,6 +274,12 @@ export class SubmissionService {
 			const warnings: string[] = [];
 			if (uploadResult.primaryFailed)
 				warnings.push('Primary photo upload could not be confirmed. Check the photos in Homebox.');
+			if (
+				uploadResult.primaryFailed &&
+				(confirmedItem.additionalImages?.length ||
+					confirmedItem.compressedAdditionalDataUrls?.length)
+			)
+				warnings.push('Additional photos were not uploaded.');
 			if (uploadResult.additionalFailed)
 				warnings.push('Some additional photos could not be confirmed.');
 			if (confirmedItem.asset_id) {
@@ -357,7 +364,7 @@ export class SubmissionService {
 			partialSuccessCount: 0,
 			failCount: 0,
 			sessionExpired: false,
-			errors: [],
+			errors: Object.values(this.rowWarnings),
 		};
 
 		if (!indices.length) {
@@ -411,7 +418,8 @@ export class SubmissionService {
 					result.partialSuccessCount++;
 					// Collect warning for partial success (e.g., missing attachments)
 					if (itemResult.error) {
-						result.errors.push(`${items[i].name}: ${itemResult.error}`);
+						this.rowWarnings[i] = `${items[i].name}: ${itemResult.error}`;
+						result.errors.push(this.rowWarnings[i]);
 					}
 				} else {
 					result.failCount++;
@@ -567,6 +575,7 @@ export class SubmissionService {
 			itemStatuses: { ...this.itemStatuses },
 			createdItemIds: Object.fromEntries(this.createdItemIds),
 			lastErrors: [...this.lastErrors],
+			rowWarnings: { ...this.rowWarnings },
 		};
 	}
 
@@ -585,6 +594,7 @@ export class SubmissionService {
 			this.createdItemIds.set(Number(index), id);
 		}
 		this.lastErrors = [...snapshot.lastErrors];
+		this.rowWarnings = { ...snapshot.rowWarnings };
 	}
 
 	/** Reset all submission state */
@@ -599,6 +609,7 @@ export class SubmissionService {
 		this.submissionIds = {};
 		this.clearResult();
 		this.lastErrors = [];
+		this.rowWarnings = {};
 		this.createdItemIds.clear();
 	}
 

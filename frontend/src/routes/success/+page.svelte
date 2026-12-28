@@ -30,6 +30,20 @@
 	const heading = $derived(
 		unfinished ? 'Partially submitted' : hasIncompleteItems ? 'Items need attention' : 'Success!'
 	);
+	const downloads = new WeakMap<File, string>();
+	const urls: string[] = [];
+	function downloadPhoto(file: File) {
+		const link = document.createElement('a');
+		let url = downloads.get(file);
+		if (!url) {
+			url = URL.createObjectURL(file);
+			urls.push(url);
+			downloads.set(file, url);
+		}
+		link.href = url;
+		link.download = file.name;
+		link.click();
+	}
 	const submissionErrors = $derived(workflow.state.submissionErrors);
 
 	// Animation state - stop ping after a few cycles
@@ -46,6 +60,7 @@
 		return () => {
 			disposed = true;
 			clearTimeout(pingTimeout);
+			for (const url of urls) URL.revokeObjectURL(url);
 		};
 
 		async function initialize() {
@@ -62,13 +77,23 @@
 		}
 	});
 
+	function canLeaveResults() {
+		return (
+			!hasIncompleteItems ||
+			confirm(
+				'Starting a new scan clears the saved draft and its photos. Have you saved everything you need?'
+			)
+		);
+	}
 	function scanMore() {
+		if (!canLeaveResults()) return;
 		// Keep location, start new scan
 		workflow.startNew();
 		goto(resolve('/capture'));
 	}
 
 	function startOver() {
+		if (!canLeaveResults()) return;
 		// Reset everything including location selection UI
 		workflow.reset();
 		resetLocationState();
@@ -76,6 +101,7 @@
 	}
 
 	function handleParentSelected(id: string, name: string) {
+		if (!canLeaveResults()) return;
 		// Set the selected item as parent for next scan
 		workflow.setParentItem(id, name);
 		// Start new scan with parent set
@@ -124,6 +150,20 @@
 					Choose <strong>See Items</strong> and open the saved record in Homebox to finish missing details
 					or photos. You can leave the other items as they are.
 				</p>
+				{#if workflow.saveState === 'error'}<p>
+						Draft could not be saved. Download your photos before leaving.
+					</p>{/if}
+				{#each workflow.state.confirmedItems as item, i (i)}
+					{#if workflow.state.itemStatuses[i] === 'partial_success'}
+						{#each [item.originalFile, ...(item.additionalImages ?? [])] as photo, j (j)}
+							{#if photo}
+								<Button variant="secondary" full onclick={() => downloadPhoto(photo)}>
+									Download {item.name} photo {j + 1}
+								</Button>
+							{/if}
+						{/each}
+					{/if}
+				{/each}
 				{#if submissionErrors.length > 0}
 					<ul class="mt-2 list-inside list-disc space-y-2">
 						{#each submissionErrors as error, index (index)}

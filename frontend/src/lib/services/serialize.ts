@@ -120,6 +120,7 @@ export interface StoredSession {
 		itemStatuses: Record<number, ItemSubmissionStatus>;
 		createdItemIds: Record<number, string>;
 		lastErrors: string[];
+		rowWarnings?: Record<number, string>;
 	};
 }
 

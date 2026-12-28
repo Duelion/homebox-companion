@@ -153,6 +153,7 @@ for (const reload of [false, true]) {
 		await page.getByRole('button', { name: 'Save Changes' }).click();
 		await page.getByRole('button', { name: 'Retry Failed Items' }).click();
 		await expect(page.getByRole('heading', { name: 'Items need attention' })).toBeVisible();
+		await expect(page.getByText(/Incomplete lamp: Item created/)).toBeVisible();
 		expect(submissions.map(({ name }) => name)).toEqual([
 			'Good chair',
 			'Incomplete lamp',
@@ -162,14 +163,22 @@ for (const reload of [false, true]) {
 	});
 }
 
-test('failed primary photo keeps the created item available in Homebox', async ({ page }) => {
+test('failed primary photo keeps the created item available in Homebox', async ({ page, api }) => {
 	const submissions: Submission[] = [];
 	const operations: string[] = [];
+	api.allowPageError(/^navigation aborted$/);
 	await openSummary(page, ['Created lamp'], submissions, { failedUpload: true, operations });
 	await expect(page.getByRole('heading', { name: 'Items need attention' })).toBeVisible();
 	await expect(page.getByText(/Primary photo upload could not be confirmed/)).toBeVisible();
 	expect(operations.filter((op) => op.startsWith('DELETE'))).toEqual([]);
 	expect(operations.filter((op) => op.includes('/attachments'))).toHaveLength(1);
+	await page.reload();
+	await page.getByRole('button', { name: 'Resume Session' }).click();
+	await page.getByRole('button', { name: 'View saved results' }).click();
+	await expect(page.getByText(/Primary photo upload could not be confirmed/)).toBeVisible();
+	const download = page.waitForEvent('download');
+	await page.getByRole('button', { name: 'Download Created lamp photo 1' }).click();
+	expect(await (await download).failure()).toBeNull();
 	await page.getByRole('button', { name: 'See Items' }).click();
 	await expect(page.getByTitle('Open in Homebox')).toHaveAttribute('href', /item\/created-1$/);
 	expect(submissions).toEqual([{ name: 'Created lamp' }]);

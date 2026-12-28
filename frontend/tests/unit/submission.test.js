@@ -137,3 +137,22 @@ test('result thumbnails stay available until replacement or reset', async (t) =>
 	scan.reset();
 	assert.deepEqual(revoked, ['blob:thumbnail', 'blob:thumbnail']);
 });
+
+test('a lost primary upload reports skipped additional photos without recreating the item', async () => {
+	let uploads = 0;
+	const scan = await service({
+		create: () => ({ created: [{ id: 'lamp' }] }),
+		uploadAttachment() {
+			uploads++;
+			throw new Error('lost');
+		},
+	});
+	const result = await scan.submitAll(
+		[{ ...item, originalFile: {}, additionalImages: [{}] }],
+		'room',
+		null
+	);
+	assert.equal(uploads, 1);
+	assert.match(result.errors[0], /Additional photos were not uploaded/);
+	assert.equal(scan.itemStatuses[0], 'partial_success');
+});

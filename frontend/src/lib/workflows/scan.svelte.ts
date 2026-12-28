@@ -893,8 +893,16 @@ class ScanWorkflow {
 			);
 		}
 		if (this.allItemsSuccessful()) {
-			this._status = 'complete';
-			await this.clearPersistedSession();
+			// Keep the last submission checkpoint recoverable until the user starts another scan.
+			if (Object.values(this.submissionService.itemStatuses).includes('partial_success')) {
+				const generation = this.contextGeneration;
+				await this.persistAsync();
+				if (generation !== this.contextGeneration) return;
+				this._status = 'complete';
+			} else {
+				this._status = 'complete';
+				await this.clearPersistedSession();
+			}
 		} else {
 			this._status = 'confirming';
 			this._error = 'Some items could not be confirmed.';
