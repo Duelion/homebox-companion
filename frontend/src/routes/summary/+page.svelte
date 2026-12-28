@@ -185,8 +185,7 @@
 	}
 
 	function continueWithSuccessful() {
-		// Don't reset here - let success page handle it so location is preserved for "Scan More"
-		goto(resolve('/success'));
+		if (workflow.viewSavedItems()) void goto(resolve('/success'));
 	}
 </script>
 
@@ -388,30 +387,32 @@
 	class="fixed inset-x-0 bottom-nav-offset z-40 border-t border-neutral-800 bg-neutral-950/95 p-4 backdrop-blur-lg"
 >
 	<AppContainer class="space-y-3">
-		{#if !workflow.hasFailedItems() && Object.values(itemStatuses).includes('unknown')}
-			<p class="text-body-sm text-warning-300">
-				Check Homebox before recreating any unconfirmed item.
-			</p>
-			<Button variant="primary" full loading={isSubmitting} onclick={() => retryFailed(true)}>
-				Check saved results
-			</Button>
-		{:else if !workflow.hasFailedItems() && !workflow.allItemsSuccessful()}
+		{#if Object.keys(itemStatuses).length === 0 || isSubmitting}
 			<Button variant="primary" full size="lg" loading={isSubmitting} onclick={submitAll}>
 				<Check size={20} strokeWidth={2} />
 				<span>Submit All Items ({confirmedItems.length})</span>
 			</Button>
-		{:else if workflow.allItemsSuccessful() && !isSubmitting}
-			<Button variant="primary" full onclick={() => retryFailed(true)}>View saved results</Button>
-		{:else if workflow.hasFailedItems()}
-			<Button variant="primary" full size="lg" loading={isSubmitting} onclick={() => retryFailed()}>
-				<RefreshCw size={20} strokeWidth={1.5} />
-				<span>Retry Failed Items</span>
-			</Button>
-
-			<Button variant="secondary" full disabled={isSubmitting} onclick={continueWithSuccessful}>
-				<Check size={20} strokeWidth={1.5} />
-				<span>Continue with Successful Items</span>
-			</Button>
+		{:else}
+			{#if Object.values(itemStatuses).includes('unknown')}
+				<p class="text-body-sm text-warning-300">
+					Check Homebox before recreating any unconfirmed item.
+				</p>
+				<Button variant="primary" full onclick={() => retryFailed(true)}>
+					Check saved results
+				</Button>
+			{/if}
+			{#if workflow.hasFailedItems()}
+				<Button variant="primary" full size="lg" onclick={() => retryFailed()}>
+					<RefreshCw size={20} strokeWidth={1.5} />
+					<span>Retry Failed Items</span>
+				</Button>
+			{/if}
+			{#if workflow.hasCreatedItems()}
+				<Button variant="secondary" full onclick={continueWithSuccessful}>
+					<Check size={20} strokeWidth={1.5} />
+					{workflow.allItemsSuccessful() ? 'View saved results' : 'Continue with Successful Items'}
+				</Button>
+			{/if}
 		{/if}
 	</AppContainer>
 </div>

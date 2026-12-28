@@ -219,17 +219,13 @@ export const routeGuards = {
 	},
 
 	/**
-	 * Guard for the success page
-	 * - Requires authentication only
+	 * Only show results for a batch with confirmed creations.
 	 */
 	success: (): boolean => {
-		const result = checkRouteAccess({ auth: true });
-
-		if (!result.allowed) {
-			if (result.redirectTo) void goto(resolve(result.redirectTo), { replaceState: true });
-			return false;
-		}
-
-		return true;
+		if (!applyRouteGuard({ auth: true })) return false;
+		if (scanWorkflow.submissionResult?.itemCount) return true;
+		const target = STATUS_TO_ROUTE[scanWorkflow.state.status];
+		void goto(resolve(target === '/success' ? '/location' : target), { replaceState: true });
+		return false;
 	},
 } as const;

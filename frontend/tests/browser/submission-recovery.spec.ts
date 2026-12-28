@@ -208,7 +208,9 @@ test('native browser back cancels editing and a new scan does not reuse its inde
 	page,
 }) => {
 	const submissions: Submission[] = [];
-	await openSummary(page, ['Bad speaker'], submissions, { rejectedItems: ['Bad speaker'] });
+	await openSummary(page, ['Good radio', 'Bad speaker'], submissions, {
+		rejectedItems: ['Bad speaker'],
+	});
 
 	await page.getByRole('button', { name: 'Edit failed item Bad speaker' }).click();
 	await page.getByLabel('Name').fill('Unsaved speaker');
@@ -218,7 +220,10 @@ test('native browser back cancels editing and a new scan does not reuse its inde
 	await expect(page.getByText('Bad speaker', { exact: true })).toBeVisible();
 	await page.getByRole('button', { name: 'Continue with Successful Items' }).click();
 	await expect(page).toHaveURL(/\/success$/);
-	await page.getByRole('button', { name: /Scan More Items/ }).click();
+	await expect(page.getByText('1 item added to Storage')).toBeVisible();
+	await expect(page.getByText('1 failed.')).toBeVisible();
+	await expect(page.getByRole('button', { name: 'See Items' })).toBeVisible();
+	await page.getByRole('button', { name: /Scan More in Storage/ }).click();
 	await expect(page).toHaveURL(/\/capture$/);
 });
 
@@ -344,4 +349,15 @@ test('a stale second tab cannot submit or restore a completed draft', async ({
 	await page.goto('/location');
 	await expect(page.getByRole('button', { name: /Storage/ })).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Resume Session' })).toHaveCount(0);
+});
+
+test('a rejected batch and a fresh success URL never claim inventory was saved', async ({
+	page,
+}) => {
+	await openSummary(page, ['Lamp'], [], { rejectedItems: ['Lamp'] });
+	await expect(page.getByRole('button', { name: 'Retry Failed Items' })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Continue with Successful Items' })).toHaveCount(0);
+	await page.goto('/success');
+	await expect(page).toHaveURL(/location$/);
+	await expect(page.getByText('Success!')).toHaveCount(0);
 });

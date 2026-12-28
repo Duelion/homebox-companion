@@ -20,6 +20,16 @@
 	const hasIncompleteItems = $derived(
 		Object.values(workflow.state.itemStatuses).some((status) => status === 'partial_success')
 	);
+	const failed = $derived(
+		Object.values(workflow.state.itemStatuses).filter((s) => s === 'failed').length
+	);
+	const unknown = $derived(
+		Object.values(workflow.state.itemStatuses).filter((s) => s === 'unknown').length
+	);
+	const unfinished = $derived(failed + unknown > 0);
+	const heading = $derived(
+		unfinished ? 'Partially submitted' : hasIncompleteItems ? 'Items need attention' : 'Success!'
+	);
 	const submissionErrors = $derived(workflow.state.submissionErrors);
 
 	// Animation state - stop ping after a few cycles
@@ -28,7 +38,7 @@
 	// Modal state
 	let showItemsModal = $state(false);
 
-	// Apply route guard: requires authentication only
+	// Apply route guard: requires a saved result
 	onMount(() => {
 		let disposed = false;
 		let pingTimeout: ReturnType<typeof setTimeout> | undefined;
@@ -75,56 +85,64 @@
 </script>
 
 <svelte:head>
-	<title>Success - Homebox Companion</title>
+	<title>{result ? heading : 'Scan'} - Homebox Companion</title>
 </svelte:head>
 
-<div class="flex min-h-[60vh] animate-in flex-col items-center justify-center px-4 text-center">
-	<!-- Success animation with animated checkmark -->
-	<div class="relative mb-8 size-28">
-		<!-- Ping animation (stops after 3 seconds) -->
-		{#if showPing}
-			<div class="absolute inset-0 animate-ping rounded-full bg-success-500/20"></div>
+{#if result}
+	<div class="flex min-h-[60vh] animate-in flex-col items-center justify-center px-4 text-center">
+		{#if !unfinished && !hasIncompleteItems}
+			<!-- Success animation with animated checkmark -->
+			<div class="relative mb-8 size-28">
+				<!-- Ping animation (stops after 3 seconds) -->
+				{#if showPing}
+					<div class="absolute inset-0 animate-ping rounded-full bg-success-500/20"></div>
+				{/if}
+				<!-- Outer glow ring - scales in -->
+				<div class="success-scale absolute inset-0 rounded-full bg-success-500/10"></div>
+				<!-- Inner circle - scales in with slight delay -->
+				<div
+					class="success-scale absolute inset-2 rounded-full bg-success-500/20 animation-delay-100"
+				></div>
+				<!-- Checkmark icon with draw animation -->
+				<div
+					class="success-scale absolute inset-0 flex items-center justify-center animation-delay-150"
+				>
+					<Check class="checkmark-draw size-14 text-success-500" strokeWidth={2.5} />
+				</div>
+			</div>
 		{/if}
-		<!-- Outer glow ring - scales in -->
-		<div class="success-scale absolute inset-0 rounded-full bg-success-500/10"></div>
-		<!-- Inner circle - scales in with slight delay -->
-		<div
-			class="success-scale absolute inset-2 rounded-full bg-success-500/20 animation-delay-100"
-		></div>
-		<!-- Checkmark icon with draw animation -->
-		<div
-			class="success-scale absolute inset-0 flex items-center justify-center animation-delay-150"
-		>
-			<Check class="checkmark-draw size-14 text-success-500" strokeWidth={2.5} />
-		</div>
-	</div>
+		<h2 class="mb-3 text-h1 text-neutral-100">
+			{heading}
+		</h2>
 
-	<!-- Heading -->
-	<h2 class="mb-3 text-h1 text-neutral-100">
-		{hasIncompleteItems ? 'Items need attention' : 'Success!'}
-	</h2>
+		{#if hasIncompleteItems}
+			<div
+				class="mb-6 w-full max-w-sm rounded-xl border border-warning-500/30 bg-warning-500/10 p-4 text-left text-body-sm text-warning-300"
+				role="status"
+			>
+				<p>
+					Choose <strong>See Items</strong> and open the saved record in Homebox to finish missing details
+					or photos. You can leave the other items as they are.
+				</p>
+				{#if submissionErrors.length > 0}
+					<ul class="mt-2 list-inside list-disc space-y-2">
+						{#each submissionErrors as error, index (index)}
+							<li>{error}</li>
+						{/each}
+					</ul>
+				{/if}
+			</div>
+		{/if}
 
-	{#if hasIncompleteItems}
-		<div
-			class="mb-6 w-full max-w-sm rounded-xl border border-warning-500/30 bg-warning-500/10 p-4 text-left text-body-sm text-warning-300"
-			role="status"
-		>
-			<p>
-				Choose <strong>See Items</strong> and open the saved record in Homebox to finish missing details
-				or photos. You can leave the other items as they are.
-			</p>
-			{#if submissionErrors.length > 0}
-				<ul class="mt-2 list-inside list-disc space-y-2">
-					{#each submissionErrors as error, index (index)}
-						<li>{error}</li>
-					{/each}
-				</ul>
-			{/if}
-		</div>
-	{/if}
-
-	<!-- Specific feedback with count and location -->
-	{#if result}
+		{#if unfinished}
+			<div class="mb-6 space-y-2 text-warning-300">
+				{#if failed}<p>{failed} failed.</p>{/if}
+				{#if unknown}<p>{unknown} unconfirmed.</p>{/if}
+				<Button variant="secondary" onclick={() => goto(resolve('/summary'))}>
+					Review unfinished items
+				</Button>
+			</div>
+		{/if}
 		<p class="mb-6 text-body text-neutral-300">
 			{result.itemCount} item{result.itemCount !== 1 ? 's' : ''} added to {result.locationName}
 		</p>
@@ -152,42 +170,38 @@
 				{/if}
 			</div>
 		</div>
-	{:else}
-		<p class="mb-8 text-body text-neutral-400">Items have been added to your inventory</p>
-	{/if}
-
-	<!-- Action buttons -->
-	<div class="w-full max-w-sm space-y-3">
-		<!-- Scan more (with location context) -->
-		<Button variant="primary" full onclick={scanMore}>
-			<Camera size={20} strokeWidth={1.5} />
-			<span>
-				{#if workflow.state.parentItemName}
-					Scan More in {workflow.state.parentItemName}
-				{:else if result?.locationName}
-					Scan More in {result.locationName}
-				{:else}
-					Scan More Items
-				{/if}
-			</span>
-		</Button>
-
-		<!-- Change location -->
-		<Button variant="secondary" full onclick={startOver}>
-			<MapPin size={20} strokeWidth={1.5} />
-			<span>Choose New Location</span>
-		</Button>
-
-		<!-- See Items (view created items with details) -->
-		{#if result?.createdItems && result.createdItems.length > 0}
-			<Button variant="secondary" full onclick={() => (showItemsModal = true)}>
-				<Eye size={20} strokeWidth={1.5} />
-				<span>See Items</span>
+		<!-- Action buttons -->
+		<div class="w-full max-w-sm space-y-3">
+			<!-- Scan more (with location context) -->
+			<Button variant="primary" full onclick={scanMore}>
+				<Camera size={20} strokeWidth={1.5} />
+				<span>
+					{#if workflow.state.parentItemName}
+						Scan More in {workflow.state.parentItemName}
+					{:else if result?.locationName}
+						Scan More in {result.locationName}
+					{:else}
+						Scan More Items
+					{/if}
+				</span>
 			</Button>
-		{/if}
-	</div>
-</div>
 
+			<!-- Change location -->
+			<Button variant="secondary" full onclick={startOver}>
+				<MapPin size={20} strokeWidth={1.5} />
+				<span>Choose New Location</span>
+			</Button>
+
+			<!-- See Items (view created items with details) -->
+			{#if result?.createdItems && result.createdItems.length > 0}
+				<Button variant="secondary" full onclick={() => (showItemsModal = true)}>
+					<Eye size={20} strokeWidth={1.5} />
+					<span>See Items</span>
+				</Button>
+			{/if}
+		</div>
+	</div>
+{/if}
 {#if showItemsModal && result?.createdItems}
 	<CreatedItemsModal
 		items={result.createdItems}

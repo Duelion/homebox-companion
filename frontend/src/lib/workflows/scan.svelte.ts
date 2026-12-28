@@ -885,26 +885,44 @@ class ScanWorkflow {
 			return result;
 		}
 
-		// Handle results
-		if (result.failCount > 0 && result.successCount === 0 && result.partialSuccessCount === 0) {
-			this._error = 'Some items could not be confirmed.';
-			this._status = 'confirming';
-		} else if (result.failCount > 0) {
-			this._error = `Created ${result.successCount + result.partialSuccessCount} items, ${result.failCount} failed`;
-			// Keep status as 'submitting' to show per-item status UI
-		} else if (result.partialSuccessCount > 0) {
-			this._error = `${result.partialSuccessCount} item(s) created with incomplete details or attachments`;
-			this.submissionService.saveResult(items, this._locationName, this._locationId);
-			this._status = 'complete';
-			await this.clearPersistedSession();
-		} else if (result.success) {
-			this.submissionService.saveResult(items, this._locationName, this._locationId);
-			this._status = 'complete';
-			await this.clearPersistedSession();
-		}
-
-		if (this._status !== 'complete') await this.persistAsync();
+		await this.recordSubmission();
 		return result;
+	}
+
+	/** Build the result from recorded row outcomes, including partial batches. */
+	private async recordSubmission() {
+		if (this.hasCreatedItems()) {
+			this.submissionService.saveResult(
+				this.reviewService.confirmedItems,
+				this._locationName,
+				this._locationId
+			);
+		}
+		if (this.allItemsSuccessful()) {
+			this._status = 'complete';
+			await this.clearPersistedSession();
+		} else {
+			this._status = 'confirming';
+			this._error = 'Some items could not be confirmed.';
+			await this.persistAsync();
+		}
+	}
+
+	hasCreatedItems(): boolean {
+		return Object.values(this.submissionService.itemStatuses).some(
+			(status) => status === 'success' || status === 'partial_success'
+		);
+	}
+
+	/** Rebuild the result after restoring a draft that already contains saved rows. */
+	viewSavedItems(): boolean {
+		if (!this.hasCreatedItems() || this.submissionService.isSubmitting) return false;
+		this.submissionService.saveResult(
+			this.reviewService.confirmedItems,
+			this._locationName,
+			this._locationId
+		);
+		return true;
 	}
 
 	/**
@@ -949,16 +967,7 @@ class ScanWorkflow {
 			return result;
 		}
 
-		// Check if all items are now successful
-		if (this.submissionService.allItemsSuccessful()) {
-			this.submissionService.saveResult(items, this._locationName, this._locationId);
-			this._status = 'complete';
-			await this.clearPersistedSession();
-		} else if (result.failCount > 0) {
-			this._error = `Retried: ${result.successCount + result.partialSuccessCount} succeeded, ${result.failCount} still failing`;
-		}
-
-		if (this._status !== 'complete') await this.persistAsync();
+		await this.recordSubmission();
 		return result;
 	}
 
