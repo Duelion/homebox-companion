@@ -12,7 +12,7 @@
  */
 
 import { browser } from '$app/env';
-import { openDB, type IDBPDatabase } from 'idb';
+import { openDB, type IDBPDatabase, type IDBPObjectStore } from 'idb';
 import type { StoredSession } from './serialize';
 import { createLogger } from '#lib/utils/logger';
 import { authStore } from '#lib/stores/auth.svelte';
@@ -50,6 +50,26 @@ export function captureSessionScope(): SessionScope | null {
 
 function sessionKey(scope: SessionScope): string {
 	return `${scope.contextId}:${scope.groupId}`;
+}
+
+// Array keys cannot collide with the existing context:collection string keys.
+// The first submitting draft includes all photos. Later checkpoints only change row outcomes.
+export type Checkpoint = Pick<StoredSession, 'id' | 'updatedAt' | 'submission' | 'status'>;
+const checkpointKey = (key: string) => ['submission', key];
+
+async function readSession(
+	store: Pick<IDBPObjectStore, 'get'>,
+	key: string
+): Promise<StoredSession | undefined> {
+	const session: StoredSession | undefined = await store.get(key);
+	if (session?.status === 'submitting') {
+		const progress: Checkpoint | undefined = await store.get(checkpointKey(key));
+		if (progress?.id === session.id && progress.updatedAt > session.updatedAt) {
+			session.updatedAt = progress.updatedAt;
+			session.submission = progress.submission;
+		}
+	}
+	return session;
 }
 
 /** Session TTL in milliseconds (7 days) */
@@ -138,7 +158,6 @@ function formatAge(timestamp: number): string {
 
 /**
  * Check if there's a recoverable session available.
- * Fast check for recovery UI - doesn't load the full session.
  */
 export async function hasRecoverableSession(scope = captureSessionScope()): Promise<boolean> {
 	if (!browser) return false;
@@ -147,7 +166,7 @@ export async function hasRecoverableSession(scope = captureSessionScope()): Prom
 	try {
 		const db = await getDb();
 		const key = sessionKey(scope);
-		const session = await db.get(STORE_NAME, key);
+		const session = await readSession(db.transaction(STORE_NAME).store, key);
 
 		if (!session) return false;
 
@@ -189,7 +208,7 @@ export async function getSessionSummary(
 	try {
 		const db = await getDb();
 		const key = sessionKey(scope);
-		const session: StoredSession | undefined = await db.get(STORE_NAME, key);
+		const session = await readSession(db.transaction(STORE_NAME).store, key);
 
 		if (!session) return null;
 
@@ -217,7 +236,7 @@ export async function load(scope = captureSessionScope()): Promise<StoredSession
 	try {
 		const db = await getDb();
 		const key = sessionKey(scope);
-		const session: StoredSession | undefined = await db.get(STORE_NAME, key);
+		const session = await readSession(db.transaction(STORE_NAME).store, key);
 
 		if (!session) {
 			log.debug('No stored session found');
@@ -253,7 +272,7 @@ export async function load(scope = captureSessionScope()): Promise<StoredSession
  * Compare and replace in a single transaction so a stale tab cannot reopen a completed scan.
  */
 export async function save(
-	session: StoredSession,
+	session: StoredSession | Checkpoint,
 	scope: SessionScope,
 	expected: number | null
 ): Promise<boolean> {
@@ -270,7 +289,21 @@ export async function save(
 		const key = sessionKey(scope);
 
 		const tx = db.transaction(STORE_NAME, 'readwrite');
-		const current: StoredSession | undefined = await tx.store.get(key);
+		if (!('images' in session)) {
+			const progress: Checkpoint | undefined = await tx.store.get(checkpointKey(key));
+			if (
+				!progress ||
+				progress.id !== session.id ||
+				progress.updatedAt !== expected ||
+				!(await tx.store.count(key))
+			)
+				return false;
+			session.updatedAt = Math.max(Date.now(), expected + 1);
+			await tx.store.put(session, checkpointKey(key));
+			await tx.done;
+			return true;
+		}
+		const current = await readSession(tx.store, key);
 		if (
 			expected === null
 				? current &&
@@ -285,6 +318,10 @@ export async function save(
 		}
 		session.updatedAt = Math.max(Date.now(), (expected ?? 0) + 1);
 		await tx.store.put(session, key);
+		if (session.status === 'submitting') {
+			const { id, updatedAt, status, submission } = session;
+			await tx.store.put({ id, updatedAt, status, submission }, checkpointKey(key));
+		} else if (current?.status === 'submitting') await tx.store.delete(checkpointKey(key));
 		await tx.done;
 		log.debug(`Saved session: status=${session.status}, images=${session.images?.length ?? 0}`);
 		return true;
@@ -310,9 +347,11 @@ export async function clear(
 		const db = await getDb();
 		const tx = db.transaction(STORE_NAME, 'readwrite');
 		const key = sessionKey(scope);
-		const current: StoredSession | undefined = await tx.store.get(key);
-		if (!expected || (current?.id === expected.id && current.updatedAt === expected.updatedAt))
+		const current = await readSession(tx.store, key);
+		if (!expected || (current?.id === expected.id && current.updatedAt === expected.updatedAt)) {
 			await tx.store.delete(key);
+			await tx.store.delete(checkpointKey(key));
+		}
 		await tx.done;
 		log.info('Session cleared');
 	} catch (error) {

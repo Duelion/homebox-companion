@@ -390,3 +390,34 @@ test('background submission keeps settings open and updates the Scan link', asyn
 	await scanLink.click();
 	await expect(page.getByRole('heading', { name: 'Success!' })).toBeVisible();
 });
+
+test('reload during the second create preserves the first result and checks only the interrupted row', async ({
+	page,
+	api,
+}) => {
+	api.allowPageError(/^navigation aborted$/);
+	const gate = api.gate();
+	const requests: string[] = [];
+	api.on('POST', '/api/tools/vision/detect', () => json(detectedItems(['Lamp', 'Radio'])));
+	api.on('POST', '/api/items', async (r) => {
+		const body = r.postDataJSON();
+		const name = body.items[0].name;
+		requests.push((body.lookup_only ? 'check ' : 'create ') + name);
+		if (body.lookup_only) return json({ ...createdItem('radio', name), status: 'completed' });
+		if (name === 'Radio') await gate.promise;
+		return json(createdItem(name.toLowerCase(), name));
+	});
+	api.on('POST', '/api/items/lamp/attachments', () => json({}));
+	await selectLocation(page);
+	await uploadPhoto(page);
+	await analyzePhotos(page);
+	await confirmItems(page, 2);
+	await submitItems(page);
+	await expect.poll(() => requests.length).toBe(2);
+	await page.reload();
+	gate.release();
+	await page.getByRole('button', { name: 'Resume Session' }).click();
+	await page.getByRole('button', { name: 'Check saved results' }).click();
+	await expect(page.getByText('2 items added to Storage')).toBeVisible();
+	expect(requests).toEqual(['create Lamp', 'create Radio', 'check Radio']);
+});

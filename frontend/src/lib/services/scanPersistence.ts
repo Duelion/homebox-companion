@@ -40,6 +40,7 @@ export class ScanPersistence {
 	private sessionId: string | null = null;
 	private updatedAt: number | null = null;
 	private metadataScope: string | null = null;
+	private submitting = false;
 	private revision = 0;
 	private writeQueue: Promise<void> = Promise.resolve();
 
@@ -48,6 +49,7 @@ export class ScanPersistence {
 		this.sessionId = null;
 		this.updatedAt = null;
 		this.metadataScope = null;
+		this.submitting = false;
 		this.revision++;
 	}
 
@@ -59,40 +61,14 @@ export class ScanPersistence {
 		let saved = false;
 		try {
 			const draft = readDraft();
-			// Copy mutable image metadata and arrays, retaining immutable File objects.
-			const capturedImages = draft.images.map((image) => ({
-				...image,
-				additionalFiles: image.additionalFiles ? [...image.additionalFiles] : undefined,
-			}));
-			// JSON detaches nested Svelte proxies without attempting to clone Files.
-			const { detectedItems, confirmedItems, activeReviewDraft } = draft;
-			const reviewItems = [
-				...detectedItems,
-				...confirmedItems,
-				...(activeReviewDraft ? [activeReviewDraft] : []),
-			].map((item) => ({
-				...item,
-				additionalImages: item.additionalImages ? [...item.additionalImages] : undefined,
-			}));
-			const snapshot = JSON.parse(
-				JSON.stringify({
-					...draft,
-					images: undefined,
-					detectedItems: detectedItems.map(serializeReviewItem),
-					confirmedItems: confirmedItems.map(serializeConfirmedItem),
-					activeReviewDraft: activeReviewDraft ? serializeReviewItem(activeReviewDraft) : undefined,
-				})
-			);
-			const images = await Promise.all(capturedImages.map(serializeImage));
-			const photos = await Promise.all(reviewItems.map(serializeReviewPhotos));
-			let photoIndex = 0;
-			for (const item of [
-				...snapshot.detectedItems,
-				...snapshot.confirmedItems,
-				...(snapshot.activeReviewDraft ? [snapshot.activeReviewDraft] : []),
-			]) {
-				item.photos = photos[photoIndex++];
-			}
+			const checkpoint =
+				draft.status === 'submitting' &&
+				this.submitting &&
+				this.metadataScope === JSON.stringify(scope);
+			if (!checkpoint) this.submitting = false;
+			const snapshot = checkpoint
+				? { status: draft.status, submission: draft.submission }
+				: await serializeDraft(draft);
 			const write = this.writeQueue.then(async () => {
 				if (
 					!isCurrent() ||
@@ -110,15 +86,17 @@ export class ScanPersistence {
 				const now = Date.now();
 				this.createdAt ??= now;
 				this.sessionId ??= createUuidV4();
-				const session: StoredSession = {
+				const session = {
 					...snapshot,
 					id: this.sessionId,
 					createdAt: this.createdAt,
 					updatedAt: now,
-					images,
 				};
 				saved = await storage.save(session, scope, this.updatedAt);
-				if (saved && this.sessionId === session.id) this.updatedAt = session.updatedAt;
+				if (saved && this.sessionId === session.id) {
+					this.updatedAt = session.updatedAt;
+					if (revision === this.revision) this.submitting = session.status === 'submitting';
+				}
 			});
 			this.writeQueue = write.catch(() => {});
 			await write;
@@ -175,6 +153,7 @@ export class ScanPersistence {
 				activeReviewDraft = undefined;
 			}
 			if (!current()) return null;
+			this.submitting = false;
 			this.metadataScope = JSON.stringify(scope);
 			this.createdAt = session.createdAt;
 			this.sessionId = session.id;
@@ -203,4 +182,44 @@ export class ScanPersistence {
 		this.writeQueue = clear.catch(() => {});
 		return clear;
 	}
+}
+
+async function serializeDraft(
+	draft: ScanDraft
+): Promise<Omit<StoredSession, 'id' | 'createdAt' | 'updatedAt'>> {
+	// Copy mutable image metadata and arrays, retaining immutable File objects.
+	const capturedImages = draft.images.map((image) => ({
+		...image,
+		additionalFiles: image.additionalFiles ? [...image.additionalFiles] : undefined,
+	}));
+	// JSON detaches nested Svelte proxies without attempting to clone Files.
+	const { detectedItems, confirmedItems, activeReviewDraft } = draft;
+	const reviewItems = [
+		...detectedItems,
+		...confirmedItems,
+		...(activeReviewDraft ? [activeReviewDraft] : []),
+	].map((item) => ({
+		...item,
+		additionalImages: item.additionalImages ? [...item.additionalImages] : undefined,
+	}));
+	const snapshot = JSON.parse(
+		JSON.stringify({
+			...draft,
+			images: undefined,
+			detectedItems: detectedItems.map(serializeReviewItem),
+			confirmedItems: confirmedItems.map(serializeConfirmedItem),
+			activeReviewDraft: activeReviewDraft ? serializeReviewItem(activeReviewDraft) : undefined,
+		})
+	);
+	const images = await Promise.all(capturedImages.map(serializeImage));
+	const photos = await Promise.all(reviewItems.map(serializeReviewPhotos));
+	let photoIndex = 0;
+	for (const item of [
+		...snapshot.detectedItems,
+		...snapshot.confirmedItems,
+		...(snapshot.activeReviewDraft ? [snapshot.activeReviewDraft] : []),
+	]) {
+		item.photos = photos[photoIndex++];
+	}
+	return { ...snapshot, images };
 }
