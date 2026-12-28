@@ -553,6 +553,9 @@ Custom instructions replace the default instructions for each field. Values save
 
 Open pull requests against `dev`.
 
+See the [architecture overview and Mermaid diagrams](docs/architecture.md) for
+how scans, AI Chat and MCP reach Homebox.
+
 Use Python 3.14+, Node 26.15.1 (matching CI and the Docker frontend builder),
 uv 0.9.17+ (CI and Docker use 0.14.0), and locked installs:
 
