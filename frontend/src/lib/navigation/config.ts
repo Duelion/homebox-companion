@@ -1,3 +1,4 @@
+import type { ScanStatus } from '#lib/types';
 import { resolve } from '$app/paths';
 import { showToast } from '#lib/stores/ui.svelte';
 
@@ -24,24 +25,21 @@ export interface NavItem {
 // Type-safe route type for dynamic paths
 type AppRoute = Parameters<typeof resolve>[0];
 
-/**
- * Get the current scan workflow href based on workflow status.
- * This must be called reactively from a component that has access to the workflow state.
- */
-export function getScanHref(workflowStatus: string): string {
-	switch (workflowStatus) {
-		case 'reviewing':
-			return '/review';
-		case 'confirming':
-			return '/summary';
-		case 'capturing':
-		case 'analyzing':
-			return '/capture';
-		default:
-			return '/location';
-	}
-}
+export const STATUS_TO_ROUTE = {
+	idle: '/location',
+	location: '/location',
+	capturing: '/capture',
+	analyzing: '/capture',
+	partial_analysis: '/capture',
+	reviewing: '/review',
+	confirming: '/summary',
+	submitting: '/summary',
+	complete: '/success',
+} as const satisfies Record<ScanStatus, string>;
 
+export function getScanHref(status: ScanStatus) {
+	return STATUS_TO_ROUTE[status];
+}
 /**
  * Build the navigation items array.
  * @param scanHref - The current href for the scan tab (depends on workflow state)

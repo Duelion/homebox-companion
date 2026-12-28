@@ -9,6 +9,7 @@ import { goto } from '$app/navigation';
 import { authStore } from '#lib/stores/auth.svelte';
 import { scanWorkflow } from '#lib/workflows/scan.svelte';
 import { resolve } from '$app/paths';
+import { STATUS_TO_ROUTE } from '#lib/navigation/config';
 import type { ScanStatus } from '#lib/types';
 
 /**
@@ -32,21 +33,6 @@ export interface GuardResult {
 	/** Redirect path when navigation is needed; null also preserves the route during auth recovery. */
 	redirectTo: '/' | (typeof STATUS_TO_ROUTE)[ScanStatus] | null;
 }
-
-/**
- * Map of workflow status to the appropriate page
- */
-const STATUS_TO_ROUTE = {
-	idle: '/location',
-	location: '/location',
-	capturing: '/capture',
-	analyzing: '/capture',
-	partial_analysis: '/capture',
-	reviewing: '/review',
-	confirming: '/summary',
-	submitting: '/summary',
-	complete: '/success',
-} as const satisfies Record<ScanStatus, string>;
 
 /**
  * Check route requirements and return whether access is allowed
@@ -133,22 +119,9 @@ export const routeGuards = {
 		// If workflow already has a location and is in an active state, redirect appropriately
 		const workflow = scanWorkflow;
 		if (workflow.state.locationId) {
-			const status = workflow.state.status;
-			// Block navigation to /location during any active workflow phase
-			if (status === 'capturing' || status === 'analyzing' || status === 'partial_analysis') {
-				void goto(resolve('/capture'), { replaceState: true });
-				return false;
-			}
-			if (status === 'reviewing') {
-				void goto(resolve('/review'), { replaceState: true });
-				return false;
-			}
-			if (status === 'confirming' || status === 'submitting') {
-				void goto(resolve('/summary'), { replaceState: true });
-				return false;
-			}
-			if (status === 'complete') {
-				void goto(resolve('/success'), { replaceState: true });
+			const target = STATUS_TO_ROUTE[workflow.state.status];
+			if (target !== '/location') {
+				void goto(resolve(target), { replaceState: true });
 				return false;
 			}
 		}

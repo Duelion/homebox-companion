@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { SvelteMap } from 'svelte/reactivity';
+	import { getScanHref } from '#lib/navigation/config';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
@@ -427,13 +428,7 @@
 				hasRecovery = false;
 				recoverySummary = null;
 				showToast('Session recovered!', 'success');
-				// Navigate based on recovered status
-				const status = scanWorkflow.state.status;
-				if (status === 'reviewing' || status === 'confirming') {
-					goto(resolve('/review'));
-				} else if (status === 'capturing' || status === 'partial_analysis') {
-					goto(resolve('/capture'));
-				}
+				goto(resolve(getScanHref(scanWorkflow.state.status)));
 			} else {
 				showToast('Failed to recover session', 'error');
 				hasRecovery = false;

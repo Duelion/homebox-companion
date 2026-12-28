@@ -6,6 +6,7 @@ async function guards(status, authenticated = true) {
 	const calls = [];
 	const state = { status, locationId: 'loc-1', activeReviewDraft: { name: 'Keep edits' } };
 	const module = await loadModule('utils/routeGuard.ts', {
+		STATUS_TO_ROUTE: (await loadModule('navigation/config.ts', {})).STATUS_TO_ROUTE,
 		goto: (...args) => calls.push(args),
 		authStore: { isAuthenticated: authenticated, phase: 'signed_out' },
 		scanWorkflow: { state },

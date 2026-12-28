@@ -361,3 +361,32 @@ test('a rejected batch and a fresh success URL never claim inventory was saved',
 	await expect(page).toHaveURL(/location$/);
 	await expect(page.getByText('Success!')).toHaveCount(0);
 });
+
+test('background submission keeps settings open and updates the Scan link', async ({
+	page,
+	api,
+}) => {
+	const gate = api.gate();
+	api.on('POST', '/api/tools/vision/detect', () => json(detectedItems(['Lamp'])));
+	api.on('POST', '/api/items', async () => {
+		await gate.promise;
+		return json(createdItem('a', 'Lamp'));
+	});
+	api.on('POST', '/api/items/a/attachments', () => json({}));
+	const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/api/items'));
+	await selectLocation(page);
+	await uploadPhoto(page);
+	await analyzePhotos(page);
+	await confirmItems(page, 1);
+	await submitItems(page);
+	await sent;
+	const scanLink = page.getByRole('link', { name: 'Scan', exact: true }).first();
+	await expect(scanLink).toHaveAttribute('href', '/summary');
+	await page.getByRole('link', { name: 'Settings', exact: true }).first().click();
+	await expect(page).toHaveURL(/settings$/);
+	gate.release();
+	await expect(scanLink).toHaveAttribute('href', '/success');
+	await expect(page).toHaveURL(/settings$/);
+	await scanLink.click();
+	await expect(page.getByRole('heading', { name: 'Success!' })).toBeVisible();
+});

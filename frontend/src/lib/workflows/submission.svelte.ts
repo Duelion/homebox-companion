@@ -151,6 +151,7 @@ export class SubmissionService {
 			try {
 				await itemsApi.uploadAttachment(itemId, addImage, { signal });
 			} catch (error) {
+				signal?.throwIfAborted();
 				if (error instanceof Error && error.name === 'AbortError') {
 					throw error;
 				}
@@ -262,6 +263,7 @@ export class SubmissionService {
 			signal?.throwIfAborted();
 			const uploadResult = await this.uploadAttachments(createdItem.id, confirmedItem, signal);
 
+			signal?.throwIfAborted();
 			const warnings: string[] = [];
 			if (uploadResult.primaryFailed)
 				warnings.push('Primary photo upload could not be confirmed. Check the photos in Homebox.');
@@ -275,6 +277,7 @@ export class SubmissionService {
 					warnings.push(`Asset ID '${confirmedItem.asset_id}' could not be confirmed.`);
 				}
 			}
+			signal?.throwIfAborted();
 			if (warnings.length) {
 				this.itemStatuses = { ...this.itemStatuses, [index]: 'partial_success' };
 				return {
@@ -365,7 +368,8 @@ export class SubmissionService {
 			result.sessionExpired = true;
 			return result;
 		}
-		this.abortController = new AbortController();
+		const controller = new AbortController();
+		this.abortController = controller;
 		if (mode === 'new') {
 			this.createdItemIds.clear();
 			this.itemStatuses = Object.fromEntries(indices.map((i) => [i, 'pending']));
@@ -376,7 +380,7 @@ export class SubmissionService {
 			message: 'Creating items...',
 		};
 
-		const signal = this.abortController?.signal;
+		const { signal } = controller;
 
 		try {
 			for (const [position, i] of indices.entries()) {
@@ -427,10 +431,8 @@ export class SubmissionService {
 			this.lastErrors = result.errors;
 			return result;
 		} catch (error) {
-			if (
-				this.abortController?.signal.aborted ||
-				(error instanceof Error && error.name === 'AbortError')
-			) {
+			if (signal.aborted) return result;
+			if (error instanceof Error && error.name === 'AbortError') {
 				this.lastErrors = result.errors;
 				return result;
 			}
@@ -453,7 +455,7 @@ export class SubmissionService {
 			this.lastErrors = result.errors;
 			return result;
 		} finally {
-			this.abortController = null;
+			if (this.abortController === controller) this.abortController = null;
 		}
 	}
 

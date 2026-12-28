@@ -15,6 +15,9 @@
 	let currentPath = $derived(page.url.pathname);
 
 	// Scan tab href - use workflow status to determine the best route
+	const progress = $derived(
+		scanWorkflow.state.status === 'submitting' ? scanWorkflow.state.submissionProgress : null
+	);
 	let scanHref = $derived(getScanHref(scanWorkflow.state.status));
 
 	// Demo mode state
@@ -51,7 +54,12 @@
 					: 'text-neutral-400 hover:bg-neutral-700/50 hover:text-neutral-200'}"
 			>
 				<NavIcon icon={item.icon} size="sm" />
-				<span>{item.label}</span>
+				<span>
+					{item.label}
+					{#if item.id === 'scan' && progress}<span aria-hidden="true">
+							{progress.current}/{progress.total}
+						</span>{/if}
+				</span>
 			</a>
 		{/if}
 	{/each}

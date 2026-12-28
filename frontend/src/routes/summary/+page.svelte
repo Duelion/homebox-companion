@@ -41,9 +41,13 @@
 	const submissionErrors = $derived(workflow.state.submissionErrors);
 
 	// Local UI state
-	let isSubmitting = $state(false);
+	const isSubmitting = $derived(workflow.state.status === 'submitting');
+	let disposed = false;
 	let scrollTimeout: ReturnType<typeof setTimeout> | undefined;
-	onDestroy(() => clearTimeout(scrollTimeout));
+	onDestroy(() => {
+		disposed = true;
+		clearTimeout(scrollTimeout);
+	});
 
 	// Calculate summary statistics
 	const totalPhotos = $derived(
@@ -67,7 +71,7 @@
 		// where we check isAuthenticated before initializeAuth clears expired tokens
 		await getInitPromise();
 
-		if (!routeGuards.summary()) return;
+		if (disposed || !routeGuards.summary()) return;
 
 		// Show toast if any items have potential duplicates
 		const duplicateCount = confirmedItems.filter((item) => item.duplicate_match).length;
@@ -96,7 +100,7 @@
 		} else {
 			await workflow.editConfirmedItem(index);
 		}
-		goto(resolve('/review'));
+		if (!disposed) goto(resolve('/review'));
 	}
 
 	function getThumbnail(
@@ -121,69 +125,38 @@
 			return;
 		}
 
-		isSubmitting = true;
+		if (isSubmitting) return;
 		// Scroll to top of app
 		clearTimeout(scrollTimeout);
 		scrollTimeout = setTimeout(() => {
 			window.scrollTo({ top: 0, behavior: 'smooth' });
 		}, 100);
-		const result = await workflow.submitAll();
-		isSubmitting = false;
-
+		handleResult(await workflow.submitAll());
+	}
+	async function retryFailed(lookup = false) {
+		if (isSubmitting || (!lookup && !workflow.hasFailedItems())) return;
+		handleResult(await workflow.retryFailed(lookup));
+	}
+	function handleResult(result: Awaited<ReturnType<typeof workflow.submitAll>>) {
+		if (workflow.state.status !== 'confirming' && workflow.state.status !== 'complete') return;
 		if (result.sessionExpired) {
-			// Token missing - trigger re-auth modal
 			markSessionExpired();
 			return;
 		}
-
-		// Show appropriate toast based on results
-		if (result.failCount > 0 && result.successCount === 0 && result.partialSuccessCount === 0) {
-			showToast('Check the submission results before trying again', 'error');
-		} else if (result.failCount > 0) {
-			showToast(
-				`Created ${result.successCount + result.partialSuccessCount} items, ${result.failCount} failed`,
-				'warning'
-			);
-		} else if (result.success && result.partialSuccessCount > 0) {
+		if (workflow.state.status !== 'complete') {
+			showToast('Check the submission results before trying again', 'warning');
+			return;
+		}
+		if (result.partialSuccessCount) {
 			showToast(
 				`${result.partialSuccessCount} item(s) created with incomplete details or attachments`,
 				'warning'
 			);
-			goto(resolve('/success'));
-		} else if (result.success) {
-			goto(resolve('/success'));
+		} else if (disposed) {
+			showToast('Submission complete. Open Scan to see saved items.', 'success');
 		}
+		if (!disposed) void goto(resolve('/success'));
 	}
-
-	async function retryFailed(lookup = false) {
-		if (!lookup && !workflow.hasFailedItems()) return;
-
-		isSubmitting = true;
-		const result = await workflow.retryFailed(lookup);
-		isSubmitting = false;
-
-		if (result.sessionExpired) {
-			// Token missing - trigger re-auth modal
-			markSessionExpired();
-			return;
-		}
-
-		if (result.failCount > 0) {
-			showToast(
-				`Retried: ${result.successCount + result.partialSuccessCount} succeeded, ${result.failCount} still failing`,
-				'warning'
-			);
-		} else if (result.success && result.partialSuccessCount > 0) {
-			showToast(
-				`Retry complete: ${result.partialSuccessCount} item(s) need attention in Homebox`,
-				'warning'
-			);
-			goto(resolve('/success'));
-		} else if (result.success) {
-			goto(resolve('/success'));
-		}
-	}
-
 	function continueWithSuccessful() {
 		if (workflow.viewSavedItems()) void goto(resolve('/success'));
 	}

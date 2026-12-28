@@ -881,6 +881,7 @@ class ScanWorkflow {
 		if (generation !== this.contextGeneration) return result;
 
 		if (result.sessionExpired) {
+			this._status = 'confirming';
 			await this.persistAsync();
 			return result;
 		}
@@ -963,6 +964,7 @@ class ScanWorkflow {
 		if (generation !== this.contextGeneration) return result;
 
 		if (result.sessionExpired) {
+			this._status = 'confirming';
 			await this.persistAsync();
 			return result;
 		}
