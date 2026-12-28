@@ -3,5 +3,6 @@
 from .commands import COMMANDS
 from .files import FILES
 from .queries import QUERIES
+from .records import RECORDS
 
-REGISTRATIONS = (*QUERIES, *COMMANDS, *FILES)
+REGISTRATIONS = (*QUERIES, *COMMANDS, *RECORDS, *FILES)

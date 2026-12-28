@@ -253,15 +253,15 @@ mode, when disabled or without a Homebox key.
 
 | Exact path | Enable independently | Optional bearer secret | Inventory access |
 | --- | --- | --- | --- |
-| `/mcp/read-only` | `HBC_MCP_READ_ONLY_ENABLED` | `HBC_MCP_READ_ONLY_TOKEN` | Seven queries, plus downloads with file support |
-| `/mcp/read-write` | `HBC_MCP_READ_WRITE_ENABLED` | `HBC_MCP_READ_WRITE_TOKEN` | All reader operations plus six creates and updates, uploads with file support and optional deletion |
+| `/mcp/read-only` | `HBC_MCP_READ_ONLY_ENABLED` | `HBC_MCP_READ_ONLY_TOKEN` | 15 queries, plus downloads with file support |
+| `/mcp/read-write` | `HBC_MCP_READ_WRITE_ENABLED` | `HBC_MCP_READ_WRITE_TOKEN` | All reader operations plus 10 creates and updates, uploads with file support and optional deletion |
 
 All switches default to false. **A blank token opens that profile to everyone who can
 reach it.** Select separate random secrets to separate privileges. Each client sends
 just its profile's bearer token on every request, including file transfers. Sharing a
 token grants readers the writer's permissions. Setting a token alone never enables a route.
 Set `HBC_MCP_READ_WRITE_ALLOW_DELETE=true` only if writers should be able to
-delete items, locations, tags and individual attachments. This setting has no effect
+delete items, locations, tags, maintenance entries and individual attachments. This setting has no effect
 on the reader or chat.
 
 **Isolate the app first.** The normal Companion interface and API can change
@@ -322,10 +322,9 @@ bearer_token_env_var = "HBC_MCP_READER_SECRET"
 tool_timeout_sec = 330
 ```
 
-Verify that discovery lists `list_items`, `get_item`, `list_locations`,
-`get_location`, `list_tags`, `get_inventory_statistics` and `list_attachments`.
-Ordinary queries have 60 seconds. Statistics scans have 300 seconds and allow
-two concurrent requests. Allow extra time in client and proxy timeouts. The
+Compare discovery with the [MCP tool reference](mcp.md#tool-reference).
+Ordinary queries have 60 seconds and statistics have 300 seconds. Each profile
+admits up to two concurrent inventory scans. Allow extra time in client and proxy timeouts. The
 server accepts per profile up to 120 requests per minute per source address and limits
 JSON request bodies to 64 KiB.
 

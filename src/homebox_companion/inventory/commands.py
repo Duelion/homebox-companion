@@ -1,10 +1,12 @@
 """Inventory commands. Re-read the target inside the collection lock before a full PUT."""
 
-from typing import Annotated, Any, Self
+from datetime import date
+from typing import Annotated, Any, Literal, Self
 
-from pydantic import Field, model_validator
+from pydantic import AfterValidator, Field, model_validator
 
 from ..core.exceptions import HomeboxAPIError
+from ..homebox.asset_id import normalize_asset_id
 from ..homebox.client import HomeboxGateway
 from ..homebox.models import ItemCreate
 from ..homebox.relationships import (
@@ -15,8 +17,9 @@ from ..homebox.relationships import (
     validate_entity,
 )
 from .dispatch import Query, QueryError
+from .explore import FilterID, verify_item_types
 from .mutations import Mutation
-from .queries import Identifier, revision
+from .queries import NIL_ID, Identifier, revision
 from .receipts import Outcome
 
 Name = Annotated[str, Field(min_length=1, max_length=255, pattern=r"\S")]
@@ -45,12 +48,15 @@ class Details(Query):
     purchase_price: float | None = Field(default=None, ge=0, allow_inf_nan=False)
 
 
-class NewItem(Details):
+class ItemCreation(Details):
     name: Name
     location_id: Identifier
-    quantity: int = Field(default=1, ge=1)
     description: str = Field(default="", max_length=1000)
     tag_ids: Tags = []
+
+
+class NewItem(ItemCreation):
+    quantity: int = Field(default=1, ge=1)
 
 
 class Revision(Query):
@@ -73,10 +79,9 @@ class AttachmentTarget(ItemTarget):
     attachment_id: Identifier
 
 
-class ItemEdit(ItemPlacement, Details, ItemTarget):
+class ItemChanges(ItemPlacement, Details, ItemTarget):
     name: Name | None = None
     description: str | None = Field(default=None, max_length=1000)
-    quantity: int | None = Field(default=None, ge=1)
     insured: bool | None = None
     archived: bool | None = None
     add_tag_ids: Tags | None = Field(default=None, min_length=1)
@@ -91,6 +96,10 @@ class ItemEdit(ItemPlacement, Details, ItemTarget):
             raise ValueError("Choose add_tag_ids or replace_tag_ids")
         changed(self)
         return self
+
+
+class ItemEdit(ItemChanges):
+    quantity: int | None = Field(default=None, ge=1)
 
 
 class LocationEdit(LocationTarget):
@@ -116,6 +125,120 @@ class TagEdit(TagTarget):
     def check_edit(self) -> Self:
         changed(self)
         return self
+
+
+def calendar_date(value: str) -> str:
+    if value and date.fromisoformat(value).isoformat() != value:
+        raise ValueError("Use YYYY-MM-DD")
+    return value
+
+
+Day = Annotated[str, Field(description="YYYY-MM-DD, or empty to clear."), AfterValidator(calendar_date)]
+Quantity = Annotated[int | float, Field(gt=0, allow_inf_nan=False)]
+
+
+class CustomField(Query):
+    name: Name
+    type: Literal["text", "number", "boolean"]
+    value: str | int | bool
+
+    @model_validator(mode="after")
+    def check_type(self) -> Self:
+        if type(self.value) is not {"text": str, "number": int, "boolean": bool}[self.type]:
+            raise ValueError("Value must match the declared field type")
+        if type(self.value) is int and not -(2**63) <= self.value < 2**63:
+            raise ValueError("Custom number out of range")
+        return self
+
+    def payload(self) -> Row:
+        return {"name": self.name, "type": self.type, self.type + "Value": self.value}
+
+
+class FieldChange(Query):
+    field_id: FilterID
+    value: str | int | bool | None = Field(
+        description="New typed value. Null resets text to empty, number to zero or boolean to false."
+    )
+
+
+class ExtendedFields(Query):
+    entity_type_id: FilterID | None = None
+    asset_id: (
+        Annotated[str, Field(min_length=1, max_length=128, pattern=r"\S"), AfterValidator(normalize_asset_id)] | None
+    ) = None
+    purchase_date: Day | None = None
+    warranty_expires: Day | None = None
+    warranty_details: str | None = None
+    lifetime_warranty: bool | None = None
+    sold_date: Day | None = None
+    sold_price: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    sold_to: str | None = None
+    sold_notes: str | None = None
+    add_fields: list[CustomField] | None = Field(default=None, min_length=1, max_length=100)
+
+    def intent(self) -> Row:
+        # v1 receipts encoded integral quantities as JSON integers.
+        data = super().intent()
+        quantity = data.get("quantity")
+        if isinstance(quantity, float) and quantity.is_integer():
+            data["quantity"] = int(quantity)
+        return data
+
+
+class ExtendedNew(ExtendedFields, ItemCreation):
+    quantity: Quantity = 1
+    insured: bool | None = None
+
+
+class ExtendedEdit(ExtendedFields, ItemChanges):
+    quantity: Quantity | None = None
+    update_fields: list[FieldChange] | None = Field(default=None, min_length=1, max_length=100)
+
+
+class NestedTag(NewTag):
+    icon: str = Field(default="", max_length=255)
+    parent_id: Identifier | None = None
+
+
+class HierarchyEdit(TagEdit):
+    icon: str | None = Field(default=None, max_length=255)
+    parent_id: Identifier | None = None
+    clear_parent: bool = False
+
+    @model_validator(mode="after")
+    def validate_parent(self) -> Self:
+        if self.clear_parent and self.parent_id:
+            raise ValueError("Choose parent_id or clear_parent")
+        return self
+
+
+async def check_tag_parent(g: HomeboxGateway, parent_id: str, target: str | None = None) -> None:
+    if parent_id == NIL_ID:
+        raise QueryError("Use clear_parent to remove a parent tag.")
+    index = {row["id"]: row for row in await g.list_tags()}
+    visited = {target}
+    key: str | None = parent_id
+    while key and key != NIL_ID:
+        if key in visited or key not in index or len(visited) > 64:
+            raise QueryError("Unknown parent, tag cycle or excessive nesting.")
+        visited.add(key)
+        tag = index[key]
+        key = tag.get("parentId") or (tag.get("parent") or {}).get("id")
+
+
+def apply_custom_fields(payload: Row, p: ExtendedEdit) -> None:
+    fields = payload["fields"]
+    by_id = {f.get("id"): f for f in fields}
+    if len(by_id) != len(fields) or None in by_id:
+        raise QueryError("Cannot preserve custom fields without distinct IDs.")
+    for change in p.update_fields or []:
+        field = by_id.pop(change.field_id, None)
+        if not field:
+            raise QueryError("Unknown or repeated field ID. Refresh get_item.")
+        kind = field["type"]
+        value = change.value if change.value is not None else {"text": "", "number": 0, "boolean": False}[kind]
+        field.update(CustomField(name=field["name"], type=kind, value=value).payload())
+    fields.extend(f.payload() for f in p.add_fields or [])
 
 
 def changed(params: Query) -> list[str]:
@@ -170,9 +293,9 @@ def saved(row: Row, fields: list[str], expected: str | None = None) -> Outcome:
     return result
 
 
-async def create(ctx: Mutation, params: NewLocation | NewTag | NewItem) -> Outcome:
+async def create(ctx: Mutation, params: NewLocation | NewTag | NewItem | ExtendedNew) -> Outcome:
     g = ctx.gateway
-    if isinstance(params, NewItem):
+    if isinstance(params, (NewItem, ExtendedNew)):
         await entity(g, params.location_id, location=True)
         await verify_tags(g, params.tag_ids)
         payload = ItemCreate(
@@ -182,13 +305,20 @@ async def create(ctx: Mutation, params: NewLocation | NewTag | NewItem) -> Outco
             parent_id=params.location_id,
             tag_ids=params.tag_ids,
         )
+        options = {}
+        if isinstance(params, ExtendedNew) and params.entity_type_id:
+            await verify_item_types(g, [params.entity_type_id])
+            options["entity_type_id"] = params.entity_type_id
         ctx.begin()
-        row = await g.create_item(payload)
+        row = await g.create_item(payload, **options)
         ctx.checkpoint(id=row["id"])
-        extras = params.model_dump(include=set(Details.model_fields), exclude_none=True)
+        extras = params.model_dump(
+            exclude=set(NewItem.model_fields) - set(Details.model_fields) | {"entity_type_id"}, exclude_none=True
+        )
         if extras:
             try:
-                await edit_item(ctx, ItemEdit(item_id=row["id"], **extras))
+                model = ExtendedEdit if isinstance(params, ExtendedNew) else ItemEdit
+                await edit_item(ctx, model(item_id=row["id"], **extras))
             except HomeboxAPIError as exc:
                 if exc.context.get("status_code") not in {400, 403, 404, 422}:
                     raise
@@ -203,13 +333,15 @@ async def create(ctx: Mutation, params: NewLocation | NewTag | NewItem) -> Outco
         ctx.begin()
         row = await g.create_location(**params.model_dump())
     else:
+        if isinstance(params, NestedTag) and params.parent_id:
+            await check_tag_parent(g, params.parent_id)
         ctx.begin()
         row = await g.create_tag(**params.model_dump())
     ctx.checkpoint(id=row["id"])
     return saved(row, changed(params))
 
 
-async def edit_item(ctx: Mutation, p: ItemEdit) -> Outcome:
+async def edit_item(ctx: Mutation, p: ItemEdit | ExtendedEdit) -> Outcome:
     g = ctx.gateway
     row = await current(g, p)
     placement = p.model_dump(include=set(ItemPlacement.model_fields))
@@ -227,14 +359,36 @@ async def edit_item(ctx: Mutation, p: ItemEdit) -> Outcome:
                 raise QueryError("Destination type mismatch. Check the parent and location IDs.")
     await preflight_item_placement(row, item_id=p.item_id, get_entity=read, get_version=g.get_version, **placement)
     payload = item_update_payload(row, **placement)
+    if isinstance(p, ExtendedEdit):
+        if p.entity_type_id:
+            await verify_item_types(g, [p.entity_type_id])
+        if p.add_fields or p.update_fields:
+            apply_custom_fields(payload, p)
     mapping = {
+        "entity_type_id": "entityTypeId",
+        "asset_id": "assetId",
+        "purchase_date": "purchaseDate",
+        "warranty_expires": "warrantyExpires",
+        "warranty_details": "warrantyDetails",
+        "lifetime_warranty": "lifetimeWarranty",
+        "sold_date": "soldDate",
+        "sold_price": "soldPrice",
+        "sold_to": "soldTo",
+        "sold_notes": "soldNotes",
         "model_number": "modelNumber",
         "purchase_price": "purchasePrice",
         "purchase_from": "purchaseFrom",
         "serial_number": "serialNumber",
     }
     for k, v in p.model_dump(exclude_none=True, exclude_unset=True).items():
-        if k not in placement and k not in {"item_id", "expected_revision", "add_tag_ids", "replace_tag_ids"}:
+        if k not in placement and k not in {
+            "item_id",
+            "expected_revision",
+            "add_tag_ids",
+            "replace_tag_ids",
+            "add_fields",
+            "update_fields",
+        }:
             payload[mapping.get(k, k)] = v
     if p.add_tag_ids is not None or p.replace_tag_ids is not None:
         ids = p.add_tag_ids or p.replace_tag_ids or []
@@ -285,6 +439,14 @@ async def edit_tag(ctx: Mutation, p: TagEdit) -> Outcome:
         raise QueryError("Invalid tag parent ID.")
     payload = {k: row[k] or "" for k in fields}
     payload.update(p.model_dump(include={"name", "description", "color"}, exclude_none=True))
+    if isinstance(p, HierarchyEdit):
+        if p.icon is not None:
+            payload["icon"] = p.icon
+        if p.clear_parent:
+            parent_id = None
+        elif p.parent_id:
+            await check_tag_parent(ctx.gateway, p.parent_id, p.tag_id)
+            parent_id = p.parent_id
     ctx.checkpoint(id=p.tag_id)
     ctx.begin()
     result = await ctx.gateway.update_tag(p.tag_id, **payload, parent_id=parent_id)
@@ -296,6 +458,48 @@ def attachment(row: Row, key: str) -> Row:
         if entry.get("id") == key:
             return entry
     raise QueryError("Attachment not found on this item.")
+
+
+class AttachmentEdit(AttachmentTarget):
+    title: str | None = Field(default=None, min_length=1, max_length=200, pattern=r"^[^/\\\x00-\x1f]+$")
+    attachment_type: Literal["photo", "manual", "receipt", "attachment"] | None = None
+    primary: bool | None = None
+
+
+async def edit_attachment(ctx: Mutation, p: AttachmentEdit) -> Outcome:
+    changes = p.model_dump(include={"title", "attachment_type", "primary"}, exclude_none=True)
+    if not changes:
+        raise QueryError("Provide a metadata change.")
+    row = await current(ctx.gateway, p)
+    old = attachment(row, p.attachment_id)
+    mime = old.get("mimeType") or old.get("mime") or ""
+    if mime == "link/url" or old["type"] not in {"manual", "photo", "receipt", "attachment"}:
+        raise QueryError("Only stored file metadata can be edited.")
+    kind = p.attachment_type or old["type"]
+    title = p.title if p.title is not None else old["title"]
+    if not title.strip() or title in (".", "..") or "/" in title or "\\" in title:
+        raise QueryError("Supply a safe file title.")
+    if kind == "photo" and old["type"] != "photo" and mime not in {"image/jpeg", "image/png"}:
+        raise QueryError("Only JPEG and PNG files can become photos.")
+    if p.primary and kind != "photo":
+        raise QueryError("Only a photo can be primary.")
+    primary = bool(old["primary"] if p.primary is None else p.primary) and kind == "photo"
+    payload = {"type": kind, "title": title, "primary": primary}
+    ctx.checkpoint(
+        id=p.item_id,
+        attachment_id=p.attachment_id,
+        prior_primary_ids=[a["id"] for a in row["attachments"] if a.get("primary")][:100],
+    )
+    ctx.begin()
+    await ctx.gateway.update_attachment(p.item_id, p.attachment_id, payload)
+    fresh = await entity(ctx.gateway, p.item_id, location=False)
+    updated = attachment(fresh, p.attachment_id)
+    if any(updated.get(key) != value for key, value in payload.items()) or (
+        primary
+        and any(a["id"] != p.attachment_id and a.get("primary") and a["type"] == "photo" for a in fresh["attachments"])
+    ):
+        raise QueryError("Could not confirm attachment changes.")
+    return Outcome(status="completed", id=p.item_id, attachment_id=p.attachment_id, changed_fields=sorted(changes))
 
 
 async def delete(ctx: Mutation, p: ItemTarget | LocationTarget | TagTarget) -> Outcome:

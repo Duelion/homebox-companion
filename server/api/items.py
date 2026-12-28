@@ -358,16 +358,16 @@ async def update_item(
             location_override_id=placement.location_override_id,
             clear_location_override=placement.clear_location_override,
         )
+        update_data = item_update_payload(
+            full_item,
+            parent_id=placement.parent_id,
+            location_id=placement.location_id,
+            clear_parent=placement.clear_parent,
+            location_override_id=placement.location_override_id,
+            clear_location_override=placement.clear_location_override,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    update_data = item_update_payload(
-        full_item,
-        parent_id=placement.parent_id,
-        location_id=placement.location_id,
-        clear_parent=placement.clear_parent,
-        location_override_id=placement.location_override_id,
-        clear_location_override=placement.clear_location_override,
-    )
 
     # Apply requested updates (convert snake_case to camelCase for Homebox API)
     if "assetId" in request:

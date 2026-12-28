@@ -169,7 +169,7 @@ async def test_edits_keep_every_existing_field(
         "warrantyExpires": "2030-01-01",
         "warrantyDetails": "Full cover",
         "lifetimeWarranty": True,
-        "syncChildEntityLocations": True,
+        "syncChildEntityLocations": False,
         "fields": [{"type": "text", "name": "Voltage", "textValue": "18V"}],
     }
     await homebox_client.update_item(token, item["id"], rich)

@@ -1,0 +1,279 @@
+"""Audience boundaries, durable intent and write safety for the external catalog."""
+
+from unittest.mock import AsyncMock, MagicMock
+from uuid import uuid4
+
+import pytest
+from pydantic import ValidationError
+
+from homebox_companion.chat.tools import CHAT
+from homebox_companion.inventory import commands as c
+from homebox_companion.inventory import maintenance as m
+from homebox_companion.inventory import templates
+from homebox_companion.inventory.dispatch import Permission, QueryError, dispatch_read
+from homebox_companion.inventory.explore import Search, Totals
+from homebox_companion.inventory.mutations import Mutation, dispatch_write, receipt_binding
+from homebox_companion.inventory.receipts import Conflict, Outcome, Receipts, fingerprint
+from homebox_companion.tooling import REGISTRATIONS
+from homebox_companion.tooling.catalog import Exposure, catalog
+
+MCP = catalog(REGISTRATIONS, audience=Exposure.MCP_ONLY, writes=True, delete=True)
+NEW = {
+    "get_tag",
+    "list_entity_types",
+    "list_custom_fields",
+    "list_custom_field_values",
+    "get_inventory_tree",
+    "list_maintenance_entries",
+    "create_maintenance_entry",
+    "update_maintenance_entry",
+    "delete_maintenance_entry",
+    "list_templates",
+    "get_template",
+    "create_from_template",
+    "update_attachment",
+}
+
+
+def test_exposure_and_disjoint_contracts():
+    assert len(MCP) == 32
+    assert set(MCP) - set(CHAT) == NEW | {"upload_attachment", "get_attachment", "delete_attachment"}
+    assert set(CHAT) - set(MCP) == {"get_statistics", "ensure_asset_ids"}
+    for name in set(MCP) & set(CHAT):
+        assert MCP[name].permission is CHAT[name].permission
+    assert "soldDate" in str(MCP["get_item"].result.model_json_schema())
+    assert "soldDate" not in str(CHAT["get_item"].result.model_json_schema())
+    assert MCP["get_item"].description != CHAT["get_item"].description
+    for name, args in [
+        ("list_items", {"has_photo": False}),
+        ("get_inventory_statistics", {"root_only": True}),
+        ("create_item", {"name": "x", "location_id": "a", "quantity": 0.5}),
+        ("update_item", {"item_id": "a", "sold_to": "store"}),
+        ("update_tag", {"tag_id": "a", "clear_parent": True}),
+        ("create_tag", {"name": "x", "icon": "box"}),
+    ]:
+        MCP[name].params.model_validate(args)
+        with pytest.raises(ValidationError):
+            CHAT[name].params.model_validate(args)
+
+
+@pytest.mark.asyncio
+async def test_hidden_operations_unreachable_before_binding():
+    reader = catalog(REGISTRATIONS, audience=Exposure.MCP_ONLY)
+    writer = catalog(REGISTRATIONS, audience=Exposure.MCP_ONLY, writes=True)
+    assert len(reader) == 16 and len(writer) == 27
+    assert MCP["delete_maintenance_entry"].permission is Permission.DESTRUCTIVE
+    for name in NEW:
+        bind = AsyncMock()
+        with pytest.raises(QueryError):
+            await dispatch_read(CHAT, name, {}, bind)
+        if MCP[name].permission is not Permission.READ:
+            assert name not in reader
+            with pytest.raises(QueryError):
+                await dispatch_write(reader, name, {}, MagicMock(), MagicMock(), uuid4(), "external-writer")
+        bind.assert_not_called()
+    with pytest.raises(QueryError):
+        await dispatch_write(
+            writer, "delete_maintenance_entry", {}, MagicMock(), MagicMock(), uuid4(), "external-writer"
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "operation,args",
+    [
+        ("create_item", {"name": "Drill", "location_id": "loc", "quantity": 1}),
+        ("update_item", {"item_id": "drill", "quantity": 1}),
+    ],
+)
+async def test_v1_integer_receipt_survives_external_quantity_change(tmp_path, operation, args):
+    g = MagicMock()
+    g.access.identity_scope = "owner"
+    g.access.group_id = "collection"
+    g.base_url = "http://homebox.test/api/v1"
+    key = uuid4()
+    old = Receipts(tmp_path / "receipts.sqlite3")
+    scope = "external-writer"
+    binding = receipt_binding(g, CHAT[operation], CHAT[operation].params.model_validate(args), scope)
+    old.reserve(str(key), binding, fingerprint(g.base_url), "owner", "collection", operation)
+    old.finish(str(key), Outcome(status="completed", id="drill"))
+    old.close()
+    store = Receipts(old.path)
+    try:
+        replay = await dispatch_write(MCP, operation, {**args, "quantity": 1.0}, g, store, key, scope)
+        assert replay.id == "drill" and replay.status == "completed"
+        with pytest.raises(Conflict):
+            await dispatch_write(MCP, operation, {**args, "quantity": 1.2}, g, store, key, scope)
+        assert not g.method_calls
+    finally:
+        store.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target", ["item", "location"])
+async def test_synchronized_replacement_blocked_before_put(tmp_path, target):
+    g = MagicMock()
+    g.base_url = "http://test"
+    g.access.identity_scope = "user"
+    g.access.group_id = "g"
+    g.get_item = AsyncMock(
+        return_value={
+            "id": "id",
+            "entityType": {"isLocation": target == "location"},
+            "syncChildEntityLocations": True,
+            "children": [],
+        }
+    )
+    store = Receipts(tmp_path / "db")
+    try:
+        for allowed in [MCP, CHAT]:
+            result = await dispatch_write(
+                allowed, "update_" + target, {target + "_id": "id", "name": "New"}, g, store, uuid4(), "test"
+            )
+            assert result.status == "rejected" and "synchronization" in result.message
+        g.update_item.assert_not_called()
+    finally:
+        store.close()
+
+
+@pytest.mark.asyncio
+async def test_filters_validate_before_query_and_preserve_wire_semantics():
+    g = MagicMock()
+    key = str(uuid4())
+    g.list_entity_types = AsyncMock(return_value=[{"id": key, "isLocation": True}])
+    for model in (Search, Totals):
+        for bad in [
+            {"tag_ids": ["bad"]},
+            {"entity_type_ids": ["invalid"]},
+            {"parent_ids": ["bad"]},
+            {"tag_match": "all"},
+            {"fields": [{"name": "a=b", "value": "y"}]},
+        ]:
+            with pytest.raises(ValidationError):
+                model.model_validate(bad)
+        with pytest.raises(QueryError):
+            await model(entity_type_ids=[key]).predicates(g)
+        g.list_tags = AsyncMock(return_value=[{"id": key}])
+        p = model.model_validate(
+            {
+                "tag_ids": [key],
+                "tag_match": "all",
+                "has_photo": False,
+                "fields": [{"name": "Part", "value": "x=y"}, {"name": "Material", "value": "steel"}],
+            }
+        )
+        assert await p.predicates(g) == {
+            "tags": [key],
+            "matchAllTags": "true",
+            "onlyWithoutPhoto": "true",
+            "fields": ["Part=x=y", "Material=steel"],
+        }
+    g.list_items.assert_not_called()
+
+
+def test_custom_fields_preserve_value_types_and_reject_unknown_ids():
+    keys = [str(uuid4()) for _ in range(4)]
+    fields = [
+        {"id": k, "type": kind, "name": "Duplicate", kind + "Value": v}
+        for k, kind, v in zip(keys, ["text", "number", "boolean", "text"], ["abc", 12, True, "untouched"], strict=True)
+    ]
+    data = {"fields": fields}
+
+    def edits(pairs):
+        return c.ExtendedEdit.model_validate(
+            {"item_id": "a", "update_fields": [{"field_id": k, "value": v} for k, v in pairs]}
+        )
+
+    c.apply_custom_fields(data, edits(zip(keys[:3], ["", 0, False], strict=True)))
+    assert fields[0]["textValue"] == "" and fields[1]["numberValue"] == 0 and fields[2]["booleanValue"] is False
+    assert fields[3]["textValue"] == "untouched"
+    with pytest.raises(QueryError):
+        c.apply_custom_fields(data, edits([(str(uuid4()), "x")]))
+    with pytest.raises(ValidationError):
+        c.apply_custom_fields(data, edits([(keys[2], 1)]))
+    c.apply_custom_fields(data, edits([(keys[3], None)]))
+    assert fields[3]["textValue"] == ""
+
+
+@pytest.mark.asyncio
+async def test_unsafe_item_writes_do_not_begin():
+    g = MagicMock()
+    ctx = Mutation(g, MagicMock(), "key")
+    g.get_item = AsyncMock(
+        return_value={
+            "id": "item",
+            "entityType": {"isLocation": False},
+            "attachments": [{"id": "file", "type": "attachment", "mimeType": "link/url"}],
+        }
+    )
+    g.list_maintenance = AsyncMock(return_value=[{"id": "work", "itemID": "other"}])
+    with pytest.raises(QueryError):
+        await m.remove_entry(ctx, m.EntryTarget(item_id="item", entry_id="work"))
+    with pytest.raises(QueryError):
+        await c.edit_attachment(ctx, c.AttachmentEdit(item_id="item", attachment_id="file", title="New"))
+    g.list_tags = AsyncMock(return_value=[{"id": "parent", "parentId": "child"}])
+    with pytest.raises(QueryError):
+        await c.check_tag_parent(g, "parent", "child")
+    g.get_template = AsyncMock(
+        return_value=dict(
+            id="template",
+            name="T",
+            description="",
+            defaultName="X",
+            defaultQuantity=1,
+            defaultDescription="",
+            defaultLocation={"id": "room"},
+            defaultInsured=False,
+            defaultManufacturer="",
+            defaultModelNumber="",
+            defaultLifetimeWarranty=False,
+            defaultWarrantyDetails="",
+            fields=[{"type": "boolean", "name": "A", "booleanValue": False}],
+        )
+    )
+    with pytest.raises(QueryError, match="complete fields"):
+        await templates.instantiate(ctx, templates.FromTemplate(template_id="template"))
+    assert not ctx.started
+
+
+@pytest.mark.asyncio
+async def test_large_unlocated_roots_are_paged_without_detail_requests():
+    g = MagicMock()
+    g.base_url = "http://test"
+    g.access.identity_scope = "user"
+    g.access.group_id = "g"
+    rows = [{"id": str(i), "name": f"Item {i:02d}", "quantity": 1} for i in range(35)]
+    g.list_items = AsyncMock(return_value={"total": len(rows), "items": rows})
+    g.list_locations = AsyncMock(return_value=[])
+    g.get_location_tree = AsyncMock(return_value=[])
+    bind = AsyncMock(return_value=g)
+    result = await dispatch_read(MCP, "get_inventory_tree", {}, bind)
+    assert result["total"] == 35 and result["count"] == 25
+    rest = await dispatch_read(MCP, "get_inventory_tree", {"continuation": result["continuation"]}, bind)
+    assert [r["id"] for r in result["rows"] + rest["rows"]] == [r["id"] for r in rows]
+    assert all(r["physical_location_id"] is None for r in rest["rows"])
+    g.get_item.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_maintenance_cost_is_for_all_matching_entries_and_dates_are_inclusive():
+    g = MagicMock()
+    g.base_url = "http://test"
+    g.access.identity_scope = "user"
+    g.access.group_id = "g"
+    row = dict(itemID="a", itemName="A", name="Service", scheduledDate="", description="")
+    g.list_maintenance = AsyncMock(
+        return_value=[
+            dict(row, id="a", completedDate="2024-02-01", cost="0.1"),
+            dict(row, id="b", completedDate="2024-02-29", cost="0.2"),
+            dict(row, id="c", completedDate="2024-03-01", cost="8"),
+            dict(row, id="d", completedDate="2099-01-01", cost="2"),
+        ]
+    )
+    page = await m.entries(
+        g, m.Entries(page_size=1, date_field="completedDate", start_date="2024-02-01", end_date="2024-02-29")
+    )
+    assert page.count == 1 and page.total == 2 and page.total_cost == "0.3"
+    assert (await m.entries(g, m.Entries(status="completed"))).total == 4
+    with pytest.raises(ValidationError):
+        m.Entries(start_date="2024-02-30")

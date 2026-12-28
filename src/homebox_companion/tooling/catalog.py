@@ -1,7 +1,7 @@
 """Build immutable adapter views. Discovery and invocation use the same view."""
 
 from collections.abc import Awaitable, Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from inspect import getdoc, iscoroutinefunction, isfunction, signature
 from types import MappingProxyType
@@ -24,6 +24,15 @@ class Exposure(StrEnum):
 class Registration:
     operation: Operation
     exposure: Exposure
+    mcp: Operation | None = None
+
+    def external(self, handler: Callable[[Any, Any], Awaitable[BaseModel]]) -> Registration:
+        """Allow a distinct wire contract without changing the shared name or permission."""
+        if self.exposure is not Exposure.BOTH or self.mcp is not None:
+            raise ValueError("Expected a shared registration")
+        op = self.operation
+        wire = inventory_tool(permission=op.permission, exposure=Exposure.MCP_ONLY, timeout=op.timeout)(handler)
+        return replace(self, mcp=replace(wire.operation, name=op.name))
 
 
 def inventory_tool(*, permission: Permission, exposure: Exposure, timeout: int = 60):
@@ -50,7 +59,7 @@ def inventory_tool(*, permission: Permission, exposure: Exposure, timeout: int =
     return register
 
 
-DELETES = frozenset({"delete_item", "delete_location", "delete_tag", "delete_attachment"})
+DELETES = frozenset({"delete_item", "delete_location", "delete_tag", "delete_attachment", "delete_maintenance_entry"})
 
 
 def catalog(
@@ -67,6 +76,10 @@ def catalog(
         seen.add(op.name)
         if registration.exposure not in (Exposure.BOTH, audience):
             continue
+        if audience is Exposure.MCP_ONLY and registration.mcp:
+            if (registration.mcp.name, registration.mcp.permission) != (op.name, op.permission):
+                raise ValueError("External contract changed the operation or permission")
+            op = registration.mcp
         if op.permission is Permission.READ or (
             writes
             and (

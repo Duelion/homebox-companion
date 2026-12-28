@@ -153,7 +153,7 @@ class ItemCreate(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     name: Annotated[str, Field(min_length=1, max_length=255)]
-    quantity: int = Field(default=1, ge=1)
+    quantity: int | float = Field(default=1, gt=0, allow_inf_nan=False)
     description: Annotated[str, Field(max_length=1000)] = ""
     parent_id: str | None = Field(default=None, alias="parentId")
     # Physical location override; only set when parent_id is an item whose

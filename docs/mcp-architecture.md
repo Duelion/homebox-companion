@@ -8,6 +8,10 @@ Based on Homebox Companion `2dcdb91c`, PsurApi `c9167c2` and MCP revision `2026-
 
 ## Decision
 
+See the [external MCP guide](mcp.md) for current profiles and examples. A shared registration can specify an `external` contract with a separate schema, description and projection. The catalog keeps the same permission and operation name. Chat receives the original contract. The dispatcher binds the normalized intent to the same receipt format, including integer quantities from earlier receipts.
+
+Full replacements of synchronized items and locations are blocked before the PUT. [Homebox can clear direct child overrides on any synchronized save](https://github.com/sysadminsmedia/homebox/blob/v0.27.1/backend/internal/data/repo/repo_entities.go#L1873-L1888).
+
 Chat and MCP share one [Homebox 0.27.1 API contract](homebox-compatibility.md). When adopting a new stable release, update the contract and its live tests together. Keep release-specific fallbacks out of tools and adapters.
 
 Define each tool once. Its **permission** describes its effect on inventory. Its **exposure** selects which adapters can offer it. Chat runs in process and owns the entire approval workflow. The Streamable HTTP MCP adapter executes permitted calls immediately. Both use the same inventory handlers, validation and write recovery.
@@ -82,7 +86,7 @@ A single registration declares two mandatory values with **no defaults**. `Permi
 | `BOTH` | `WRITE` | Review card | Hidden | Execute |
 | `BOTH` | `DESTRUCTIVE` | Confirm deletion | Hidden | Only if deletion is enabled |
 
-The table assumes enabled endpoints and authorized callers with any required transfer capabilities. All nine combinations are valid registrations. The MCP adapter applies `HBC_MCP_READ_WRITE_ALLOW_DELETE` when building the writer's allowlist. Only `delete_item`, `delete_location`, `delete_tag` and `delete_attachment` qualify. Future destructive operations stay hidden until explicitly reviewed and added to that list. The flag never overrides `CHAT_ONLY`.
+The table assumes enabled endpoints and authorized callers with any required transfer capabilities. All nine combinations are valid registrations. The MCP adapter applies `HBC_MCP_READ_WRITE_ALLOW_DELETE` when building the writer's allowlist. Only `delete_item`, `delete_location`, `delete_tag`, `delete_attachment` and `delete_maintenance_entry` qualify. Future destructive operations stay hidden until explicitly reviewed and added to that list. The flag never overrides `CHAT_ONLY`.
 
 ```mermaid
 flowchart TD
@@ -162,6 +166,10 @@ Generate input schemas from the same Pydantic model with unknown fields forbidde
 | `BOTH` | `READ` | `get_inventory_statistics` | Exact filtered counts, completeness, per-tag totals and deduplicated unions. Keep summary and evidence limits separate. |
 | `BOTH` | `WRITE` | `create_item`, `update_item`, `create_location`, `update_location`, `create_tag`, `update_tag` | Mutate one entity and return its saved identity, safe changes and any warnings. Preserve all omitted fields on full replacements, including tag parents and icons. |
 | `BOTH` | `READ` | `list_attachments` | List attachment metadata for one item. |
+| `MCP_ONLY` | `READ` | `get_tag`, `list_entity_types`, `list_custom_fields`, `list_custom_field_values`, `get_inventory_tree` | Resolve IDs, filter values and containment. |
+| `MCP_ONLY` | `READ` | `list_maintenance_entries`, `list_templates`, `get_template` | Inspect work history, costs and defaults. |
+| `MCP_ONLY` | `WRITE` | `create_maintenance_entry`, `update_maintenance_entry`, `create_from_template`, `update_attachment` | Execute a single journaled change. |
+| `MCP_ONLY` | `DESTRUCTIVE` | `delete_maintenance_entry` | Verify entry and item membership before deletion. |
 | `MCP_ONLY` | `READ` | `get_attachment` | Download one attachment by item and attachment ID through a compatible host. |
 | `MCP_ONLY` | `WRITE` | `upload_attachment` | Attach a file supplied by the host to one existing item. |
 | `MCP_ONLY` | `DESTRUCTIVE` | `delete_attachment` | Remove one verified attachment when deletion is enabled. |
@@ -173,12 +181,12 @@ The endpoint sets the maximum permissions. The release and the requesting host d
 
 | Usable file transfer on this request | Read-only | Read-write | Read-write with deletion |
 | --- | ---: | ---: | ---: |
-| Neither, including before file rollout and legacy clients | 7 | 13 | 17 |
-| Download only | 8 | 14 | 18 |
-| Upload only | 7 | 14 | 18 |
-| Download and upload | 8 | 15 | 19 |
+| Neither | 15 | 25 | 30 |
+| Download only | 16 | 26 | 31 |
+| Upload only | 15 | 26 | 31 |
+| Download and upload | 16 | 27 | 32 |
 
-The base catalog has seven queries including attachment metadata, six create/update commands and four optional deletes including attachment deletion. Download adds one query to either profile. Upload adds one command to the writer. These choices use the same five MCP settings.
+The base catalog has 15 queries, 10 create/update commands and five optional deletes. Download adds one query to either profile. Upload adds one command to the writer. These choices use the same five MCP settings.
 
 ### Existing tool review
 
@@ -238,7 +246,7 @@ flowchart LR
 
 - Start with 25 items per page and cap requests at 100. Return effective filters, count, total when known, truncation and continuation. Distinguish direct placement from physical containment. Treat inventory text as untrusted data.
 - Budget the full serialized response, including both MCP text and structured content. If only 10 of 25 rows fit, resume at offset 10 of that same upstream page. Bind the continuation to the collection, filters and original page size. Advance the upstream page only once all its rows have been delivered. For a single oversized row, use a compact ID and detail link or return a clear size error. Pagination over changing inventory cannot guarantee snapshot consistency.
-- Only an explicit authorized detail query may return notes or serial values to a model. Statistics may report completeness. Apply the same projections to both adapters. Keep sensitive values out of persisted chat history, browser storage, receipts and logs. A private, transient custom card may show an allowlisted value to the approving user when essential for review.
+- Only an explicit authorized detail query may return notes or serial values to a model. Statistics may report completeness. Apply separate allowlisted projections to each adapter. Keep sensitive values out of persisted chat history, browser storage, receipts and logs. A private, transient custom card may show an allowlisted value to the approving user when essential for review.
 
 **Example.** For “Add the Tools tag to drill 032-303,” resolve the asset ID and tag ID. The business command is `update_item(item_id, add_tag_ids=[…])`. The handler merges IDs with the latest saved set. Explicit replacement uses a separate, mutually exclusive `replace_tag_ids` field. Chat previews the change. An authorized MCP writer receives the saved tags immediately. There is no MCP confirmation tool.
 
@@ -292,10 +300,10 @@ Set `HBC_MCP_READ_WRITE_ALLOW_DELETE=true` and [apply the configuration](#applyi
 | Read-write endpoint | Allow delete | Writer catalog |
 | --- | --- | --- |
 | Disabled | Either value | Endpoint unavailable |
-| Enabled | `false` (default) | All available queries, six create/update commands and upload on capable hosts |
-| Enabled | `true` | The same tools plus `delete_item`, `delete_location`, `delete_tag` and `delete_attachment` |
+| Enabled | `false` (default) | All available queries, 10 create/update commands and upload on capable hosts |
+| Enabled | `true` | The same tools plus `delete_item`, `delete_location`, `delete_tag`, `delete_attachment` and `delete_maintenance_entry` |
 
-- The flag controls these four explicit deletions only. Moving items, overwriting fields and replacing tags remain ordinary writes. The read-only endpoint and in-app chat approval policy are unaffected.
+- The flag controls these five explicit deletions only. Moving items, overwriting fields and replacing tags remain ordinary writes. The read-only endpoint and in-app chat approval policy are unaffected.
 - When disabled, omit delete tools from `tools/list` and reject direct calls, aliases and receipt replays before contacting Homebox. When enabled, mark all four with `readOnlyHint=false` and `destructiveHint=true`. The server enforces the allowlist independently of these client hints.
 - Warn explicitly at startup if deletion is enabled on a reachable writer without a token. Anyone with network access to that URL can then delete inventory.
 
@@ -402,7 +410,8 @@ The dispatcher requires a UUID for every catalog command that changes Homebox. O
 | `create_item`, `update_item`, `create_location`, `update_location`, `create_tag`, `update_tag` | Required `idempotency_key` argument per invocation | Server generates a UUID for each pending action |
 | `delete_item`, `delete_location`, `delete_tag` | Required `idempotency_key` when exposed | Server generates a UUID for each pending deletion |
 | `upload_attachment` | Required `idempotency_key` when file transfer is available | Hidden |
-| `delete_attachment` | Required `idempotency_key` when deletion is enabled | Hidden |
+| `create_maintenance_entry`, `update_maintenance_entry`, `create_from_template`, `update_attachment` | Required `idempotency_key` | Hidden |
+| `delete_attachment`, `delete_maintenance_entry` | Required `idempotency_key` when deletion is enabled | Hidden |
 | `ensure_asset_ids` | Hidden | Server generates a UUID for each pending action |
 
 **MCP.** Declare `idempotency_key` as a required UUID string in each write schema. Tell clients to generate a fresh UUID for each new intent and reuse it with unchanged arguments after a timeout, lost response or `in_progress`. Reject missing or malformed keys before dispatch. No preview, approval or extra tool call is required. JSON-RPC IDs and transport request IDs are independent of this key.
@@ -563,9 +572,9 @@ sequenceDiagram
 | Stage | Deliverable | Release gate |
 | --- | --- | --- |
 | 1. Extract shared contracts and queries | Review all 25 existing tools. Extract placement validation from `UpdateItemTool.Params` for [browser updates](../server/api/items.py). Add the typed registry and shared queries. Keep the legacy chat executor and REST helper working until stage 3. | Boot the app and exercise existing routes. Build fixtures from [tool](../tests/test_mcp_tools.py), [relationship](../tests/test_item_relationships.py) and [chat concurrency tests](../tests/test_chat_concurrency.py). Cover ambiguous locations, overlapping tags, missing prices and partial creation. |
-| 2. Ship private reads | Add exact SDK routing, reader credentials, Compose and proxy isolation. Leave the new writer unavailable. This release can ship independently of the chat rewrite. | Discover seven queries with chat disabled and no LLM key. Verify search and a long scan through the proxy with a named host. Test the built frontend, privacy, startup and shutdown. Keep existing chat working. |
+| 2. Ship private reads | Add exact SDK routing, reader credentials, Compose and proxy isolation. Leave the new writer unavailable. This release can ship independently of the chat rewrite. | Discover 15 queries with chat disabled and no LLM key. Verify search and a long scan through the proxy with a named host. Test the built frontend, privacy, startup and shutdown. Keep existing chat working. |
 | 3. Migrate chat and protect writes | Add collection locks across Companion, durable receipts, operator reconciliation and recovery instructions. Migrate prompts, cards, execution, history and deadlines. Retire the legacy REST routes and placeholder-token executor together with a breaking-change note. | Boot without legacy imports. Exercise browser edits and scan cleanup. Pass visibility, adapter isolation, stale proposal, approval recovery, concurrency and durable retry tests before releasing chat writes. |
-| 4. Enable opt-in MCP writes | Expose six create/update commands and four optional deletes. Verify attachment membership and dependent effects. | Verify every mutation in disposable inventory, both writer configurations with and without a reader, real client retries and zero MCP chat state. Test rollback and credential rotation. |
+| 4. Enable opt-in MCP writes | Expose 10 create/update commands and five optional deletes. Verify attachment membership and dependent effects. | Verify every mutation in disposable inventory, both writer configurations with and without a reader, real client retries and zero MCP chat state. Test rollback and credential rotation. |
 | 5. Offer file transfer as a reviewed upgrade | Pin a compatible host, extension revision and SDK. Review existing access before shipping MCP-only binary tools. Filter each request by direction. | Round-trip a photo and PDF through the named host and proxy on Homebox 0.27.1. Verify capability filtering, storage cleanup, privacy, redirect refusal and retries. Otherwise keep binary tools unregistered. |
 
 ### Required regression tests
@@ -588,7 +597,7 @@ sequenceDiagram
 | Endpoint isolation | Test all four endpoint combinations with deletion both off and on, directly and through the proxy. Disabled URLs return 404 with or without tokens. Check open-endpoint and shared-secret warnings, wrong and swapped credentials, invalid Host, invalid Origin, preflight, group overrides, demo mode and missing key. A guessed write on the reader never reaches Homebox. With only the writer enabled, its token alone permits its full authorized catalog. |
 | File capabilities | Cross all eight endpoint and deletion settings with the four [transfer combinations](#target-catalog). Assert exact names and counts for each enabled endpoint, including upload-only and download-only hosts. Try an older protocol, unsupported extension, missing direction and cached direct calls after capability loss. Block unavailable tools before upstream access. |
 | Configuration changes | Recreate Compose with a rotated token, then disable deletion and the writer in turn. Verify 401 for the replaced token, denied deletes, 404 for disabled endpoints and receipt survival after re-enabling the same scope. |
-| Delete policy | Changing the flag leaves the reader catalog unchanged. Check conservative update hints in both modes. With deletion off, guessed delete calls and aliases produce no Homebox traffic. With deletion on, verify the annotations on all four tools and test each delete against disposable records, including wrong entity types, missing keys, lost responses and duplicate retries. Expect one DELETE per intent and zero chat cards. Disable deletion and verify cached calls and replays are denied. Chat still requires confirmation for item, location and tag deletion in both modes. Attachment deletion remains hidden from chat. |
+| Delete policy | Changing the flag leaves the reader catalog unchanged. Check conservative update hints in both modes. With deletion off, guessed delete calls and aliases produce no Homebox traffic. With deletion on, verify the annotations on all five tools and test each delete against disposable records, including wrong entity types, missing keys, lost responses and duplicate retries. Expect one DELETE per intent and zero chat cards. Disable deletion and verify cached calls and replays are denied. Chat still requires confirmation for item, location and tag deletion in both modes. Attachment and maintenance deletion remain hidden from chat. |
 | Dependent effects | Delete populated items and locations, including children and physical overrides, and nested tags with assignments. Check tool warnings and chat confirmations. Simulate failure after attachment removal with the target still present. Require reconciliation of dependents before accepting a no-effect verdict. |
 | Attachment exposure | Check metadata on both adapters and verify chat cannot discover or invoke download, upload or attachment deletion. Preserve scan uploads. Verify incoming file bytes never enter prompts, history, logs or receipts. |
 | Attachment integrity | Cover empty lists, wrong item or group, duplicate filenames, missing attachments, file size and type failures and interrupted transfers. Delete a disposable attachment and verify the item and sibling files remain. |

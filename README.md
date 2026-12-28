@@ -19,7 +19,7 @@ AI-powered companion for [Homebox](https://github.com/sysadminsmedia/homebox) in
 </table>
 
 Take a photo of your stuff, and let AI identify and catalog items directly into your Homebox instance. Perfect for quickly inventorying a room, shelf, or collection.
-Use the **AI Chat** to manage your inventory, find locations, or update details just by asking.
+Manage inventory in **AI Chat** or connect an external AI client through the [MCP server](docs/mcp.md).
 
 ## 🔄 How It Works
 
@@ -97,6 +97,11 @@ services:
       - HBC_LLM_API_KEY=${HBC_LLM_API_KEY:-}
       - HBC_HOMEBOX_URL=${HBC_HOMEBOX_URL:-http://homebox:7745}
       - HBC_HOMEBOX_API_KEY=${HBC_HOMEBOX_API_KEY:-}
+      - HBC_MCP_READ_ONLY_ENABLED=${HBC_MCP_READ_ONLY_ENABLED:-false}
+      - HBC_MCP_READ_ONLY_TOKEN=${HBC_MCP_READ_ONLY_TOKEN:-}
+      - HBC_MCP_READ_WRITE_ENABLED=${HBC_MCP_READ_WRITE_ENABLED:-false}
+      - HBC_MCP_READ_WRITE_TOKEN=${HBC_MCP_READ_WRITE_TOKEN:-}
+      - HBC_MCP_READ_WRITE_ALLOW_DELETE=${HBC_MCP_READ_WRITE_ALLOW_DELETE:-false}
       - HBC_LINK_BASE_URL
       - HBC_QR_TRUSTED_SHORTENERS=${HBC_QR_TRUSTED_SHORTENERS:-}
       - HBC_LLM_MODEL=${HBC_LLM_MODEL:-gpt-5.6-luna}
@@ -157,14 +162,27 @@ and chat server requirements.
 
 ### Streamable HTTP MCP server
 
-Connect a trusted client to `http://127.0.0.1:8000/mcp/read-only` for inventory
-search, details, locations, tags, statistics and attachment metadata. The independent
-`/mcp/read-write` profile adds immediate creates and updates. Deletion requires
-a separate switch. Compatible hosts can also transfer JPEG, PNG and PDF attachments.
-Both profiles default to off, require a server-side Homebox key and work without chat or an LLM key.
+For a **local read-only client**, use the Compose service above. No LLM key is required.
+To run unreleased MCP features from the `dev` checkout, replace the `image:` line
+with `build: .` in the repository root.
 
-See [private MCP setup](docs/deployment.md#private-mcp-profiles) for credentials,
-write retries, file support, network isolation and a Codex example. Protect the normal app separately.
+1. Change the port mapping to `"127.0.0.1:8000:8000"`. The regular web app can write inventory as the Homebox key owner.
+2. Set these values in `.env`. Use a Homebox URL reachable from Docker and replace both secrets.
+
+   ```dotenv
+   HBC_HOMEBOX_URL=http://homebox:7745
+   HBC_HOMEBOX_API_KEY=hb_your_homebox_key
+   HBC_MCP_READ_ONLY_ENABLED=true
+   HBC_MCP_READ_ONLY_TOKEN=replace_with_a_random_secret
+   ```
+
+3. Run `docker compose up -d --build homebox-companion`.
+4. Connect to `http://127.0.0.1:8000/mcp/read-only` using Streamable HTTP. Send `Authorization: Bearer <reader token>` on every request. Keep the Homebox key on the server.
+
+Both endpoints default to off. **A blank token lets anyone who can reach the endpoint use it.**
+The independent `/mcp/read-write` endpoint applies changes immediately. Deletion requires a separate switch.
+
+[Tools and examples](docs/mcp.md) · [Writer setup, remote access and Codex configuration](docs/deployment.md#private-mcp-profiles)
 
 ### Shared settings
 
@@ -234,55 +252,11 @@ For a direct Cloudflare Workers AI profile using
 - **Approval workflow** – Review and approve AI-proposed changes before they're applied
 - **Streaming responses** – Real-time AI responses with tool execution feedback
 
-<details>
-<summary>Available Tools</summary>
+Ask for counts, missing serial numbers or the value of items in a room. Chat
+can look up items by asset ID, inspect attachment metadata and propose changes
+to items, locations and tags. You review each change before it runs.
 
-The following tools are available to the chat assistant.
-
-**Read-Only** (auto-execute):
-| Tool | Description |
-|------|-------------|
-| `list_locations` | List all locations |
-| `get_location` | Get location details with children |
-| `list_tags` | List all tags |
-| `list_items` | List items with filtering/pagination |
-| `search_items` | Search items by text query |
-| `get_item` | Get full item details |
-| `get_item_by_asset_id` | Look up item by asset ID |
-| `get_item_path` | Get item's full location path |
-| `get_location_tree` | Get hierarchical location tree |
-| `get_statistics` | Get inventory statistics |
-| `get_statistics_by_location` | Item counts by location |
-| `get_inventory_statistics` | Exact filtered record counts, field completeness and numeric summaries |
-| `get_statistics_by_tag` | Item counts by tag |
-| `get_attachment` | Get attachment content |
-
-**Write** (requires approval):
-| Tool | Description |
-|------|-------------|
-| `create_item` | Create a new item |
-| `update_item` | Update item fields |
-| `create_location` | Create a new location |
-| `update_location` | Update location details |
-| `create_tag` | Create a new tag |
-| `update_tag` | Update tag details |
-| `upload_attachment` | Upload attachment to item |
-| `ensure_asset_ids` | Assign asset IDs to all items |
-
-**Destructive** (requires approval):
-| Tool | Description |
-|------|-------------|
-| `delete_item` | Delete an item |
-| `delete_location` | Delete a location |
-| `delete_tag` | Delete a tag |
-
-</details>
-
-### Inventory statistics in chat
-
-Ask for counts, missing prices or serial numbers, or sums and averages of prices or quantities. The read-only `get_inventory_statistics` tool supports exact tags, physical locations and archive filters. Use `record_count` for entries and `unit_count` for physical copies. A missing quantity makes the unit count unknown. Enter the total purchase price in Review. Companion divides it by the quantity to save a unit price in Homebox. Changing the quantity in Review keeps the total fixed. Price totals multiply purchase price by quantity by default. These totals describe current stock. They cannot reconstruct historical spending or resale value. For mixed inventories, pass known batch-priced record IDs as `batch_item_ids` with per-unit pricing. Averages divide that total by the priced quantity. Use `price_basis=per_record` for a single price covering a batch. Homebox can return zero for a missing price, so zero and missing prices are excluded from paid averages. Each tag has its own totals. For overlapping tags, `union` counts each item ID once, including all its copies. Room totals include sublocations unless `recursive=false`. Limits affect displayed links only. Arithmetic and count queries omit unpriced links by default. Single-scope price completeness returns up to 50 unpriced links by default. Each list category has a maximum of 100 links shared across tag results and the union. Truncation flags indicate omitted rows.
-
-A statistics call has a 120-second deadline. Detail reads are shared across overlapping tags within that call.
+[How inventory statistics work](docs/inventory-statistics.md) · [External MCP tools and examples](docs/mcp.md)
 
 ## 🤖 LLM Provider Support
 
@@ -394,6 +368,8 @@ For the default OpenAI setup, supply an API key and a reachable Homebox URL. In 
 
 ### Advanced Settings
 
+For MCP endpoint switches, bearer tokens and delete permissions, see [private MCP profiles](docs/deployment.md#private-mcp-profiles).
+
 The browser calls Companion's API, and Companion then calls the AI model.
 `HBC_LLM_TIMEOUT` controls how long the backend waits for one model call.
 `HBC_AI_REQUEST_TIMEOUT` controls how long the browser waits for the whole AI
@@ -484,11 +460,6 @@ model and account limits; increasing them does not raise the provider's limits.
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `HBC_CHAT_ENABLED` | `true` | Enable AI Chat |
-| `HBC_MCP_READ_ONLY_ENABLED` | `false` | Serve the Streamable HTTP reader with a configured Homebox key outside demo mode |
-| `HBC_MCP_READ_ONLY_TOKEN` | Empty | Optional bearer token for every reader request. An empty token allows network access without authentication |
-| `HBC_MCP_READ_WRITE_ENABLED` | `false` | Enable the independent reader and writer at `/mcp/read-write` |
-| `HBC_MCP_READ_WRITE_TOKEN` | Empty | Optional bearer token for the writer. Anyone reaching a tokenless writer can change inventory |
-| `HBC_MCP_READ_WRITE_ALLOW_DELETE` | `false` | Allow deletion of items, locations, tags and individual attachments through the writer |
 | `HBC_CHAT_MAX_HISTORY` | `20` | Maximum recent messages included in model context |
 | `HBC_CHAT_APPROVAL_TIMEOUT` | `300` | Seconds before pending inventory-change approvals expire |
 | `HBC_CHAT_MAX_RESPONSE_TOKENS` | `0` | Maximum model response tokens for chat; `0` sets no explicit limit |

@@ -7,6 +7,7 @@ The sync client has been removed - use async/await throughout.
 from __future__ import annotations
 
 import functools
+import json
 import socket
 from collections.abc import Callable
 from functools import lru_cache
@@ -862,6 +863,9 @@ class HomeboxClient:
         name: str,
         description: str = "",
         color: str = "",
+        *,
+        icon: str = "",
+        parent_id: str | None = None,
     ) -> dict[str, Any]:
         """Create a new tag.
 
@@ -878,6 +882,8 @@ class HomeboxClient:
             "name": name,
             "description": description,
             "color": color,
+            "icon": icon,
+            "parentId": parent_id,
         }
 
         response = await self.client.post(
@@ -950,6 +956,8 @@ class HomeboxClient:
         self,
         token: str,
         item: ItemCreate,
+        *,
+        entity_type_id: str | None = None,
     ) -> dict[str, Any]:
         """Create a single item in Homebox.
 
@@ -962,7 +970,7 @@ class HomeboxClient:
         """
         payload = item.model_dump(by_alias=True, exclude_unset=True)
         # Inject entityTypeId (resolved from the instance's entity type cache)
-        payload["entityTypeId"] = await self._resolve_entity_type_id(token, is_location=False)
+        payload["entityTypeId"] = entity_type_id or await self._resolve_entity_type_id(token, is_location=False)
 
         response = await self.client.post(
             f"{self.base_url}/entities",
@@ -1045,6 +1053,7 @@ class HomeboxClient:
         page: int | None = None,
         page_size: int | None = None,
         include_archived: bool = False,
+        filters: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """List items with optional filtering, search, and pagination.
 
@@ -1059,7 +1068,7 @@ class HomeboxClient:
         Returns:
             Full paginated response: {items: [...], page, pageSize, total}
         """
-        params = {}
+        params = dict(filters or {})
         if include_archived:
             params["includeArchived"] = "true"
         if location_id:
@@ -1109,6 +1118,75 @@ class HomeboxClient:
             page_size=limit,
         )
         return response.get("items", [])
+
+    async def _inventory_collection(self, token: str, path: str, **params: str) -> list[Any]:
+        """Cap unpaginated discovery endpoints before deserializing their bodies."""
+        async with self.client.stream(
+            "GET", f"{self.base_url}/{path}", headers=self._auth_headers(token), params=params
+        ) as response:
+            self._ensure_success(response, "Read inventory collection")
+            body = bytearray()
+            async for block in response.aiter_bytes(65536):
+                body.extend(block)
+                if len(body) > 8 * 1024 * 1024:
+                    raise ValueError("Collection too large")
+        rows = json.loads(body)
+        if rows is None:
+            return []
+        if not isinstance(rows, list) or len(rows) > 100_000:
+            raise ValueError("Invalid inventory collection")
+        return rows
+
+    async def list_field_names(self, token: str) -> list[str]:
+        return await self._inventory_collection(token, "entities/fields")
+
+    async def list_field_values(self, token: str, field: str) -> list[str]:
+        return await self._inventory_collection(token, "entities/fields/values", field=field)
+
+    async def list_templates(self, token: str) -> list[dict[str, Any]]:
+        return await self._inventory_collection(token, "templates")
+
+    async def get_template(self, token: str, key: str) -> dict[str, Any]:
+        response = await self.client.get(f"{self.base_url}/templates/{key}", headers=self._auth_headers(token))
+        self._ensure_success(response, "Get template")
+        return response.json()
+
+    async def list_maintenance(self, token: str) -> list[dict[str, Any]]:
+        return await self._inventory_collection(token, "maintenance", status="both")
+
+    @_rate_limited
+    async def create_maintenance(self, token: str, item_id: str, data: dict[str, Any]) -> dict[str, Any]:
+        response = await self.client.post(
+            f"{self.base_url}/entities/{item_id}/maintenance",
+            headers=self._auth_headers(token, content_type="application/json"),
+            json=data,
+        )
+        self._ensure_success(response, "Create maintenance entry")
+        return response.json()
+
+    @_rate_limited
+    async def update_maintenance(self, token: str, key: str, data: dict[str, Any]) -> dict[str, Any]:
+        response = await self.client.put(
+            f"{self.base_url}/maintenance/{key}",
+            headers=self._auth_headers(token, content_type="application/json"),
+            json=data,
+        )
+        self._ensure_success(response, "Update maintenance entry")
+        return response.json()
+
+    @_rate_limited
+    async def delete_maintenance(self, token: str, key: str) -> None:
+        response = await self.client.delete(f"{self.base_url}/maintenance/{key}", headers=self._auth_headers(token))
+        self._ensure_success(response, "Delete maintenance entry")
+
+    @_rate_limited
+    async def update_attachment(self, token: str, item_id: str, attachment_id: str, data: dict[str, Any]) -> None:
+        response = await self.client.put(
+            f"{self.base_url}/entities/{item_id}/attachments/{attachment_id}",
+            headers=self._auth_headers(token, content_type="application/json"),
+            json=data,
+        )
+        self._ensure_success(response, "Update attachment metadata")
 
     async def get_version(self, token: str) -> str | None:
         """Read Homebox's reported build version for explicit placement support."""

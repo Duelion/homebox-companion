@@ -157,7 +157,7 @@ FULL_ITEM = {
     "assetId": "000-042",
     "insured": True,
     "archived": False,
-    "syncChildEntityLocations": True,
+    "syncChildEntityLocations": False,
     "serialNumber": "SN-1",
     "modelNumber": "DR-9",
     "manufacturer": "Acme",

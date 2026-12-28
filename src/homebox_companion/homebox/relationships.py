@@ -92,6 +92,10 @@ def item_update_payload(
     overlay their changes on the result; relationship changes go through the
     keyword arguments, with the same semantics as :func:`item_relationship_payload`.
     """
+    # Homebox clears child overrides on *every* synchronized PUT. Detail
+    # responses omit item children, so even an empty children array is unsafe.
+    if current.get("syncChildEntityLocations"):
+        raise InvalidMove("Child location synchronization is enabled. Review and edit this record in Homebox.")
     payload: dict[str, Any] = {key: current[key] for key in _ROUND_TRIP_FIELDS if key in current}
     if current.get("id"):
         payload["id"] = current["id"]

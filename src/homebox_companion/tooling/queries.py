@@ -5,6 +5,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict
 
 from ..homebox.client import HomeboxGateway
+from ..inventory import explore as e
 from ..inventory import queries as q
 from ..inventory.dispatch import Permission, Query
 from ..inventory.statistics import InventoryStatistics, StatisticsParams
@@ -80,13 +81,87 @@ async def get_statistics(gateway: HomeboxGateway, params: Query) -> Dashboard:
     return Dashboard.model_validate(await gateway.get_statistics())
 
 
+@list_items.external
+async def search(gateway: HomeboxGateway, params: e.Search) -> q.Page:
+    """Find items using text, photo, tag IDs, item types and exact custom field filters. Location includes
+    nested items and defaults to all sublocations. Use the same filters with get_inventory_statistics for
+    totals."""
+    return await e.search(gateway, params)
+
+
+@get_item.external
+async def detail(gateway: HomeboxGateway, params: q.Item) -> e.Detail:
+    """Read one item by item_id or asset_id, including revision, typed field IDs, warranty, purchase and sale
+    details."""
+    return await e.detail(gateway, params)
+
+
+@get_inventory_statistics.external
+async def totals(gateway: HomeboxGateway, params: e.Totals) -> StatisticsResult:
+    """Compute exact counts, completeness, sums or averages. Use list_items filters with tag_ids for a single
+    aggregate, or tag_names for per-tag totals and their union. Prices default to per unit. Zero prices are
+    unpriced."""
+    return StatisticsResult.model_validate(
+        await InventoryStatistics().execute(gateway, params, filters=await params.predicates(gateway))
+    )
+
+
+@inventory_tool(permission=Permission.READ, exposure=Exposure.MCP_ONLY)
+async def get_tag(gateway: HomeboxGateway, params: e.Tag) -> e.TagDetail:
+    """Get a tag by ID with its hierarchy, icon and revision for edits."""
+    return await e.tag(gateway, params)
+
+
+@inventory_tool(permission=Permission.READ, exposure=Exposure.MCP_ONLY)
+async def list_entity_types(gateway: HomeboxGateway, params: q.Paged) -> q.Page:
+    """Discover entity type IDs. Only non-location types are valid item filters and item creation targets."""
+    pos = params.position(gateway)
+    rows = [
+        {k: t.get(k) for k in ("id", "name", "isLocation", "icon", "defaultTemplateId")}
+        for t in await gateway.list_entity_types()
+    ]
+    return q.local_page(params, pos, rows)
+
+
+@inventory_tool(permission=Permission.READ, exposure=Exposure.MCP_ONLY)
+async def list_custom_fields(gateway: HomeboxGateway, params: q.Paged) -> q.Page:
+    """Discover custom field names in this collection. Use get_item for typed values and field IDs."""
+    pos = params.position(gateway)
+    return q.local_page(params, pos, [{"name": x} for x in sorted(set(await gateway.list_field_names()))])
+
+
+@inventory_tool(permission=Permission.READ, exposure=Exposure.MCP_ONLY)
+async def list_custom_field_values(gateway: HomeboxGateway, params: e.Values) -> q.Page:
+    """Discover distinct text values for one exact field name. Numeric and boolean values require get_item."""
+    pos = params.position(gateway)
+    return q.local_page(params, pos, [{"value": x} for x in sorted(set(await gateway.list_field_values(params.field)))])
+
+
+@inventory_tool(permission=Permission.READ, exposure=Exposure.MCP_ONLY)
+async def get_inventory_tree(gateway: HomeboxGateway, params: q.Paged) -> q.Page:
+    """Page through the full hierarchy including archived and unlocated items. Join parent_id edges across
+    pages. physical_location_id tracks actual placement independently."""
+    return await e.tree(gateway, params)
+
+
+@list_attachments.external
+async def metadata(gateway: HomeboxGateway, params: q.Attachments) -> q.Page:
+    """List attachment IDs, names, types and primary status. File content and external URLs are excluded."""
+    return await q.attachments(gateway, params, extended=True)
+
+
 QUERIES = (
     get_statistics,
-    list_items,
-    get_item,
+    search,
+    detail,
     list_locations,
     get_location,
     list_tags,
-    get_inventory_statistics,
-    list_attachments,
+    totals,
+    metadata,
+    get_tag,
+    list_entity_types,
+    list_custom_fields,
+    list_custom_field_values,
+    get_inventory_tree,
 )

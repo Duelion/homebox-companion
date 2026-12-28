@@ -167,8 +167,12 @@ def _ref(row: Row, kind: str | None = None) -> dict[str, str]:
     return ref
 
 
+NIL_ID = "00000000-0000-0000-0000-000000000000"
+
+
 def _parent(row: Row) -> str | None:
-    return row.get("parentId") or (row.get("parent") or {}).get("id")
+    parent = row.get("parentId") or (row.get("parent") or {}).get("id")
+    return None if parent == NIL_ID else parent
 
 
 def _path(row: Row, index: dict[str, Row]) -> list[dict[str, str]]:
@@ -250,6 +254,18 @@ async def items(gateway: HomeboxGateway, params: Items) -> Page:
         page=position.page,
         page_size=params.page_size,
     )
+    return await item_page(gateway, params, position, response, direct=True)
+
+
+async def item_page(
+    gateway: HomeboxGateway,
+    params: Items,
+    position: Cursor,
+    response: Row,
+    *,
+    direct: bool = False,
+    placements: dict[str, str | None] | None = None,
+) -> Page:
     rows = response["items"]
     index = {loc["id"]: loc for loc in await gateway.list_locations(include_archived=True)} if rows else {}
     summaries = []
@@ -257,7 +273,16 @@ async def items(gateway: HomeboxGateway, params: Items) -> Page:
         view = CompactItemView.from_dict(row, location_ids=index)
         summary = view.model_dump(mode="json", by_alias=True)
         summary["tags"] = [_ref(t, "tag") for t in summary["tags"]]
-        target = row.get("locationId") or params.location_id
+        target = row.get("locationId") or (params.location_id if direct else None)
+        if placements:
+            target = placements.get(row["id"])
+        if not direct:
+            summary.update(
+                archived=bool(row.get("archived")),
+                purchasePrice=row.get("purchasePrice"),
+                entityTypeId=(row.get("entityType") or {}).get("id"),
+                hasPrimaryPhoto=bool(row.get("imageId")),
+            )
         if target in index and not summary["location"]:
             summary["location"] = _ref(index[target], "location")
         summaries.append(summary)
@@ -271,7 +296,7 @@ async def _item(gateway: HomeboxGateway, item_id: str) -> Row:
     return row
 
 
-async def item(gateway: HomeboxGateway, params: Item) -> ItemDetail:
+async def item_data(gateway: HomeboxGateway, params: Item) -> tuple[ItemDetail, Row]:
     item_id = params.item_id
     if item_id is None:
         match = await gateway.get_item_by_asset_id(params.asset_id)
@@ -283,10 +308,14 @@ async def item(gateway: HomeboxGateway, params: Item) -> ItemDetail:
         item=ItemView.from_dict(data, untyped_parent_is_item=True),
         path=[_ref(p) for p in path],
         revision=revision(row),
-    )
+    ), row
 
 
-async def attachments(gateway: HomeboxGateway, params: Attachments) -> Page:
+async def item(gateway: HomeboxGateway, params: Item) -> ItemDetail:
+    return (await item_data(gateway, params))[0]
+
+
+async def attachments(gateway: HomeboxGateway, params: Attachments, *, extended: bool = False) -> Page:
     position = params.position(gateway)
     item = await _item(gateway, params.item_id)
     rows = []
@@ -302,6 +331,7 @@ async def attachments(gateway: HomeboxGateway, params: Attachments) -> Page:
                 "type": attachment.get("type"),
                 "mime_type": mime,
                 "size": attachment.get("size"),
+                **({"primary": attachment.get("primary", False)} if extended else {}),
             }
         )
     return local_page(params, position, rows)

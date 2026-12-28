@@ -26,6 +26,14 @@ NAMES = [
     "list_tags",
     "get_inventory_statistics",
     "list_attachments",
+    "get_tag",
+    "list_entity_types",
+    "list_custom_fields",
+    "list_custom_field_values",
+    "get_inventory_tree",
+    "list_maintenance_entries",
+    "list_templates",
+    "get_template",
 ]
 
 
@@ -174,6 +182,8 @@ async def test_sdk_client_queries_and_progress(mode):
         requests.append(request)
         if request.url.path.endswith("/users/self"):
             return httpx.Response(200, json={"id": "account", "defaultGroupId": "workshop", "groupIds": ["workshop"]})
+        if request.url.path.endswith("/entities/fields"):
+            return httpx.Response(200, json=["Voltage", "Material", "Voltage"])
         return httpx.Response(
             200,
             json={
@@ -214,10 +224,16 @@ async def test_sdk_client_queries_and_progress(mode):
             assert result.structured_content["present"] == 1
             assert "private-" not in result.model_dump_json()
             assert updates == [0, 1]
-    assert len(requests) == 2
+            result = await client.call_tool("list_custom_fields", {"page_size": 1})
+            assert not result.is_error and result.structured_content["rows"] == [{"name": "Material"}]
+            result = await client.call_tool(
+                "list_custom_fields", {"page_size": 1, "continuation": result.structured_content["continuation"]}
+            )
+            assert not result.is_error and result.structured_content["rows"] == [{"name": "Voltage"}]
+    assert len(requests) == 6
     assert all(r.headers["Authorization"] == "Bearer hb_example" for r in requests)
-    assert "X-Tenant" not in requests[0].headers
-    assert requests[1].headers["X-Tenant"] == "workshop"
+    assert all("X-Tenant" not in r.headers for r in requests[::2])
+    assert all(r.headers["X-Tenant"] == "workshop" for r in requests[1::2])
 
 
 @pytest.mark.asyncio
@@ -453,7 +469,15 @@ def test_profiles(tmp_path, reader, writer, delete):
                 assert result.status_code == 404
                 continue
             tools = result.json()["result"]["tools"]
-            assert len(tools) == (7 if path == READER else 13 + 4 * delete)
+            assert len(tools) == (15 if path == READER else 25 + 5 * delete)
+            deletion = next((t for t in tools if t["name"] == "delete_maintenance_entry"), None)
+            if path == WRITER and delete:
+                assert deletion and deletion["annotations"]["destructiveHint"]
+                assert "idempotency_key" in deletion["inputSchema"]["required"]
+            else:
+                assert deletion is None
+                hidden_call = _rpc(client, "tools/call", {"name": "delete_maintenance_entry"}, path=path, headers=auth)
+                assert hidden_call.json()["error"]["code"] == -32602
             assert "approval" not in json.dumps(tools)
             for direction in ["upload", "download"]:
                 caps = {"extensions": {"io.modelcontextprotocol/files": {direction: {}}}}
@@ -799,3 +823,178 @@ def test_app_startup_does_not_recover_unrelated_default_journal(tmp_path, monkey
             assert status and status.status == "in_progress"
     finally:
         operator.close()
+
+
+@pytest.mark.live
+def test_live_mcp_expansion(tmp_path, homebox_test_account, homebox_key_factory, single_item_single_image_path):
+    key = homebox_key_factory()
+    app = _writer(
+        tmp_path,
+        homebox_url=homebox_test_account.server.base_url,
+        homebox_api_key=key.token,
+        mcp_read_write_allow_delete=True,
+    )
+    with (
+        TestClient(app, base_url="http://localhost") as client,
+        httpx.Client(
+            base_url=homebox_test_account.api_url + "/",
+            headers={"Authorization": "Bearer " + key.token},
+            trust_env=False,
+            timeout=15,
+        ) as upstream,
+    ):
+        loc = _write(client, "create_location", name="Store")["id"]
+        root = _write(client, "create_tag", name="Root")["id"]
+        tag = _write(client, "create_tag", name="Metal", parent_id=root, icon="hammer")["id"]
+        info = _call(client, "get_tag", tag_id=tag)
+        assert info["parent_id"] == root and info["icon"] == "hammer"
+        _write(client, "update_tag", tag_id=tag, expected_revision=info["revision"], clear_parent=True, icon="box")
+        moved = _call(client, "get_tag", tag_id=tag)
+        assert moved["icon"] == "box" and moved["parent_id"] is None
+        assert [step["id"] for step in moved["path"]] == [tag]
+        types = _call(client, "list_entity_types")["rows"]
+        kind = next(t["id"] for t in types if not t["isLocation"])
+        fields = [
+            {"name": "Material", "type": "text", "value": "Steel"},
+            {"name": "Width", "type": "number", "value": 0},
+            {"name": "Metric", "type": "boolean", "value": False},
+        ]
+        item = _write(
+            client,
+            "create_item",
+            name="Wire",
+            quantity=1.5,
+            location_id=loc,
+            tag_ids=[tag, root],
+            entity_type_id=kind,
+            purchase_date="2025-02-01",
+            purchase_price=5.5,
+            warranty_expires="2027-01-02",
+            add_fields=fields,
+        )["id"]
+        detail = _call(client, "get_item", item_id=item)
+        before = detail["item"]
+        assert before["purchaseDate"] == "2025-02-01" and before["quantity"] == 1.5 and before["entityTypeId"] == kind
+        ids = {f["name"]: f["id"] for f in before["fields"]}
+        _write(
+            client,
+            "update_item",
+            item_id=item,
+            expected_revision=detail["revision"],
+            sold_price=8,
+            quantity=2.5,
+            update_fields=[{"field_id": ids["Width"], "value": 22}],
+        )
+        fresh = _call(client, "get_item", item_id=item)["item"]
+        assert fresh["soldPrice"] == 8 and fresh["warrantyExpires"] == "2027-01-02"
+        by_name = {f["name"]: f for f in fresh["fields"]}
+        assert by_name["Metric"]["booleanValue"] is False and by_name["Width"]["numberValue"] == 22
+        assert by_name["Material"]["textValue"] == "Steel"
+        assert {"name": "Material"} in _call(client, "list_custom_fields")["rows"]
+        assert {"value": "Steel"} in _call(client, "list_custom_field_values", field="Material")["rows"]
+        filters = dict(
+            location_id=loc,
+            tag_ids=[tag, root],
+            tag_match="all",
+            has_photo=False,
+            entity_type_ids=[kind],
+            fields=[{"name": "Material", "value": "Steel"}],
+        )
+        assert _call(client, "list_items", **filters)["total"] == 1
+        other_tag = _write(client, "create_tag", name="Other")["id"]
+        for tool in ("list_items", "get_inventory_statistics"):
+            assert _call(client, tool, tag_ids=[tag, other_tag], tag_match="all")["total"] == 0
+            assert _call(client, tool, tag_ids=[tag, other_tag], tag_match="any")["total"] == 1
+            assert _call(client, tool, has_photo=True)["total"] == 0
+        assert _call(client, "get_inventory_statistics", **filters, operation="sum")["total_spend"] == 13.75
+        assert _call(client, "list_items", tag_match="none", tag_ids=[root])["total"] == 0
+        assert any(
+            r["id"] == item and r["physical_location_id"] == loc for r in _call(client, "get_inventory_tree")["rows"]
+        )
+        entry = _write(
+            client, "create_maintenance_entry", item_id=item, name="Check", scheduled_date="2025-03-01", cost="12.50"
+        )["id"]
+        ledger = _call(client, "list_maintenance_entries", item_id=item, status="overdue")
+        assert ledger["total_cost"] == "12.5" and ledger["rows"][0]["entry_id"] == entry
+        _write(
+            client,
+            "update_maintenance_entry",
+            item_id=item,
+            entry_id=entry,
+            completed_date="2025-03-02",
+            expected_revision=ledger["rows"][0]["revision"],
+        )
+        assert _call(client, "list_maintenance_entries", status="completed")["rows"][0]["cost"] == "12.5"
+        _write(client, "delete_maintenance_entry", item_id=item, entry_id=entry)
+        assert _call(client, "list_maintenance_entries")["total"] == 0
+        template_id = (
+            upstream.post(
+                "templates",
+                json={
+                    "name": "Wire spool",
+                    "defaultName": "Spool",
+                    "defaultLocationId": loc,
+                    "defaultQuantity": 3,
+                    "defaultManufacturer": "Mill",
+                    "defaultTagIds": [tag],
+                    "fields": [{"name": "Grade", "type": "text", "textValue": "A"}],
+                },
+            )
+            .raise_for_status()
+            .json()["id"]
+        )
+        assert template_id in [r["id"] for r in _call(client, "list_templates")["rows"]]
+        template = _call(client, "get_template", template_id=template_id)
+        created = _write(
+            client, "create_from_template", template_id=template_id, expected_revision=template["revision"]
+        )["id"]
+        copy = _call(client, "get_item", item_id=created)["item"]
+        assert (
+            copy["name"] == "Spool"
+            and copy["manufacturer"] == "Mill"
+            and copy["quantity"] == 3
+            and copy["tags"][0]["id"] == tag
+        )
+        assert copy["fields"][0]["textValue"] == "A"
+        url = f"entities/{item}/attachments"
+        upstream.post(
+            url,
+            files={"file": ("wire.jpg", single_item_single_image_path.read_bytes(), "image/jpeg")},
+            data={"type": "photo", "name": "wire.jpg"},
+        ).raise_for_status()
+        photo = _call(client, "list_attachments", item_id=item)["rows"][0]
+        _write(client, "update_attachment", item_id=item, attachment_id=photo["id"], title="Reel.jpg", primary=True)
+        updated = _call(client, "list_attachments", item_id=item)["rows"][0]
+        assert updated["primary"] and updated["name"] == "Reel.jpg"
+
+
+@pytest.mark.live
+def test_live_mcp_blocks_sync_side_effect(tmp_path, homebox_test_account, homebox_key_factory):
+    from homebox_companion.homebox.relationships import item_update_payload
+
+    key = homebox_key_factory()
+    app = _writer(tmp_path, homebox_url=homebox_test_account.server.base_url, homebox_api_key=key.token)
+    with (
+        TestClient(app, base_url="http://localhost") as client,
+        httpx.Client(
+            base_url=homebox_test_account.api_url + "/",
+            headers={"Authorization": "Bearer " + key.token},
+            trust_env=False,
+            timeout=15,
+        ) as upstream,
+    ):
+        first = _write(client, "create_location", name="Workshop")["id"]
+        second = _write(client, "create_location", name="Store")["id"]
+        parent = _write(client, "create_item", location_id=first, name="Box")["id"]
+        path = f"entities/{parent}"
+        payload = item_update_payload(upstream.get(path).raise_for_status().json())
+        upstream.put(path, json={**payload, "syncChildEntityLocations": True}).raise_for_status()
+        child = _write(client, "create_item", location_id=first, name="Drill")["id"]
+        _write(client, "update_item", item_id=child, parent_id=parent, location_override_id=second)
+        args = {"item_id": parent, "name": "Unsafe edit", "idempotency_key": str(uuid4())}
+        result = _rpc(
+            client, "tools/call", {"name": "update_item", "arguments": args}, headers=WRITE_AUTH, path=WRITER
+        ).json()["result"]
+        assert result["isError"] and result["structuredContent"]["status"] == "rejected"
+        assert upstream.get(path).raise_for_status().json()["name"] == "Box"
+        assert upstream.get(f"entities/{child}").raise_for_status().json()["locationId"] == second

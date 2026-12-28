@@ -137,7 +137,13 @@ class Profile:
             raise MCPError(code=types.INVALID_PARAMS, message="Unknown tool")
         start = time.monotonic()
         code = "cancelled"
-        scan = name == "get_inventory_statistics"
+        scan = name in {
+            "get_inventory_statistics",
+            "get_inventory_tree",
+            "list_maintenance_entries",
+            "list_custom_fields",
+            "list_custom_field_values",
+        } or (name == "list_items" and bool((params.arguments or {}).get("location_id")))
         if scan and self.scans.locked():
             return _error("busy", "Inventory scans are busy. Retry later.")
         if scan:

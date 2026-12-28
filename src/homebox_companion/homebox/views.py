@@ -267,7 +267,7 @@ class ItemFieldView(BaseModel):
     booleanValue: bool | None = None
 
 
-class ItemView(BaseModel):
+class ItemViewBase(BaseModel):
     """Full item view for detailed responses with computed URL.
 
     Use this when returning full item details (non-compact mode).
@@ -283,7 +283,6 @@ class ItemView(BaseModel):
     location: LocationView | None = None
     parent: ParentItemView | None = None
     tags: list[dict[str, Any]] = Field(default_factory=list)
-    fields: list[ItemFieldView] = Field(default_factory=list)
     manufacturer: str | None = None
     model_number: str | None = Field(default=None, serialization_alias="modelNumber")
     serial_number: str | None = Field(default=None, serialization_alias="serialNumber")
@@ -297,6 +296,10 @@ class ItemView(BaseModel):
     def url(self) -> str:
         """Generate URL for this item."""
         return f"{settings.effective_link_base_url}/item/{self.id}"
+
+
+class ItemView(ItemViewBase):
+    fields: list[ItemFieldView] = Field(default_factory=list)
 
     @classmethod
     def from_dict(

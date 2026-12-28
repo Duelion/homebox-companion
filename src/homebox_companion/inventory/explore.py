@@ -1,0 +1,217 @@
+"""Bounded inventory discovery and shared Homebox search predicates."""
+
+from typing import Annotated, Literal, Self
+
+from pydantic import BaseModel, Field, model_validator
+
+from ..homebox.client import HomeboxGateway
+from ..homebox.totals import inventory_rows, location_totals
+from ..homebox.views import ItemFieldView, ItemView, ItemViewBase
+from . import queries as q
+from .dispatch import Query, QueryError
+from .statistics import StatisticsParams, physical_scope
+
+# Malformed filter IDs are silently discarded by Homebox, broadening results.
+FilterID = Annotated[str, Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")]
+IDs = Annotated[list[FilterID], Field(min_length=1, max_length=50)]
+
+
+class TextMatch(Query):
+    name: str = Field(min_length=1, max_length=255, pattern="^[^=]+$")
+    value: str = Field(max_length=500)
+
+
+class Filters(Query):
+    query: str | None = Field(default=None, min_length=1, max_length=256)
+    tag_ids: IDs | None = None
+    tag_match: Literal["any", "all", "none"] = Field(
+        default="any", description="Match tag IDs including descendants, or exclude them with none."
+    )
+    has_photo: bool | None = Field(default=None, description="Match the presence of a primary photo.")
+    entity_type_ids: IDs | None = None
+    parent_ids: IDs | None = Field(
+        default=None, description="Match Homebox direct parent or explicit physical override. No recursion."
+    )
+    root_only: bool = False
+    fields: list[TextMatch] | None = Field(
+        default=None, min_length=1, max_length=10, description="Match any exact text field name/value pair."
+    )
+    location_id: FilterID | None = Field(
+        default=None, description="Physical location, including items nested in containers."
+    )
+    recursive: bool = Field(default=True, description="Include sublocations when filtering by location_id.")
+
+    @model_validator(mode="after")
+    def valid_filters(self) -> Self:
+        if self.tag_match != "any" and not self.tag_ids:
+            raise ValueError("tag_match requires tag_ids")
+        if self.root_only and (self.parent_ids or self.location_id):
+            raise ValueError("Roots have no parent or location")
+        return self
+
+    async def predicates(self, gateway: HomeboxGateway) -> q.Row:
+        result: q.Row = {}
+        if self.entity_type_ids:
+            await verify_item_types(gateway, self.entity_type_ids)
+            result["entityTypeIds"] = self.entity_type_ids
+        if self.tag_ids:
+            if not set(self.tag_ids).issubset(t["id"] for t in await gateway.list_tags()):
+                raise QueryError("Unknown tag ID. Check list_tags.")
+            result["tags"] = self.tag_ids
+            if self.tag_match != "any":
+                result["matchAllTags" if self.tag_match == "all" else "negateTags"] = "true"
+        if self.has_photo is not None:
+            result["onlyWithPhoto" if self.has_photo else "onlyWithoutPhoto"] = "true"
+        if self.parent_ids:
+            result["parentIds"] = self.parent_ids
+        if self.root_only:
+            result["filterChildren"] = "true"
+        if self.fields:
+            result["fields"] = [f"{f.name}={f.value}" for f in self.fields]
+        if self.query:
+            result["q"] = self.query
+        return result
+
+
+async def verify_item_types(gateway: HomeboxGateway, ids: list[str]) -> None:
+    types = await gateway.list_entity_types()
+    if not set(ids).issubset(t["id"] for t in types if t.get("isLocation") is False):
+        raise QueryError("Expected item entity types. Check list_entity_types.")
+
+
+class Search(Filters, q.Items):
+    order_by: Literal[
+        "name", "assetId", "createdAt", "updatedAt", "quantity", "insured", "archived", "purchasePrice", "location"
+    ] = "name"
+    direction: Literal["asc", "desc"] = "asc"
+
+
+class Totals(Filters, StatisticsParams):
+    @model_validator(mode="after")
+    def tag_selection(self) -> Self:
+        if self.tag_ids and (self.tag_names or self.tag_name is not None):
+            raise ValueError("Choose tag IDs or names")
+        return self
+
+
+async def search(g: HomeboxGateway, p: Search) -> q.Page:
+    pos = p.position(g)
+    filters = await p.predicates(g)
+    filters.update(orderBy=p.order_by, orderDirection=p.direction)
+    if not p.location_id:
+        page = await g.list_items(
+            filters=filters, include_archived=p.include_archived, page=pos.page, page_size=p.page_size
+        )
+        return await q.item_page(g, p, pos, page)
+    scope = await physical_scope(g, p.location_id, p.recursive)
+    rows = await inventory_rows(g, filters=filters, include_archived=p.include_archived)
+    matches = []
+    for row in rows:
+        original = scope.inventory.get(row["id"])
+        if not original or original.get("updatedAt") != row.get("updatedAt"):
+            raise QueryError("Inventory changed during search. Retry the query.")
+        if row["id"] in scope.selected:
+            matches.append(row)
+    start = (pos.page - 1) * p.page_size
+    return await q.item_page(
+        g, p, pos, {"items": matches[start : start + p.page_size], "total": len(matches)}, placements=scope.placements
+    )
+
+
+class FieldDetail(ItemFieldView):
+    id: str
+
+
+class ExtendedView(ItemViewBase):
+    fields: list[FieldDetail] = Field(default_factory=list)
+    entityTypeId: str | None = None
+    locationId: str | None = None
+    archived: bool = False
+    syncChildEntityLocations: bool = False
+    lifetimeWarranty: bool = False
+    warrantyDetails: str = ""
+    warrantyExpires: str | None = None
+    purchaseDate: str | None = None
+    soldDate: str | None = None
+    soldPrice: float | None = None
+    soldTo: str = ""
+    soldNotes: str = ""
+    createdAt: str | None = None
+    updatedAt: str | None = None
+
+
+class Detail(BaseModel):
+    item: ExtendedView
+    revision: str
+    path: list[dict[str, str]]
+
+
+async def detail(g: HomeboxGateway, p: q.Item) -> Detail:
+    base, row = await q.item_data(g, p)
+    data = base.item.model_dump(exclude_computed_fields=True)
+    data.update(
+        {key: row[key] for key in ExtendedView.model_fields.keys() - ItemView.model_fields.keys() if key in row}
+    )
+    data.update(fields=row.get("fields") or [], entityTypeId=(row.get("entityType") or {}).get("id"))
+    return Detail(item=ExtendedView.model_validate(data), path=base.path, revision=base.revision)
+
+
+class Tag(Query):
+    tag_id: q.Identifier
+
+
+class TagDetail(BaseModel):
+    id: str
+    name: str
+    description: str
+    color: str
+    icon: str
+    parent_id: str | None
+    revision: str
+    path: list[dict[str, str]]
+
+
+async def tag(g: HomeboxGateway, p: Tag) -> TagDetail:
+    row = await g.get_tag(p.tag_id)
+    if row.get("id") != p.tag_id:
+        raise QueryError("Expected a tag ID.")
+    index = {t["id"]: t for t in await g.list_tags()}
+    return TagDetail(
+        id=p.tag_id,
+        name=row["name"],
+        description=row.get("description") or "",
+        color=row.get("color") or "",
+        icon=row.get("icon") or "",
+        parent_id=q._parent(row),
+        path=q._path(row, index),
+        revision=q.revision(row),
+    )
+
+
+class Values(q.Paged):
+    field: str = Field(min_length=1, max_length=255)
+
+
+async def tree(g: HomeboxGateway, p: q.Paged) -> q.Page:
+    pos = p.position(g)
+    placements: dict[str, str | None] = {}
+    items: dict[str, q.Row] = {}
+    locations = await location_totals(g, placement_map=placements, inventory=items)
+    rows: list[q.Row] = []
+    stack = [(loc, None) for loc in locations]
+    while stack:
+        loc, parent = stack.pop()
+        rows.append({"id": loc["id"], "name": loc["name"], "type": "location", "parent_id": parent})
+        stack.extend((child, loc["id"]) for child in loc["children"])
+    for key, row in items.items():
+        rows.append(
+            {
+                "id": key,
+                "name": row["name"],
+                "type": "item",
+                "parent_id": q._parent(row),
+                "physical_location_id": placements[key],
+                "archived": bool(row.get("archived")),
+            }
+        )
+    return q.local_page(p, pos, sorted(rows, key=lambda r: (r["type"], r["name"], r["id"])))

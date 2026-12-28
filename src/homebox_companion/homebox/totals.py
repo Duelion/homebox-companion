@@ -51,17 +51,22 @@ def _placements(tree: list[Row], locations: set[str], parents: dict[str, str | N
     return result
 
 
-async def _inventory(gateway: HomeboxGateway) -> list[Row]:
+async def inventory_rows(
+    gateway: HomeboxGateway, *, filters: Row | None = None, include_archived: bool = True
+) -> list[Row]:
     rows: list[Row] = []
     total = None
+    options = {"filters": filters} if filters else {}
     for page in range(1, 1001):
-        data = await gateway.list_items(page=page, page_size=1000, include_archived=True)
+        data = await gateway.list_items(page=page, page_size=1000, include_archived=include_archived, **options)
         if total is None:
             total = data["total"]
         if total != data["total"] or total > LIMIT:
             break
         rows.extend(data["items"])
         if len(rows) == total:
+            if len({r["id"] for r in rows}) != total:
+                raise ValueError("Duplicate inventory rows")
             return rows
         if not data["items"] or len(rows) > total:
             break
@@ -75,7 +80,7 @@ async def location_totals(
     inventory: dict[str, Row] | None = None,
 ) -> list[Row]:
     locations = await gateway.list_locations(include_archived=True)
-    items = await _inventory(gateway)
+    items = await inventory_rows(gateway)
     parents = {row["id"]: _parent(row) for row in locations + items}
     if len(parents) != len(locations) + len(items) or len(parents) > LIMIT:
         raise ValueError("Duplicate IDs or inventory too large")
@@ -111,6 +116,11 @@ async def location_totals(
     # For many overrides, check the structural snapshot again in pages instead
     # of issuing a detail request per item. Only missing rows still need details.
     relevant = [row for row in items if placement_map is not None or not row.get("archived")]
+    # The tree starts at locations. Top-level items cannot hold an override,
+    # so their absence is expected and needs no per-item detail request.
+    for row in relevant:
+        if parents[row["id"]] is None:
+            placement.setdefault(row["id"], None)
     missing = sum(row["id"] not in placement for row in relevant)
     if missing > DETAIL_LIMIT:
         raise ValueError("Too many unresolved placements")
@@ -118,7 +128,7 @@ async def location_totals(
     bulk_check = missing + overrides > DETAIL_LIMIT
     if bulk_check:
         before = {row["id"]: (_parent(row), row.get("updatedAt")) for row in items}
-        after = await _inventory(gateway)
+        after = await inventory_rows(gateway)
         if len(after) != len(before) or {row["id"]: (_parent(row), row.get("updatedAt")) for row in after} != before:
             raise ValueError("Placement changed during calculation")
         del before, after

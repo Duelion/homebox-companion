@@ -74,13 +74,40 @@ async def ensure_asset_ids(ctx: Mutation, params: Query) -> Outcome:
     return Outcome(status="completed", items_updated=await ctx.gateway.ensure_asset_ids())
 
 
+@create_item.external
+async def create_extended(ctx: Mutation, params: c.ExtendedNew) -> Outcome:
+    """Create an item with positive fractional quantity, purchase, sale, warranty and typed custom fields.
+    Inspect incomplete results by ID before editing."""
+    return await c.create(ctx, params)
+
+
+@update_item.external
+async def edit_extended(ctx: Mutation, params: c.ExtendedEdit) -> Outcome:
+    """Edit only supplied fields. Use get_item for expected_revision and update_fields IDs. add_fields appends.
+    replace_tag_ids replaces all tags. Synced containers require editing in Homebox."""
+    return await c.edit_item(ctx, params)
+
+
+@create_tag.external
+async def new_tag(ctx: Mutation, params: c.NestedTag) -> Outcome:
+    """Create a tag with optional icon and parent tag."""
+    return await c.create(ctx, params)
+
+
+@update_tag.external
+async def move_tag(ctx: Mutation, params: c.HierarchyEdit) -> Outcome:
+    """Edit a tag, set an icon, move under parent_id or clear_parent to make it a root. Get the revision from
+    get_tag."""
+    return await c.edit_tag(ctx, params)
+
+
 COMMANDS = (
-    create_item,
-    update_item,
+    create_extended,
+    edit_extended,
     create_location,
     update_location,
-    create_tag,
-    update_tag,
+    new_tag,
+    move_tag,
     delete_item,
     delete_location,
     delete_tag,

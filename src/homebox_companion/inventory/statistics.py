@@ -37,6 +37,7 @@ class PhysicalScope:
     sublocations: int
     inventory: dict[str, dict[str, Any]]
     selected: set[str]
+    placements: dict[str, str | None]
 
 
 async def physical_scope(client: HomeboxGateway, location_id: str, recursive: bool) -> PhysicalScope:
@@ -66,6 +67,7 @@ async def physical_scope(client: HomeboxGateway, location_id: str, recursive: bo
                 len(selected) - 1,
                 inventory,
                 {key for key, target in placements.items() if target in selected},
+                placements,
             )
         stack.extend(row["children"])
     raise ValueError("Unknown location")
@@ -110,7 +112,9 @@ class StatisticsParams(Query):
 
 
 class InventoryStatistics:
-    async def execute(self, client: HomeboxGateway, params: StatisticsParams) -> dict[str, Any]:
+    async def execute(
+        self, client: HomeboxGateway, params: StatisticsParams, *, filters: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         from ..core.config import settings
 
         names = params.tag_names or ([params.tag_name] if params.tag_name is not None else [])
@@ -129,7 +133,7 @@ class InventoryStatistics:
             results = []
             common_ids: set[str] | None = None
             for tag in selected or [None]:
-                rows = await self._read(client, params, tag, scope, cache, observed)
+                rows = await self._read(client, params, tag, scope, cache, observed, filters)
                 if len(selected) > 1:
                     if common_ids is None:
                         common_ids = {row["id"] for row in rows}
@@ -178,6 +182,7 @@ class InventoryStatistics:
         scope: PhysicalScope | None,
         cache: dict[str, dict[str, Any]],
         observed: dict[str, dict[str, Any]],
+        filters: dict[str, Any] | None,
     ) -> list[dict[str, Any]]:
         from ..core.config import settings
 
@@ -203,9 +208,11 @@ class InventoryStatistics:
                 raise ValueError("Conflicting inventory reads")
             prior.update(values)
 
-        snapshot = list(scope.inventory.values()) if scope is not None and tag is None else None
+        snapshot = list(scope.inventory.values()) if scope is not None and tag is None and not filters else None
         for page in range(1, 2001):
             options: dict[str, Any] = {"tag_ids": [tag["id"]] if tag else None, "page": page, "page_size": 50}
+            if filters:
+                options["filters"] = filters
             if params.archive != "active":
                 options["include_archived"] = True
             response: dict[str, Any] = (
