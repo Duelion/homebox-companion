@@ -137,6 +137,7 @@ export const routeGuards = {
 	 */
 	capture: (): boolean => {
 		const result = checkRouteAccess({
+			allowedStatuses: ['capturing', 'analyzing', 'partial_analysis', 'reviewing'],
 			auth: true,
 			requireLocation: true,
 		});

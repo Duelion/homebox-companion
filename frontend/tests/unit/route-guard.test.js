@@ -42,3 +42,14 @@ test('corrective route and authentication redirects replace the invalid history 
 	assert.equal(h.applyRouteGuard({}), false);
 	assert.deepEqual(h.calls, [['/companion/', { replaceState: true }]]);
 });
+
+test('history cannot reopen capture after review', async () => {
+	for (const status of ['confirming', 'submitting', 'complete']) {
+		const h = await guards(status);
+		assert.equal(h.routeGuards.capture(), false);
+		assert.equal(
+			h.calls[0][0],
+			status === 'complete' ? '/companion/success' : '/companion/summary'
+		);
+	}
+});

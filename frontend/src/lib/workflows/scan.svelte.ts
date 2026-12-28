@@ -379,14 +379,7 @@ class ScanWorkflow {
 	/** Start image analysis - coordinates with AnalysisService */
 	async startAnalysis(): Promise<void> {
 		log.info('ScanWorkflow.startAnalysis() called');
-		if (this._status === 'partial_analysis') return;
-
-		// Prevent starting a new analysis if one is already in progress
-		if (this._status === 'analyzing') {
-			log.warn('Analysis already in progress (status check), ignoring duplicate request');
-			this._error = 'Analysis already in progress';
-			return;
-		}
+		if (this._status !== 'capturing') return;
 
 		if (!this.captureService.hasImages) {
 			log.warn('No images to analyze, returning early');
@@ -1121,6 +1114,8 @@ class ScanWorkflow {
 	 * Check if a recoverable session exists.
 	 */
 	async hasRecoverableSession(): Promise<boolean> {
+		// Changing location keeps the live scan. Its own autosave is not a recovery candidate.
+		if (this.captureService.hasImages || this.reviewService.hasConfirmedItems) return false;
 		return this.persistence.hasRecoverableSession();
 	}
 

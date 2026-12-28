@@ -3,7 +3,13 @@ import { test, expect } from './fixtures/test';
 import { json } from './fixtures/api';
 import { createdItem, detectedItems } from './fixtures/data';
 import { readDrafts } from './helpers/recovery';
-import { analyzePhotos, selectLocation, uploadPhoto } from './helpers/scan';
+import {
+	analyzePhotos,
+	selectLocation,
+	uploadPhoto,
+	confirmItems,
+	submitItems,
+} from './helpers/scan';
 
 async function readStoredSession(page: Page) {
 	const drafts = await readDrafts(page, 'deployment:user:g1');
@@ -170,4 +176,34 @@ test('an old Start Fresh banner cannot delete edits made in another tab', async 
 	await other.getByRole('button', { name: 'Resume Session' }).click();
 	await expect(other.getByText('Updated lamp', { exact: true })).toBeVisible();
 	await other.close();
+});
+
+test('changing location retains live photos and history cannot analyze them twice', async ({
+	page,
+	api,
+}) => {
+	let posts = 0;
+	api.on('POST', '/api/tools/vision/detect', () => json(detectedItems(['Lamp'])));
+	api.on('POST', '/api/items', () => {
+		posts++;
+		return json(createdItem('lamp', 'Lamp'));
+	});
+	api.on('POST', '/api/items/lamp/attachments', () => json({}));
+	await selectLocation(page);
+	await uploadPhoto(page);
+	await expect.poll(() => readStoredSession(page)).toMatchObject({ images: [expect.anything()] });
+	await page.getByRole('button', { name: 'Change location' }).click();
+	await page.getByRole('button', { name: /Storage/ }).click();
+	await page.getByRole('button', { name: 'Select current location' }).click();
+	await expect(page.getByRole('button', { name: 'Resume Session' })).toHaveCount(0);
+	await page.getByRole('button', { name: 'Continue to Capture' }).click();
+	await analyzePhotos(page);
+	await confirmItems(page, 1);
+	const back = page.waitForURL(/capture$/);
+	await page.evaluate(() => history.go(-2));
+	await back;
+	await expect(page).toHaveURL(/summary$/);
+	await submitItems(page);
+	await expect(page).toHaveURL(/success$/);
+	expect(posts).toBe(1);
 });

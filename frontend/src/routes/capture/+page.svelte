@@ -191,14 +191,6 @@
 		} catch (error) {
 			log.warn('Failed to load capture config, using defaults', error);
 		}
-
-		if (disposed) return;
-
-		// If workflow is complete (just finished submission), reset for a new scan session
-		if (workflow.state.status === 'complete') {
-			log.info('Workflow complete, resetting for new scan session');
-			workflow.startNew();
-		}
 	});
 
 	// Watch for workflow errors
