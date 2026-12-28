@@ -236,6 +236,12 @@ class SettingsService {
 	updateCheckDone = $state(false);
 
 	// Track cleanup timeouts
+	private generation = 0;
+	prefsReady = $state(false);
+	customReady = $state(false);
+	private prefsDirty = false;
+	private customDirty = false;
+	private feedbackTimer?: number;
 	private _timeoutIds: number[] = [];
 
 	private _promptPreviewRequest = 0;
@@ -249,6 +255,7 @@ class SettingsService {
 	 * Fetches config, version info, and tags in parallel.
 	 */
 	async initialize(): Promise<void> {
+		const generation = ++this.generation;
 		this.isLoading.config = true;
 		this.errors.init = null;
 		this.config = null;
@@ -260,6 +267,7 @@ class SettingsService {
 				tagsApi.list(), // Auth-required call to detect expired sessions early
 			]);
 
+			if (generation !== this.generation) return;
 			if (configResult.status === 'rejected') throw configResult.reason;
 			this.config = configResult.value;
 			setDemoMode(this.config.is_demo_mode, this.config.demo_mode_explicit);
@@ -278,11 +286,12 @@ class SettingsService {
 			// Eagerly load field preferences and custom fields
 			await this.loadFieldPrefs();
 		} catch (error) {
+			if (generation !== this.generation) return;
 			// If it's a 401, the session expired modal will already be shown
 			log.error('Failed to load settings data:', error);
 			this.errors.init = getErrorMessage(error, 'Failed to load settings');
 		} finally {
-			this.isLoading.config = false;
+			if (generation === this.generation) this.isLoading.config = false;
 		}
 	}
 
@@ -368,66 +377,79 @@ class SettingsService {
 	 * Called during initialization.
 	 */
 	async loadFieldPrefs(): Promise<void> {
-		if (this.isLoading.fieldPrefs) return;
-
+		if (this.isLoading.fieldPrefs || this.saveState === 'saving') return;
+		const generation = this.generation;
 		this.isLoading.fieldPrefs = true;
 		this.errors.fieldPrefs = null;
-
-		try {
-			const [prefsResult, defaultsResult, customResult] = await Promise.all([
-				fieldPreferences.get(),
-				fieldPreferences.getEffectiveDefaults(),
-				customFields.list(),
-			]);
-			this.fieldPrefs = prefsResult;
-			this.effectiveDefaults = defaultsResult;
-			this.customFieldDefs = customResult;
-		} catch (error) {
-			log.error('Failed to load field preferences:', error);
-			this.errors.fieldPrefs = getErrorMessage(error, 'Failed to load preferences');
-		} finally {
-			this.isLoading.fieldPrefs = false;
+		const [prefs, defaults, custom] = await Promise.allSettled([
+			this.prefsReady ? null : fieldPreferences.get(),
+			this.effectiveDefaults ?? fieldPreferences.getEffectiveDefaults(),
+			this.customReady ? null : customFields.list(),
+		]);
+		if (generation !== this.generation) return;
+		if (prefs.status === 'fulfilled' && prefs.value) {
+			this.fieldPrefs = prefs.value;
+			this.prefsReady = true;
 		}
+		if (defaults.status === 'fulfilled') this.effectiveDefaults = defaults.value;
+		if (custom.status === 'fulfilled' && custom.value) {
+			this.customFieldDefs = custom.value;
+			this.customReady = true;
+		}
+		const failure = [prefs, defaults, custom].find((result) => result.status === 'rejected');
+		if (failure)
+			this.errors.fieldPrefs = getErrorMessage(failure.reason, 'Failed to load preferences');
+		this.isLoading.fieldPrefs = false;
+	}
+
+	private changed(section: 'preferences' | 'custom') {
+		if (section === 'preferences') this.prefsDirty = true;
+		else this.customDirty = true;
+		this.saveState = 'idle';
+		this.invalidatePromptPreview();
 	}
 
 	async saveFieldPrefs(): Promise<void> {
+		if (this.isLoading.fieldPrefs || this.saveState === 'saving') return;
+		const generation = this.generation;
+		const savePrefs = this.prefsReady && this.prefsDirty;
+		const saveCustom = this.customReady && this.customDirty;
+		if (!savePrefs && !saveCustom) return;
+		if (
+			saveCustom &&
+			this.customFieldDefs.some((f) => !f.name.trim() || !f.ai_instruction.trim())
+		) {
+			this.errors.fieldPrefs =
+				'Enter a name and instructions for every custom field or remove the unfinished field.';
+			return;
+		}
+		window.clearTimeout(this.feedbackTimer);
 		this.saveState = 'saving';
 		this.errors.fieldPrefs = null;
-
-		try {
-			// Unwrap the $state proxy to get a plain object for serialization
-			const prefsToSave = $state.snapshot(this.fieldPrefs);
-
-			// Filter out empty custom field definitions before saving
-			const validCustomFields = this.customFieldDefs.filter(
-				(f) => f.name.trim() && f.ai_instruction.trim()
-			);
-			const customFieldsSnapshot = $state.snapshot(validCustomFields);
-
-			// Save field preferences and custom fields in parallel
-			const [prefsResult, customResult] = await Promise.all([
-				fieldPreferences.update(prefsToSave),
-				customFields.update(customFieldsSnapshot),
-			]);
-
-			this.fieldPrefs = prefsResult;
-			this.customFieldDefs = customResult;
-			this.invalidatePromptPreview();
-			this.saveState = 'success';
-
-			// Reset to idle after showing success (with cleanup)
-			this._scheduleTimeout(() => {
-				this.saveState = 'idle';
-			}, 2000);
-		} catch (error) {
-			log.error('Failed to save settings:', error);
-			this.errors.fieldPrefs = getErrorMessage(error, 'Failed to save settings');
-			this.saveState = 'error';
-
-			this._scheduleTimeout(() => {
-				this.saveState = 'idle';
-			}, 3000);
+		const [prefs, custom] = await Promise.allSettled([
+			savePrefs ? fieldPreferences.update($state.snapshot(this.fieldPrefs)) : null,
+			saveCustom ? customFields.update($state.snapshot(this.customFieldDefs)) : null,
+		]);
+		if (generation !== this.generation) return;
+		if (prefs.status === 'fulfilled' && prefs.value) {
+			this.fieldPrefs = prefs.value;
+			this.prefsDirty = false;
 		}
+		if (custom.status === 'fulfilled' && custom.value) {
+			this.customFieldDefs = custom.value;
+			this.customDirty = false;
+		}
+		this.invalidatePromptPreview();
+		const failure = [prefs, custom].find((result) => result.status === 'rejected');
+		if (failure) {
+			this.errors.fieldPrefs = getErrorMessage(failure.reason, 'Failed to save settings');
+			this.saveState = 'error';
+			return;
+		}
+		this.saveState = 'success';
+		this.feedbackTimer = window.setTimeout(() => {
+			this.saveState = 'idle';
+		}, 2000);
 	}
 
 	/**
@@ -436,7 +458,7 @@ class SettingsService {
 	 */
 	updateFieldPref(key: keyof FieldPreferences, value: string): void {
 		this.fieldPrefs[key] = value.trim() || null;
-		this.invalidatePromptPreview();
+		this.changed('preferences');
 	}
 
 	/**
@@ -445,7 +467,7 @@ class SettingsService {
 	 */
 	resetSingleFieldPref(key: keyof FieldPreferences): void {
 		this.fieldPrefs[key] = null;
-		this.invalidatePromptPreview();
+		this.changed('preferences');
 	}
 
 	toggleGeneralSettings(): void {
@@ -466,17 +488,17 @@ class SettingsService {
 
 	addCustomField(): void {
 		this.customFieldDefs = [...this.customFieldDefs, { name: '', ai_instruction: '' }];
-		this.invalidatePromptPreview();
+		this.changed('custom');
 	}
 
 	updateCustomFieldProp(index: number, prop: keyof CustomFieldDefinition, value: string): void {
 		this.customFieldDefs[index][prop] = value;
-		this.invalidatePromptPreview();
+		this.changed('custom');
 	}
 
 	removeCustomField(index: number): void {
 		this.customFieldDefs = this.customFieldDefs.filter((_, i) => i !== index);
-		this.invalidatePromptPreview();
+		this.changed('custom');
 	}
 
 	// =========================================================================
@@ -596,6 +618,13 @@ class SettingsService {
 	 * Should be called when component unmounts.
 	 */
 	cleanup(): void {
+		this.generation++;
+		this.prefsReady = this.customReady = false;
+		this.prefsDirty = this.customDirty = false;
+		this.effectiveDefaults = null;
+		this.isLoading.fieldPrefs = false;
+		this.saveState = 'idle';
+		window.clearTimeout(this.feedbackTimer);
 		this.clearRemoteLogs();
 		this.invalidatePromptPreview();
 		for (const id of this._timeoutIds) {

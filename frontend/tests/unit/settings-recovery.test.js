@@ -172,10 +172,14 @@ test('saving settings invalidates the visible preview and one click reloads it',
 	const settings = await service({
 		fieldPreferences: {
 			getPromptPreview: async () => ({ prompt: `preview ${++calls}` }),
+			get: async () => ({ name: null }),
+			getEffectiveDefaults: async () => ({}),
 			update: async (preferences) => preferences,
 		},
-		customFields: { update: async (fields) => fields },
+		customFields: { list: async () => [], update: async (fields) => fields },
 	});
+	await settings.loadFieldPrefs();
+	settings.updateFieldPref('name', 'edit');
 	await settings.togglePromptPreview();
 	await settings.saveFieldPrefs();
 	assert.equal(settings.saveState, 'success');

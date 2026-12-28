@@ -9,7 +9,7 @@
 	import AlertTriangle from '@lucide/svelte/icons/alert-triangle';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { onMount, onDestroy } from 'svelte';
+	import { onMount } from 'svelte';
 	import { authStore } from '#lib/stores/auth.svelte';
 	import { getInitPromise } from '#lib/services/bootstrap';
 	import { settingsService } from '#lib/workflows/settings.svelte';
@@ -20,22 +20,20 @@
 	import LLMProfilesSection from '#lib/components/settings/LLMProfilesSection.svelte';
 	import LogsSection from '#lib/components/settings/LogsSection.svelte';
 
-	onMount(async () => {
-		// Wait for auth initialization to complete to avoid race conditions
-		// where we check isAuthenticated before initializeAuth clears expired tokens
-		await getInitPromise();
-
-		if (!authStore.isAuthenticated) {
-			goto(resolve('/'));
-			return;
-		}
-
-		await settingsService.initialize();
-	});
-
-	onDestroy(() => {
-		// Clean up any pending timeouts
-		settingsService.cleanup();
+	onMount(() => {
+		let disposed = false;
+		void getInitPromise().then(() => {
+			if (disposed) return;
+			if (!authStore.isAuthenticated) {
+				void goto(resolve('/'));
+				return;
+			}
+			return settingsService.initialize();
+		});
+		return () => {
+			disposed = true;
+			settingsService.cleanup();
+		};
 	});
 </script>
 

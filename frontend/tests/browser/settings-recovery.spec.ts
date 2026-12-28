@@ -355,3 +355,48 @@ test('fullscreen logs show download failures, stale previews and empty recovery 
 	await expect(dialog.getByRole('alert')).toHaveCount(0);
 	await expect(dialog.getByText('Cached entry')).toHaveCount(0);
 });
+
+test('an unavailable custom field list cannot be overwritten by a language edit', async ({
+	page,
+	api,
+}) => {
+	const writes: string[] = [];
+	api.on('GET', '/api/settings/custom-fields', () => json({ detail: 'Fields unavailable' }, 500));
+	api.on('PUT', '/api/settings/custom-fields', () => {
+		writes.push('fields');
+		return json([]);
+	});
+	api.on('PUT', '/api/settings/field-preferences', (r) => {
+		writes.push('prefs');
+		return json(r.postDataJSON());
+	});
+	await page.goto('/settings');
+	await expect(page.getByText('Fields unavailable')).toBeVisible();
+	await page.getByRole('button', { name: 'General Settings' }).click();
+	await page.getByLabel('Output Language', { exact: true }).fill('Spanish');
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(page.getByRole('button', { name: 'Saved!' })).toBeVisible();
+	expect(writes).toEqual(['prefs']);
+	await expect(page.getByText('Retry loading preferences')).toBeVisible();
+});
+test('saving blocks late edits and leaving clears the saved badge', async ({ page, api }) => {
+	const gate = api.gate();
+	api.on('PUT', '/api/settings/field-preferences', async (r) => {
+		await gate.promise;
+		return json(r.postDataJSON());
+	});
+	await page.goto('/settings');
+	await page.getByRole('button', { name: 'General Settings' }).click();
+	const input = page.getByLabel('Output Language', { exact: true });
+	await input.fill('Spanish');
+	const save = page.getByRole('button', { name: 'Save', exact: true });
+	await save.click();
+	await expect(input).toBeDisabled();
+	gate.release();
+	await expect(page.getByRole('button', { name: 'Saved!' })).toBeVisible();
+	await page.getByRole('link', { name: 'Chat', exact: true }).first().click();
+	await expect(page).toHaveURL(/chat$/);
+	await page.getByRole('link', { name: 'Settings', exact: true }).first().click();
+	await input.fill('Italian');
+	await expect(save).toBeEnabled();
+});
