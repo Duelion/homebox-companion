@@ -124,6 +124,8 @@ function getDb(): Promise<IDBPDatabase> {
 // =============================================================================
 
 export interface SessionSummary {
+	id: string;
+	updatedAt: number;
 	/** Age of session in human-readable format (e.g., "2 hours ago") */
 	ageText: string;
 	/** Number of captured images */
@@ -213,6 +215,8 @@ export async function getSessionSummary(
 		if (!session) return null;
 
 		return {
+			id: session.id,
+			updatedAt: session.updatedAt,
 			ageText: formatAge(session.updatedAt),
 			imageCount: session.images?.length ?? 0,
 			locationName: session.locationName,
@@ -337,25 +341,23 @@ export async function save(
  * Called on successful submission, logout, "start fresh", etc.
  */
 export async function clear(
-	scope = captureSessionScope(),
-	expected?: Pick<StoredSession, 'id' | 'updatedAt'>
-): Promise<void> {
-	if (!browser) return;
-	if (!scope) return;
-
+	scope: SessionScope,
+	expected: Pick<StoredSession, 'id' | 'updatedAt'>
+): Promise<boolean> {
+	if (!browser) return false;
 	try {
 		const db = await getDb();
 		const tx = db.transaction(STORE_NAME, 'readwrite');
 		const key = sessionKey(scope);
 		const current = await readSession(tx.store, key);
-		if (!expected || (current?.id === expected.id && current.updatedAt === expected.updatedAt)) {
-			await tx.store.delete(key);
-			await tx.store.delete(checkpointKey(key));
-		}
+		if (!current) return true;
+		if (current.id !== expected.id || current.updatedAt !== expected.updatedAt) return false;
+		await tx.store.delete(key);
+		await tx.store.delete(checkpointKey(key));
 		await tx.done;
-		log.info('Session cleared');
+		return true;
 	} catch (error) {
 		log.warn('Error clearing session:', error);
-		// Don't throw - cleanup failures are non-critical
+		return false;
 	}
 }

@@ -171,15 +171,19 @@ export class ScanPersistence {
 	getRecoverySummary(): Promise<storage.SessionSummary | null> {
 		return storage.getSessionSummary();
 	}
-	clear(scope: storage.SessionScope, ownedOnly = false): Promise<void> {
+	clear(scope: storage.SessionScope, displayed?: storage.SessionSummary): Promise<boolean> {
 		this.revision++;
 		const expected =
-			this.sessionId && this.updatedAt !== null
+			displayed ??
+			(this.sessionId && this.updatedAt !== null
 				? { id: this.sessionId, updatedAt: this.updatedAt }
-				: undefined;
-		if (ownedOnly && !expected) return Promise.resolve();
+				: undefined);
+		if (!expected) return Promise.resolve(false);
 		const clear = this.writeQueue.then(() => storage.clear(scope, expected));
-		this.writeQueue = clear.catch(() => {});
+		this.writeQueue = clear.then(
+			() => {},
+			() => {}
+		);
 		return clear;
 	}
 }

@@ -291,6 +291,10 @@
 			showToast('Please select a location', 'warning');
 			return;
 		}
+		if (hasRecovery && recoverySummary) {
+			showToast('Resume the saved scan or choose Start Fresh before capturing photos.', 'warning');
+			return;
+		}
 		goto(resolve('/capture'));
 	}
 
@@ -443,7 +447,16 @@
 	}
 
 	async function handleDismissRecovery() {
-		await scanWorkflow.clearPersistedSession();
+		if (!recoverySummary) return;
+		if (!(await scanWorkflow.clearPersistedSession(recoverySummary))) {
+			recoverySummary = await scanWorkflow.getRecoverySummary();
+			hasRecovery = !!recoverySummary;
+			showToast(
+				'Could not clear the displayed draft. Check for changes in another tab.',
+				'warning'
+			);
+			return;
+		}
 		hasRecovery = false;
 		recoverySummary = null;
 		showToast('Previous session cleared', 'info');
@@ -464,7 +477,7 @@
 		<h2 class="mb-1 text-h2 text-neutral-100">Select Location</h2>
 		<p class="mb-6 text-body-sm text-neutral-400">Choose where your items will be stored</p>
 
-		{#if hasRecovery && recoverySummary && !locationStore.selected}
+		{#if hasRecovery && recoverySummary}
 			<RecoveryBanner
 				summary={recoverySummary}
 				onResume={handleResumeSession}

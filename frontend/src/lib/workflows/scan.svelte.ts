@@ -1134,9 +1134,9 @@ class ScanWorkflow {
 	/**
 	 * Clear the persisted session from IndexedDB.
 	 */
-	async clearPersistedSession(): Promise<void> {
+	async clearPersistedSession(displayed?: SessionSummary): Promise<boolean> {
 		const scope = captureSessionScope();
-		if (scope) await this.persistence.clear(scope);
+		return scope ? this.persistence.clear(scope, displayed) : false;
 	}
 
 	// =========================================================================
@@ -1169,7 +1169,7 @@ class ScanWorkflow {
 		this._parentItemId = null;
 		this._parentItemName = null;
 		this._error = null;
-		if (clearPersisted && scope) void this.persistence.clear(scope, true);
+		if (clearPersisted && scope) void this.persistence.clear(scope);
 		this.persistence.resetMetadata();
 	}
 

@@ -138,10 +138,36 @@ test('Start Fresh clears the persisted scan created through the UI', async ({ pa
 
 	await page.reload();
 	await expect(page).toHaveURL(/\/location$/);
+	await page.getByRole('button', { name: /Storage/ }).click();
+	await page.getByRole('button', { name: 'Select current location' }).click();
+	await page.getByRole('button', { name: 'Continue to Capture' }).click();
+	await expect(page.getByText(/^Resume the saved scan or choose/)).toBeVisible();
 	await page.getByRole('button', { name: 'Start Fresh' }).click();
 	await expect.poll(async () => readStoredSession(page)).toBeNull();
 
 	await page.reload();
 	await expect(page).toHaveURL(/\/location$/);
 	await expect(page.getByRole('button', { name: 'Resume Session' })).toHaveCount(0);
+});
+
+test('an old Start Fresh banner cannot delete edits made in another tab', async ({
+	page,
+	api,
+	context,
+}) => {
+	api.on('POST', '/api/tools/vision/detect', () => json(detectedItems(['Lamp'])));
+	await createConfirmedScan(page, 'Lamp');
+	const other = await context.newPage();
+	await other.goto('/location');
+	const fresh = other.getByRole('button', { name: 'Start Fresh' });
+	await expect(fresh).toBeVisible();
+	await page.getByRole('button', { name: 'Edit item' }).click();
+	await page.getByLabel('Name').fill('Updated lamp');
+	await page.getByRole('button', { name: 'Confirm' }).click();
+	await expect(page).toHaveURL(/summary$/);
+	await fresh.click();
+	await expect(other.getByText(/^Could not clear the displayed draft/)).toBeVisible();
+	await other.getByRole('button', { name: 'Resume Session' }).click();
+	await expect(other.getByText('Updated lamp', { exact: true })).toBeVisible();
+	await other.close();
 });
