@@ -277,3 +277,34 @@ def test_second_worker_cannot_recover_active_receipts(tmp_path):
     finally:
         owner.close()
         other.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outage", [True, False])
+async def test_tag_validation_rejects_only_tagged_rows_before_creation(gateway, outage):
+    from uuid import uuid4
+
+    gateway.access.identity_scope = "alice"
+    gateway.list_tags.return_value = []
+    if outage:
+        gateway.list_tags.side_effect = TimeoutError()
+    app = create_app(Settings(disable_update_check=True))
+    app.dependency_overrides[get_verified_gateway] = lambda: gateway
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+            payload = {
+                "submission_id": str(uuid4()),
+                "location_id": "location",
+                "items": [{"name": "Lamp", "tag_ids": ["missing"]}],
+            }
+            response = await client.post("/api/items", json=payload)
+            assert response.json()["status"] == "rejected"
+            assert ("verify tags" if outage else "no longer exist") in response.json()["errors"][0]
+            gateway.create_item.assert_not_awaited()
+            response = await client.post(
+                "/api/items", json={**payload, "submission_id": str(uuid4()), "items": [{"name": "Radio"}]}
+            )
+            assert response.json()["status"] == "completed"
+            gateway.create_item.assert_awaited_once()
+    finally:
+        app.state.receipts.close()

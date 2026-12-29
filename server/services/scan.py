@@ -16,9 +16,12 @@ from homebox_companion.tools.vision.models import HomeboxItemField
 from ..dependencies import get_valid_tag_ids, require_entity
 from ..schemas.items import BatchCreateRequest, ItemInput
 
+TAG_UNAVAILABLE = "Could not verify tags. Retry when Homebox is available."
+TAG_MISSING = "One or more tags no longer exist. Review the selected tags."
+
 
 async def create_scan_items(
-    gateway: HomeboxGateway, request: BatchCreateRequest, valid_tag_ids: set[str], ctx: Mutation | None = None
+    gateway: HomeboxGateway, request: BatchCreateRequest, valid_tag_ids: set[str] | None, ctx: Mutation | None = None
 ) -> tuple[list[dict[str, Any]], list[str]]:
     created: list[dict[str, Any]] = []
     errors: list[str] = []
@@ -39,13 +42,13 @@ async def create_scan_items(
         parent_id = item_input.parent_id or item_input.location_id or request.location_id
         selected_location_id = item_input.location_id or request.location_id
 
-        # Validate tag_ids against Homebox to filter out invalid/stale IDs
-        validated_tag_ids: list[str] | None = None
         if item_input.tag_ids:
-            validated_tag_ids = [tid for tid in item_input.tag_ids if tid in valid_tag_ids]
-            filtered_count = len(item_input.tag_ids) - len(validated_tag_ids)
-            if filtered_count > 0:
-                logger.warning(f"Filtered out {filtered_count} invalid tag ID(s)")
+            if valid_tag_ids is None:
+                errors.append(TAG_UNAVAILABLE)
+                continue
+            if not valid_tag_ids.issuperset(item_input.tag_ids):
+                errors.append(TAG_MISSING)
+                continue
 
         item_id = None
         try:
@@ -56,7 +59,7 @@ async def create_scan_items(
                 quantity=detected_item.quantity,
                 description=detected_item.description or "",
                 parent_id=parent_id,
-                tag_ids=validated_tag_ids,
+                tag_ids=item_input.tag_ids or None,
             )
             if item_input.parent_id and selected_location_id and selected_location_id != item_input.parent_id:
                 location_override = location_override_for_parent(parents[item_input.parent_id], selected_location_id)
@@ -128,9 +131,16 @@ class ScanRow(Query):
 
 async def _create_row(ctx: Mutation, row: ScanRow) -> Outcome:
     request = BatchCreateRequest(items=[row.item], location_id=row.location_id)
-    created, errors = await create_scan_items(ctx.gateway, request, await get_valid_tag_ids(ctx.gateway), ctx)
+    created, errors = await create_scan_items(
+        ctx.gateway, request, await get_valid_tag_ids(ctx.gateway) if row.item.tag_ids else set(), ctx
+    )
     if not created:
-        return Outcome(status="rejected", message="Item creation was rejected. Check the item and your access.")
+        return Outcome(
+            status="rejected",
+            message=errors[0]
+            if errors and errors[0] in (TAG_UNAVAILABLE, TAG_MISSING)
+            else "Item creation was rejected. Check the item and your access.",
+        )
     key = created[0].get("id")
     if not key or key != ctx.facts.get("id"):
         raise ValueError("Unverified created ID")

@@ -461,17 +461,8 @@ async def get_tags_for_context(token: str, client: HomeboxClient) -> list[dict[s
     # to surface issues rather than silently degrading AI behavior
 
 
-async def get_valid_tag_ids(gateway: HomeboxGateway) -> set[str]:
-    """Fetch valid tag IDs from Homebox as a set for O(1) validation.
-
-    Used to filter out invalid/stale tag IDs before creating items.
-
-    Args:
-        gateway: Request-bound Homebox access for the selected collection.
-
-    Returns:
-        Set of valid tag ID strings, or empty set on failure.
-    """
+async def get_valid_tag_ids(gateway: HomeboxGateway) -> set[str] | None:
+    """Return valid tag IDs, or None when validation is temporarily unavailable."""
     try:
         raw_tags = await gateway.list_tags()
         return {str(tag.get("id")) for tag in raw_tags if tag.get("id")}
@@ -479,9 +470,8 @@ async def get_valid_tag_ids(gateway: HomeboxGateway) -> set[str]:
         # Re-raise auth errors - caller needs to handle
         raise
     except Exception as e:
-        # Non-fatal: log and return empty set - items will be created without tags
         logger.warning(f"Failed to fetch tags for validation: {type(e).__name__}")
-        return set()
+        return None
 
 
 # =============================================================================
