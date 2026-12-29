@@ -46,7 +46,9 @@
 
 	onNavigate(({ to }) => {
 		if (!to || to.url.pathname === resolve('/review')) return;
-		return workflow.isEditingFailedItem ? workflow.cancelFailedItemEdit() : workflow.persistAsync();
+		if (workflow.isEditingFailedItem) return workflow.cancelFailedItemEdit();
+		// Confirmation already awaits its checkpoint. Only flush outstanding review edits.
+		if (workflow.saveState !== 'saved') return workflow.persistAsync();
 	});
 
 	// Consume errors where they occur so navigation cannot surface a stale validation failure.
