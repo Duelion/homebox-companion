@@ -510,3 +510,24 @@ test('capture changes debounce and an explicit checkpoint cancels the pending sa
 	t.mock.timers.tick(1500);
 	assert.equal(writes, 2);
 });
+
+test('selected captures reuse originals in order and never decode stale compressed photos', async () => {
+	const first = { name: 'one.jpg' },
+		second = { name: 'two.jpg' };
+	const files = new Map([first, second].map((f) => [serialize.photoId(f), f]));
+	const item = { originalFile: second, additionalImages: [first] };
+	const photos = await serialize.serializeReviewPhotos(item, new Set(files.values()));
+	assert.ok(photos.every((photo) => 'captureId' in photo && !('dataUrl' in photo)));
+	const stored = { photos, compressedDataUrl: 'stale', originalFilename: 'old.jpg' };
+	const restored = await serialize.deserializeReviewItem(stored, files);
+	assert.equal(restored.originalFile, second);
+	assert.equal(restored.additionalImages[0], first);
+	assert.equal(
+		(await serialize.deserializeReviewItem({ ...stored, photos: [] }, files)).originalFile,
+		undefined
+	);
+	await assert.rejects(
+		serialize.deserializeReviewItem(stored, new Map()),
+		/Missing captured photo/
+	);
+});

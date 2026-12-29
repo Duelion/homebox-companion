@@ -60,7 +60,7 @@ export interface StoredReviewItem extends ItemCore, ItemExtended {
 	sourceCardId?: string;
 	reviewId?: string;
 	/** Ordered selected photos; absent on older sessions. Empty means explicitly removed. */
-	photos?: StoredPhoto[];
+	photos?: ReviewPhoto[];
 	custom_fields?: Record<string, string> | null;
 	sourceImageIndex: number;
 	/** Original image filename for reconstruction */
@@ -75,6 +75,8 @@ export interface StoredReviewItem extends ItemCore, ItemExtended {
 	duplicate_match?: DuplicateMatch | null;
 }
 
+// Original captures already store the bytes. Review-only additions remain self-contained.
+type ReviewPhoto = StoredPhoto | { captureId: string };
 export interface StoredPhoto {
 	id?: string;
 	dataUrl: string;
@@ -155,18 +157,25 @@ export function fileToDataUrl(file: File): Promise<string> {
 }
 
 /** Files are immutable; serialize bytes once even across metadata autosaves. */
-export async function serializeReviewPhotos(item: ReviewItem): Promise<StoredPhoto[]> {
+export async function serializeReviewPhotos(
+	item: ReviewItem,
+	captured?: ReadonlySet<File>
+): Promise<ReviewPhoto[]> {
 	const files = [
 		...(item.originalFile ? [item.originalFile] : []),
 		...(item.additionalImages ?? []),
 	];
 	return Promise.all(
-		files.map(async (file) => ({
-			id: photoId(file),
-			dataUrl: await fileToDataUrl(file),
-			filename: file.name,
-			mimeType: file.type,
-		}))
+		files.map(async (file) =>
+			captured?.has(file)
+				? { captureId: photoId(file) }
+				: {
+						id: photoId(file),
+						dataUrl: await fileToDataUrl(file),
+						filename: file.name,
+						mimeType: file.type,
+					}
+		)
 	);
 }
 
@@ -268,7 +277,7 @@ export async function serializeImage(img: CapturedImage): Promise<StoredImage> {
 
 /**
  * Serialize a ReviewItem to StoredReviewItem.
- * Strips out File objects (we rely on compressedDataUrl instead).
+ * The scan serializer saves selected files separately.
  */
 export function serializeReviewItem(item: ReviewItem): StoredReviewItem {
 	return {
@@ -355,40 +364,45 @@ export async function deserializeImage(stored: StoredImage): Promise<CapturedIma
 
 /**
  * Deserialize a StoredReviewItem back to ReviewItem.
- * Reconstructs File objects from compressedDataUrl if available.
+ * Prefer the explicit photo list, including an intentionally empty selection.
  */
-export async function deserializeReviewItem(stored: StoredReviewItem): Promise<ReviewItem> {
-	// Reconstruct originalFile from compressedDataUrl if we have it
+export async function deserializeReviewItem(
+	stored: StoredReviewItem,
+	captured?: ReadonlyMap<string, File>
+): Promise<ReviewItem> {
 	let originalFile: File | undefined;
-	if (stored.compressedDataUrl && stored.originalFilename) {
-		originalFile = await dataUrlToFile(
-			stored.compressedDataUrl,
-			stored.originalFilename,
-			stored.originalMimeType
-		);
-	} else if (stored.compressedDataUrl && !stored.originalFilename) {
-		// Log warning when we have image data but no filename to reconstruct with
-		workflowLogger.warn(
-			'[serialize] Cannot reconstruct originalFile: compressedDataUrl exists but originalFilename is missing'
-		);
-	}
-
-	// Reconstruct additionalImages from compressedAdditionalDataUrls
 	let additionalImages: File[] | undefined;
-	if (stored.compressedAdditionalDataUrls && stored.compressedAdditionalDataUrls.length > 0) {
-		additionalImages = await Promise.all(
-			stored.compressedAdditionalDataUrls.map((url, i) =>
-				dataUrlToFile(url, `additional_${i}.jpg`, 'image/jpeg')
-			)
-		);
-	}
 	if (stored.photos) {
 		const files = await Promise.all(
-			stored.photos.map((photo) => dataUrlToFile(photo.dataUrl, photo.filename, photo.mimeType))
+			stored.photos.map(async (photo) => {
+				if ('captureId' in photo) {
+					const file = captured?.get(photo.captureId);
+					if (!file) throw new Error('Missing captured photo in scan draft');
+					return file;
+				}
+				const file = await dataUrlToFile(photo.dataUrl, photo.filename, photo.mimeType);
+				photoId(file, photo.id);
+				return file;
+			})
 		);
-		files.forEach((f, i) => photoId(f, stored.photos?.[i].id));
 		originalFile = files[0];
 		additionalImages = files.slice(1);
+	} else {
+		// Legacy drafts only retained compressed upload data.
+		if (stored.compressedDataUrl && stored.originalFilename) {
+			originalFile = await dataUrlToFile(
+				stored.compressedDataUrl,
+				stored.originalFilename,
+				stored.originalMimeType
+			);
+		}
+		if (stored.compressedAdditionalDataUrls?.length) {
+			additionalImages = await Promise.all(
+				stored.compressedAdditionalDataUrls.map((url, i) =>
+					dataUrlToFile(url, `additional_${i}.jpg`, 'image/jpeg')
+				)
+			);
+		}
 	}
 
 	return {
@@ -424,9 +438,10 @@ export async function deserializeReviewItem(stored: StoredReviewItem): Promise<R
  * Deserialize a StoredConfirmedItem back to ConfirmedItem.
  */
 export async function deserializeConfirmedItem(
-	stored: StoredConfirmedItem
+	stored: StoredConfirmedItem,
+	captured?: ReadonlyMap<string, File>
 ): Promise<ConfirmedItem> {
-	const reviewItem = await deserializeReviewItem(stored);
+	const reviewItem = await deserializeReviewItem(stored, captured);
 	return {
 		...reviewItem,
 		confirmed: true,

@@ -2,6 +2,7 @@ import { createUuidV4 } from '#lib/utils/uuid';
 import type { CapturedImage, ReviewItem, ConfirmedItem } from '#lib/types';
 import {
 	type StoredSession,
+	photoId,
 	serializeImage,
 	serializeReviewItem,
 	serializeConfirmedItem,
@@ -126,10 +127,17 @@ export class ScanPersistence {
 				if (!current()) return null;
 			}
 			if (!current()) return null;
-			const detectedItems = await Promise.all(session.detectedItems.map(deserializeReviewItem));
+			const captured = new Map<string, File>();
+			for (const image of images) {
+				for (const file of [image.file, ...(image.additionalFiles ?? [])])
+					captured.set(photoId(file), file);
+			}
+			const detectedItems = await Promise.all(
+				session.detectedItems.map((item) => deserializeReviewItem(item, captured))
+			);
 			if (!current()) return null;
 			const confirmedItems = await Promise.all(
-				session.confirmedItems.map(deserializeConfirmedItem)
+				session.confirmedItems.map((item) => deserializeConfirmedItem(item, captured))
 			);
 			// Old sessions did not store raw selected files. Reuse captured source photos
 			// only when no explicit photo list exists (including an intentional empty list).
@@ -143,7 +151,7 @@ export class ScanPersistence {
 			detectedItems.forEach((item, index) => hydrateLegacy(item, session.detectedItems[index]));
 			confirmedItems.forEach((item, index) => hydrateLegacy(item, session.confirmedItems[index]));
 			let activeReviewDraft = session.activeReviewDraft
-				? await deserializeReviewItem(session.activeReviewDraft)
+				? await deserializeReviewItem(session.activeReviewDraft, captured)
 				: undefined;
 			if (
 				activeReviewDraft &&
@@ -216,7 +224,12 @@ async function serializeDraft(
 		})
 	);
 	const images = await Promise.all(capturedImages.map(serializeImage));
-	const photos = await Promise.all(reviewItems.map(serializeReviewPhotos));
+	const captured = new Set(
+		capturedImages.flatMap((image) => [image.file, ...(image.additionalFiles ?? [])])
+	);
+	const photos = await Promise.all(
+		reviewItems.map((item) => serializeReviewPhotos(item, captured))
+	);
 	let photoIndex = 0;
 	for (const item of [
 		...snapshot.detectedItems,
