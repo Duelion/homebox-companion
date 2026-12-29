@@ -307,35 +307,9 @@
 		return actionType !== 'update' || allowedFields.has(field);
 	}
 
-	// Check if user has modified any editable parameters
-	const hasModifications = $derived.by(() => {
-		if (actionType === 'delete' || initializedForApprovalId !== approval.id) return false;
-
-		return (
-			(canModifyField('name') && editedName !== originalName) ||
-			(canModifyField('description') && editedDescription !== originalDescription) ||
-			(canModifyField('quantity') && editedQuantity !== originalQuantity) ||
-			(canModifyField('notes') && editedNotes !== originalNotes) ||
-			(canModifyField('tags') && !arraysEqual(editedTagIds, originalTagIds)) ||
-			(canModifyField('location') && editedLocationId !== originalLocationId) ||
-			(canModifyField('location_override_id') &&
-				editedLocationOverrideId !== originalLocationOverrideId) ||
-			(canModifyField('clear_location_override') &&
-				editedClearLocationOverride !== originalClearLocationOverride) ||
-			(canModifyField('manufacturer') && editedManufacturer !== originalManufacturer) ||
-			(canModifyField('model_number') && editedModelNumber !== originalModelNumber) ||
-			(canModifyField('serial_number') && editedSerialNumber !== originalSerialNumber) ||
-			(canModifyField('purchase_price') && editedPurchasePrice !== originalPurchasePrice) ||
-			(canModifyField('purchase_from') && editedPurchaseFrom !== originalPurchaseFrom) ||
-			(canModifyField('color') && editedColor !== originalColor) ||
-			(canModifyField('parent_id') && editedParentId !== originalParentId)
-		);
-	});
-
-	// Build modified parameters object (only changed fields)
-	function getModifiedParams(): Record<string, unknown> | undefined {
-		if (!hasModifications) return undefined;
-
+	// Preview, approval and bulk actions all use the same filtered patch.
+	const modifiedParams = $derived.by(() => {
+		if (actionType === 'delete' || initializedForApprovalId !== approval.id) return undefined;
 		const mods: Record<string, unknown> = {};
 		if (
 			canModifyField('location_override_id') &&
@@ -373,11 +347,12 @@
 			mods.parent_id = editedParentId;
 
 		return Object.keys(mods).length > 0 ? mods : undefined;
-	}
+	});
+	const hasModifications = $derived(modifiedParams !== undefined);
 
 	const proposedFields = $derived.by(() => {
 		if (actionType === 'delete' || approval.display_info?.generic) return [];
-		const edits = initializedForApprovalId === approval.id ? getModifiedParams() : undefined;
+		const edits = modifiedParams;
 		const params = { ...approval.parameters, ...edits };
 		const target =
 			entityType === 'tag' ? 'tag_id' : entityType === 'location' ? 'location_id' : 'item_id';
@@ -428,8 +403,7 @@
 	// Only notify after the panel has been initialized to avoid false positives
 	$effect(() => {
 		if (onParamsChange && initializedForApprovalId === approval.id) {
-			const currentMods = getModifiedParams();
-			onParamsChange(approval.id, currentMods, !invalidPrice && !invalidQuantity);
+			onParamsChange(approval.id, modifiedParams, !invalidPrice && !invalidQuantity);
 		}
 	});
 
@@ -444,7 +418,7 @@
 
 	function handleApprove() {
 		processingAction = 'approve';
-		const modifiedParams = getModifiedParams();
+
 		onApprove(approval.id, modifiedParams);
 	}
 
