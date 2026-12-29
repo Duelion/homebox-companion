@@ -87,43 +87,6 @@
 		}
 	}
 
-	// Track object URLs for cleanup (prevents memory leaks)
-	// Note: We only revoke URLs when images are explicitly removed, NOT on component
-	// destroy. This is because the workflow state persists across navigation, and
-	// we need the URLs to remain valid if the user navigates back to this page.
-	// The browser automatically cleans up Object URLs when the page/tab is closed.
-	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- Internal tracking, not reactive state
-	const createdObjectUrls = new Set<string>();
-
-	/** Create an object URL and track it for cleanup */
-	function createTrackedObjectUrl(file: File): string {
-		const url = URL.createObjectURL(file);
-		createdObjectUrls.add(url);
-		return url;
-	}
-
-	/** Revoke an object URL and remove from tracking */
-	function revokeObjectUrl(url: string): void {
-		// Only revoke if we created this URL (it's in our tracking set)
-		// This handles the case where user navigates back and URLs were
-		// created in a previous component instance
-		if (createdObjectUrls.has(url)) {
-			URL.revokeObjectURL(url);
-			createdObjectUrls.delete(url);
-			log.debug(`Revoked object URL (${createdObjectUrls.size} remaining)`);
-		} else {
-			// URL was created by a previous component instance - still try to revoke
-			// to free memory, but don't log errors since this is expected behavior
-			try {
-				URL.revokeObjectURL(url);
-			} catch {
-				// Ignore - URL may have already been revoked or is invalid
-			}
-		}
-	}
-
-	// Get workflow state for reading
-
 	// A history visit keeps the review checkpoint; restarting capture is an explicit review action.
 	let reviewPreview = $state(untrack(() => workflow.state.status === 'reviewing'));
 
@@ -156,22 +119,6 @@
 	let showAnalyzingUI = $derived(
 		!reviewPreview && (isAnalyzing || (status === 'reviewing' && !analysisAnimationComplete))
 	);
-
-	// Cleanup orphaned Object URLs when workflow is reset (images array becomes empty)
-	// This handles cases like workflow.startNew() or workflow.reset()
-	let previousImageCount = 0;
-	$effect(() => {
-		const currentCount = images.length;
-		// If images were cleared (went to 0 from non-zero), revoke all tracked URLs
-		if (previousImageCount > 0 && currentCount === 0) {
-			log.debug(`Workflow reset detected, revoking ${createdObjectUrls.size} orphaned URLs`);
-			for (const url of createdObjectUrls) {
-				URL.revokeObjectURL(url);
-			}
-			createdObjectUrls.clear();
-		}
-		previousImageCount = currentCount;
-	});
 
 	// Apply route guard; an existing review is shown as a read-only source-photo preview.
 	onMount(async () => {
@@ -307,7 +254,7 @@
 				return rejection;
 			}
 			if (fromCamera) acceptedPhotos.set(file, validated);
-			const previewUrl = createTrackedObjectUrl(validated);
+			const previewUrl = URL.createObjectURL(validated);
 			const currentIndex = current.findIndex((image) => image.cardId === cardId);
 			if (currentIndex >= 0) {
 				workflow.addAdditionalImages(currentIndex, [validated], [previewUrl]);
@@ -388,7 +335,6 @@
 		const index = images.findIndex((image) => image.file === stored);
 		if (index !== -1) {
 			if (images[index].additionalFiles?.length) {
-				revokeObjectUrl(images[index].dataUrl);
 				workflow.promoteNextPhoto(index);
 			} else {
 				const id = images[index].cardId;
@@ -430,19 +376,8 @@
 	}
 
 	function removeImage(index: number) {
-		// Revoke object URLs before removing to free memory
-		const imageToRemove = images[index];
-		if (imageToRemove) {
-			if (imageToRemove.cardId) cancelImports(imageToRemove.cardId);
-			revokeObjectUrl(imageToRemove.dataUrl);
-			// Also revoke any additional image URLs
-			if (imageToRemove.additionalDataUrls) {
-				for (const url of imageToRemove.additionalDataUrls) {
-					revokeObjectUrl(url);
-				}
-			}
-		}
-
+		const cardId = images[index]?.cardId;
+		if (cardId) cancelImports(cardId);
 		workflow.removeImage(index);
 		if (!workflow.state.images.length) emptyId ??= createUuidV4();
 		// Update expanded indices: remove this index and shift higher indices down
@@ -462,12 +397,6 @@
 	}
 
 	function removeAdditionalImage(imageIndex: number, additionalIndex: number) {
-		// Revoke object URL before removing to free memory
-		const image = images[imageIndex];
-		if (image?.additionalDataUrls?.[additionalIndex]) {
-			revokeObjectUrl(image.additionalDataUrls[additionalIndex]);
-		}
-
 		workflow.removeAdditionalImage(imageIndex, additionalIndex);
 	}
 
@@ -958,7 +887,6 @@
 									class="min-h-touch text-caption text-neutral-400 hover:text-error-400"
 									onclick={() => {
 										if (image.additionalFiles?.length) {
-											revokeObjectUrl(image.dataUrl);
 											workflow.promoteNextPhoto(index);
 										} else {
 											removeImage(index);

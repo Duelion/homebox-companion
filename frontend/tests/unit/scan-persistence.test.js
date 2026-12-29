@@ -455,3 +455,22 @@ test('chat does not restore cached history before verification or after denial',
 	assert.equal(chatStore.messages.length, 0);
 	assert.equal(removed, true);
 });
+
+test('promotion releases only the replaced preview and clear releases the remaining one', (t) => {
+	const revoked = [];
+	t.mock.method(URL, 'revokeObjectURL', (url) => revoked.push(url));
+	const { CaptureService } = load(
+		'../workflows/capture.svelte.ts',
+		{ '#lib/services/serialize': load('serialize.ts', {}, { URL }) },
+		{ $state: (v) => v, URL }
+	);
+	const capture = new CaptureService();
+	capture.images = [
+		{ file: {}, dataUrl: 'blob:a', additionalFiles: [{}], additionalDataUrls: ['blob:b'] },
+	];
+	capture.promoteNextPhoto(0);
+	assert.deepEqual(revoked, ['blob:a']);
+	assert.equal(capture.images[0].dataUrl, 'blob:b');
+	capture.clear();
+	assert.deepEqual(revoked, ['blob:a', 'blob:b']);
+});

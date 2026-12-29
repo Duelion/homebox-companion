@@ -93,6 +93,7 @@ export class CaptureService {
 			const file = img.additionalFiles?.[0],
 				dataUrl = img.additionalDataUrls?.[0];
 			if (i !== index || !file || !dataUrl) return img;
+			if (img.dataUrl.startsWith('blob:')) URL.revokeObjectURL(img.dataUrl);
 			return {
 				...img,
 				file,
