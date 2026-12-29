@@ -88,9 +88,6 @@ class ScanWorkflow {
 	/** Debounce timer for auto-persist */
 	private _persistTimeout: ReturnType<typeof setTimeout> | null = null;
 
-	/** Flag to skip the initial effect run (avoids persist on construction) */
-	private _isFirstEffectRun = true;
-	private restoringDraft = false;
 	private contextGeneration = 0;
 	/** Changes synchronously whenever an analysis is started or invalidated. */
 	private _analysisAttemptId = 0;
@@ -116,70 +113,9 @@ class ScanWorkflow {
 		}
 	}
 
-	/**
-	 * Setup automatic persistence using Svelte 5 effects.
-	 * State changes are debounced (1s) and persisted to IndexedDB.
-	 */
+	// Workflow mutations choose either a debounced save or an awaited checkpoint.
 	private setupAutoPersist(): void {
-		// Use $effect.root to create effect outside component lifecycle
-		// Note: For a singleton, we don't need to store/call the cleanup function
 		$effect.root(() => {
-			$effect(() => {
-				// == Dependency tracking ==
-				// Must explicitly read all state we want to track
-				const status = this._status;
-				const locationId = this._locationId;
-				const locationName = this._locationName;
-				const locationPath = this._locationPath;
-				const parentItemId = this._parentItemId;
-				const parentItemName = this._parentItemName;
-				const images = this.captureService.images;
-				const detectedItems = this.reviewService.detectedItems;
-				const confirmedItems = this.reviewService.confirmedItems;
-				const currentReviewIndex = this.reviewService.currentReviewIndex;
-				const imageStatuses = this.analysisService.imageStatuses;
-				const isEditingFailedItem = this.failedItemEditIndex !== null;
-
-				// DEPENDENCY TRACKING:
-				// Svelte 5's $effect tracks reads automatically. The void statements below
-				// ensure we re-run when these values change, even though we don't use
-				// them directly in this effect body. This is necessary because:
-				// 1. Array lengths - Svelte tracks array references, not lengths
-				// 2. Location/parent names - we persist them but don't act on them here
-				// 3. Scalar values need void to satisfy ESLint unused-vars rule
-				void images.length;
-				void detectedItems.length;
-				void confirmedItems.length;
-				void Object.keys(imageStatuses).length;
-				void locationId;
-				void locationName;
-				void locationPath;
-				void parentItemName;
-				void parentItemId;
-				void currentReviewIndex;
-				void isEditingFailedItem;
-
-				// Skip the very first effect run (avoids persisting on construction)
-				if (this._isFirstEffectRun || this.restoringDraft) {
-					this.restoringDraft = false;
-					this._isFirstEffectRun = false;
-					return;
-				}
-
-				// Don't persist terminal/transient states
-				if (
-					isEditingFailedItem ||
-					status === 'idle' ||
-					status === 'complete' ||
-					status === 'analyzing' ||
-					status === 'submitting'
-				) {
-					return;
-				}
-
-				// Schedule debounced persist
-				this.schedulePersist();
-			});
 			const flush = () => this.flushPendingPersist();
 			window.addEventListener('beforeunload', flush);
 			window.addEventListener('pagehide', flush);
@@ -189,15 +125,16 @@ class ScanWorkflow {
 				if (this._persistTimeout) clearTimeout(this._persistTimeout);
 			};
 		});
-
-		// Flush pending persist on tab close.
-		// NOTE: beforeunload has very limited time for async operations.
-		// Modern browsers may not wait for IndexedDB writes to complete.
-		// This is a best-effort attempt - critical persists should use persistAsync().
 	}
-
 	/** Schedule a debounced persist (1 second delay) */
 	private schedulePersist(): void {
+		if (
+			typeof window === 'undefined' ||
+			this.isEditingFailedItem ||
+			this._status === 'complete' ||
+			this._status === 'idle'
+		)
+			return;
 		this._saveState = 'saving';
 		this.saveRevision++;
 		if (this._persistTimeout) {
@@ -308,6 +245,7 @@ class ScanWorkflow {
 		this._locationPath = path;
 		this._status = 'capturing';
 		this._error = null;
+		this.schedulePersist();
 	}
 
 	/** Clear location selection (also clears parent item since it's location-specific) */
@@ -318,18 +256,21 @@ class ScanWorkflow {
 		this._parentItemId = null;
 		this._parentItemName = null;
 		this._status = 'location';
+		this.schedulePersist();
 	}
 
 	/** Set the parent item (for sub-item relationships) */
 	setParentItem(id: string, name: string): void {
 		this._parentItemId = id;
 		this._parentItemName = name;
+		this.schedulePersist();
 	}
 
 	/** Clear parent item selection */
 	clearParentItem(): void {
 		this._parentItemId = null;
 		this._parentItemName = null;
+		this.schedulePersist();
 	}
 
 	// =========================================================================
@@ -339,14 +280,17 @@ class ScanWorkflow {
 	/** Add a captured image */
 	addImage(image: CapturedImage): void {
 		this.captureService.addImage(image);
+		this.schedulePersist();
 	}
 
 	/** Remove an image by index */
 	promoteNextPhoto(index: number): void {
 		this.captureService.promoteNextPhoto(index);
+		this.schedulePersist();
 	}
 	removeImage(index: number): void {
 		this.captureService.removeImage(index);
+		this.schedulePersist();
 	}
 
 	/** Update image options (separateItems, extraInstructions, assetId) */
@@ -355,21 +299,25 @@ class ScanWorkflow {
 		options: Partial<Pick<CapturedImage, 'separateItems' | 'extraInstructions' | 'assetId'>>
 	): void {
 		this.captureService.updateImageOptions(index, options);
+		this.schedulePersist();
 	}
 
 	/** Add additional images to a captured image */
 	addAdditionalImages(imageIndex: number, files: File[], dataUrls: string[]): void {
 		this.captureService.addAdditionalImages(imageIndex, files, dataUrls);
+		this.schedulePersist();
 	}
 
 	/** Remove an additional image */
 	removeAdditionalImage(imageIndex: number, additionalIndex: number): void {
 		this.captureService.removeAdditionalImage(imageIndex, additionalIndex);
+		this.schedulePersist();
 	}
 
 	/** Clear all captured images */
 	clearImages(): void {
 		this.captureService.clear();
+		this.schedulePersist();
 	}
 
 	// =========================================================================
@@ -433,13 +381,8 @@ class ScanWorkflow {
 			log.error('Analysis failed, returning to capture mode');
 		}
 
-		// Persist after analysis completes (success or partial)
-		// IMPORTANT: Await persist to ensure data is saved before user can close tab
-		if (this._status !== 'capturing') {
-			await this.persistAsync();
-		}
+		await this.persistAsync();
 	}
-
 	/** Retry analysis for failed images only */
 	async retryFailedAnalysis(): Promise<void> {
 		log.info('ScanWorkflow.retryFailedAnalysis() called');
@@ -527,6 +470,7 @@ class ScanWorkflow {
 			this._error = 'No items were successfully detected';
 			this.captureService.restoreCards();
 			this._status = 'capturing';
+			this.schedulePersist();
 			return;
 		}
 
@@ -648,12 +592,11 @@ class ScanWorkflow {
 
 	beginReviewDraft(): void {
 		this.reviewService.beginDraft();
-		if (!this.isEditingFailedItem) this.schedulePersist();
+		this.schedulePersist();
 	}
 
 	updateReviewDraft(updates: Partial<ReviewItem>, identity = this.currentItem?.reviewId): void {
-		if (this.reviewService.updateDraft(updates, identity) && !this.isEditingFailedItem)
-			this.schedulePersist();
+		if (this.reviewService.updateDraft(updates, identity)) this.schedulePersist();
 	}
 
 	applyCorrection(
@@ -663,26 +606,29 @@ class ScanWorkflow {
 	): void {
 		if (!this.reviewService.updateDraft(updates, identity)) return;
 		this.reviewService.insertCorrections(siblings);
-		if (!this.isEditingFailedItem) this.schedulePersist();
+		this.schedulePersist();
 	}
 	discardReviewDraft(): void {
 		this.reviewService.discardDraft();
-		if (!this.isEditingFailedItem) this.schedulePersist();
+		this.schedulePersist();
 	}
 
 	/** Update the current item being reviewed */
 	updateCurrentItem(updates: Partial<ReviewItem>): void {
 		this.reviewService.updateCurrentItem(updates);
+		this.schedulePersist();
 	}
 
 	/** Navigate to previous item */
 	previousItem(): void {
 		this.reviewService.previousItem();
+		this.schedulePersist();
 	}
 
 	/** Navigate to next item */
 	nextItem(): void {
 		this.reviewService.nextItem();
+		this.schedulePersist();
 	}
 
 	/** Skip current item and move to next */
@@ -1064,7 +1010,7 @@ class ScanWorkflow {
 			log.info(`Recovering session: status=${session.status}, images=${session.images.length}`);
 
 			// Loading a draft must not invalidate the version still open in another tab.
-			this.restoringDraft = true;
+
 			// Restore location state
 			this._locationId = session.locationId;
 			this._locationName = session.locationName;
@@ -1113,7 +1059,7 @@ class ScanWorkflow {
 			return true;
 		} catch (error) {
 			log.error('Session recovery failed', error);
-			this.restoringDraft = false;
+
 			return false;
 		}
 	}

@@ -474,3 +474,39 @@ test('promotion releases only the replaced preview and clear releases the remain
 	capture.clear();
 	assert.deepEqual(revoked, ['blob:a', 'blob:b']);
 });
+
+test('capture changes debounce and an explicit checkpoint cancels the pending save', async (t) => {
+	t.mock.timers.enable({ apis: ['setTimeout'] });
+	const EmptyService = class {};
+	let writes = 0;
+	const { scanWorkflow } = load(
+		'../workflows/scan.svelte.ts',
+		{
+			'./capture.svelte': {
+				CaptureService: class {
+					updateImageOptions() {}
+				},
+			},
+			'./analysis.svelte': { AnalysisService: EmptyService },
+			'./review.svelte': { ReviewService: EmptyService },
+			'./submission.svelte': { SubmissionService: EmptyService },
+			'#lib/services/scanPersistence': {
+				ScanPersistence: class {
+					async save() {
+						writes++;
+						return true;
+					}
+				},
+			},
+		},
+		{ $state: (v) => v, window: {}, $effect: { root() {} }, setTimeout, clearTimeout }
+	);
+	scanWorkflow.setLocation('loc', 'Storage', 'Storage');
+	scanWorkflow.updateImageOptions(0, { extraInstructions: 'test' });
+	t.mock.timers.tick(1000);
+	assert.equal(writes, 1);
+	scanWorkflow.updateImageOptions(0, { extraInstructions: 'new' });
+	await scanWorkflow.persistAsync();
+	t.mock.timers.tick(1500);
+	assert.equal(writes, 2);
+});
