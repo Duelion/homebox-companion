@@ -175,3 +175,48 @@ test('switching collection invalidates a pending analysis and its draft', async 
 	await expect(page).not.toHaveURL(/\/review$/);
 	await expect.poll(async () => readDrafts(page, 'deployment:user:g2')).toEqual([]);
 });
+
+test('empty cards remain retryable without repeating successful detections', async ({
+	page,
+	api,
+}) => {
+	let calls = 0;
+	api.on('POST', detectPath, () =>
+		json(detectedItems(++calls === 1 ? ['Lamp'] : calls < 4 ? [] : ['Radio']))
+	);
+	await beginScan(page);
+	await uploadPhoto(page);
+	await page.getByRole('button', { name: /Analyze with AI/ }).click();
+	const retry = page.getByRole('button', { name: 'Retry Failed Images' });
+	await retry.click();
+	await expect.poll(() => calls).toBe(3);
+	await retry.click();
+	await expect(page).toHaveURL(/review$/);
+	expect(calls).toBe(4);
+});
+test('a new analysis uses the current default tag without reloading the page', async ({
+	page,
+	api,
+}) => {
+	let tag = 'first';
+	api.on('GET', '/api/tags', () =>
+		json([
+			{ id: 'first', name: 'Old tag' },
+			{ id: 'second', name: 'New tag' },
+		])
+	);
+	api.on('GET', '/api/settings/field-preferences', () =>
+		json({ ...fieldPreferences(), default_tag_id: tag })
+	);
+	api.on('POST', detectPath, () => json(detectedItems(['Lamp'])));
+	await beginScan(page);
+	for (const expected of ['first', 'second']) {
+		tag = expected;
+		await page.getByRole('button', { name: /Analyze with AI/ }).click();
+		await expect(page).toHaveURL(/review$/);
+		await expect
+			.poll(async () => (await readDrafts(page))[0])
+			.toMatchObject({ detectedItems: [expect.objectContaining({ tag_ids: [expected] })] });
+		if (tag === 'first') await page.getByRole('link', { name: 'Back to Capture' }).click();
+	}
+});

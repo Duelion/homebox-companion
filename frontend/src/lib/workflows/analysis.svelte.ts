@@ -103,8 +103,6 @@ export class AnalysisService {
 	private activeOperation: AnalysisOperation | null = null;
 
 	/** Cache for default tag (loaded once per session) */
-	private defaultTagId: string | null = null;
-	private defaultTagLoaded = false;
 
 	// =========================================================================
 	// ANALYSIS OPERATIONS
@@ -119,17 +117,15 @@ export class AnalysisService {
 		if (!this.isCurrent(operation)) throw new DOMException('Analysis cancelled', 'AbortError');
 	}
 
-	private async loadDefaultTag(operation: AnalysisOperation): Promise<void> {
-		if (this.defaultTagLoaded) return;
+	private async loadDefaultTag(operation: AnalysisOperation): Promise<string | null> {
 		try {
 			const prefs = await fieldPreferences.get(operation.controller.signal);
 			this.assertCurrent(operation);
-			this.defaultTagId = prefs.default_tag_id;
-			this.defaultTagLoaded = true; // Only mark as loaded on success
+			return prefs.default_tag_id ?? null;
 		} catch (error) {
 			this.assertCurrent(operation);
 			if (error instanceof Error && error.name === 'AbortError') throw error;
-			// Silently ignore - will retry on next analysis
+			return null;
 		}
 	}
 
@@ -144,6 +140,7 @@ export class AnalysisService {
 	private async processImages(
 		images: CapturedImage[],
 		operation: AnalysisOperation,
+		defaultTagId: string | null,
 		indexMapper: (subsetIndex: number) => number = (i) => i
 	): Promise<AnalysisResult> {
 		const allDetectedItems: ReviewItem[] = [];
@@ -194,6 +191,15 @@ export class AnalysisService {
 						message: images.length === 1 ? 'Analyzing item...' : 'Analyzing items...',
 					};
 
+					if (response.items.length === 0) {
+						this.imageStatuses = { ...this.imageStatuses, [originalIndex]: 'failed' };
+						return {
+							success: false as const,
+							imageIndex: originalIndex,
+							image,
+							error: 'No items detected',
+						};
+					}
 					// Mark this image as success
 					this.imageStatuses = { ...this.imageStatuses, [originalIndex]: 'success' };
 
@@ -250,9 +256,7 @@ export class AnalysisService {
 		// Validate default tag exists in current Homebox instance
 		const currentTags = tagStore.tags;
 		const validDefaultTagId =
-			this.defaultTagId && currentTags.some((t) => t.id === this.defaultTagId)
-				? this.defaultTagId
-				: null;
+			defaultTagId && currentTags.some((t) => t.id === defaultTagId) ? defaultTagId : null;
 
 		// Process results
 		for (const result of results) {
@@ -307,16 +311,9 @@ export class AnalysisService {
 			return {
 				success: false,
 				items: [],
-				error: 'All images failed to analyze. Please try again.',
-				failedCount,
-			};
-		}
-
-		if (allDetectedItems.length === 0) {
-			return {
-				success: false,
-				items: [],
-				error: 'No items detected in the images',
+				error: results.every((r) => !r.success && r.error === 'No items detected')
+					? 'No items detected in the images'
+					: 'All images failed to analyze. Please try again.',
 				failedCount,
 			};
 		}
@@ -375,7 +372,7 @@ export class AnalysisService {
 
 		try {
 			// Load default tag first
-			await this.loadDefaultTag(operation);
+			const defaultTagId = await this.loadDefaultTag(operation);
 			this.assertCurrent(operation);
 
 			// Update progress message
@@ -386,7 +383,7 @@ export class AnalysisService {
 			};
 
 			// Process all images (identity mapping: index -> index)
-			return await this.processImages(images, operation);
+			return await this.processImages(images, operation, defaultTagId);
 		} catch (error) {
 			// Don't set error if cancelled
 			if (!this.isCurrent(operation) || (error instanceof Error && error.name === 'AbortError')) {
@@ -418,8 +415,6 @@ export class AnalysisService {
 	/** Forget preferences when the Homebox context changes. */
 	invalidateContext(): void {
 		this.cancel();
-		this.defaultTagId = null;
-		this.defaultTagLoaded = false;
 	}
 
 	/** Clear progress state */
@@ -515,7 +510,7 @@ export class AnalysisService {
 
 		try {
 			// Load default tag first
-			await this.loadDefaultTag(operation);
+			const defaultTagId = await this.loadDefaultTag(operation);
 			this.assertCurrent(operation);
 
 			// Update progress message
@@ -529,6 +524,7 @@ export class AnalysisService {
 			return await this.processImages(
 				images,
 				operation,
+				defaultTagId,
 				(subsetIndex) => originalIndices[subsetIndex]
 			);
 		} catch (error) {
