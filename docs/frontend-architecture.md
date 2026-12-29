@@ -23,29 +23,37 @@ services own their respective state and operations; for example,
 `CaptureService` manages captured images and `ReviewService` manages detected
 and confirmed items.
 
-`ScanWorkflow` persists workflow state to IndexedDB through `ScanPersistence`.
-Ordinary state changes schedule a debounced save. Analysis and submission
-skip automatic saves. Submission explicitly saves a row key before
-each create and its Homebox ID before photo uploads. After a reload, interrupted
-creates require a receipt check and untouched rows can be retried. Critical transitions use explicit
-awaited persistence where needed because the `beforeunload` flush is best
-effort. Saves snapshot image metadata and item fields together before asynchronous
-conversion; superseded saves cannot overwrite a newer revision. During recovery,
-`ScanPersistence` creates runtime image URLs while
-deserializing. It transfers them to workflow state only after the full draft
-is valid and the request context is still current; partial or stale recovery
-revokes every URL it created.
+Only the capture phase can start a new analysis. A history visit to Capture
+during review shows a read-only preview. Confirmation and submission return
+to Summary. Changing the location of a live scan keeps its photos and skips
+the recovery prompt. Each analysis reads the current default tag. Cards
+without detections remain available for retry.
 
-Captured image object URLs are resources owned by the capture workflow: removal
-and clear operations revoke URLs for removed images. A component that creates
-temporary URLs for its own display owns a separate `createObjectUrlManager`
-and calls its cleanup on destroy. Revoke each URL through its owner; do not
-revoke a URL still used by workflow state. `locationNavigator.saveLocation`
-owns location refresh and cache updates after a save; when the selected
-location is edited, it updates the selected location in `scanWorkflow` through
-`setLocation`.
+`ScanWorkflow` persists state to IndexedDB through `ScanPersistence`.
+Methods that change capture options or review drafts schedule a debounced
+save. Phase transitions await a checkpoint. When adding a mutation, choose
+the appropriate save at the point of change. The page unload flush is best
+effort. A stale tab cannot replace or discard a newer saved revision.
 
-The review page copies the selected workflow item into a local editable draft.
+Review rows reference captured originals by photo ID and store additional
+review-only files inline. Recovery also accepts older drafts with inline
+originals or compressed images. An empty photo list records an explicit
+removal. Recovery only transfers preview URLs to the workflow once the full
+draft is valid and the context is current.
+
+Submission saves a row key before each create and the Homebox ID before
+uploading photos. After the first full save, checkpoints update only the
+submission progress. Recovery checks receipts for interrupted creates.
+Incomplete items keep their warnings and draft photos available for download.
+Resuming that draft lets the user inspect results without recreating saved
+items. The usual seven-day draft expiry applies.
+
+`CaptureService` revokes previews on removal, promotion and reset. Components
+clean up their own temporary URLs on destroy. `locationNavigator.saveLocation`
+refreshes the location cache and calls `scanWorkflow.setLocation` when
+the selected location changes.
+
+The review page edits a draft owned by `ReviewService`.
 Its effect resets the draft when the current item changes, and invalidates
 pending `ReviewEditor` work at that boundary. The editor also invalidates work
 when the page is destroyed. Async editor results must be guarded by the

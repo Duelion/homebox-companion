@@ -102,13 +102,10 @@ export class AnalysisService {
 	/** Abort controller for cancellable operations */
 	private activeOperation: AnalysisOperation | null = null;
 
-	/** Cache for default tag (loaded once per session) */
-
 	// =========================================================================
 	// ANALYSIS OPERATIONS
 	// =========================================================================
 
-	/** Load default tag ID if not already loaded */
 	private isCurrent(operation: AnalysisOperation): boolean {
 		return this.activeOperation === operation && !operation.controller.signal.aborted;
 	}
@@ -412,7 +409,7 @@ export class AnalysisService {
 		}
 	}
 
-	/** Forget preferences when the Homebox context changes. */
+	/** Cancel the active operation when the Homebox context changes. */
 	invalidateContext(): void {
 		this.cancel();
 	}
